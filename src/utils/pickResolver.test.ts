@@ -57,8 +57,20 @@ test('balanced falls back to the best-scoring market when the id is stale', () =
   assert.equal(resolvePick(fixture, 'balanced')?.id, expected.id);
 });
 
-test('probability ignores the recommended pick and takes the shortest price', () => {
-  assert.equal(resolvePick(favouriteFixture(), 'probability')?.id, 'f-ou-15');
+test('probability ignores the recommended pick and takes the shortest eligible price', () => {
+  assert.equal(resolvePick(favouriteFixture(), 'probability')?.id, 'f-btts-yes');
+});
+
+test('probability skips markets barred from tickets', () => {
+  const fixture = makeFixture({
+    id: 'barred',
+    markets: [
+      makeMarket('barred-ou-15', 1.12, 'Goals', 'Over 1.5 Goals'),
+      makeMarket('barred-ou-u35', 1.2, 'Goals', 'Under 3.5 Goals'),
+    ],
+  });
+
+  assert.equal(resolvePick(fixture, 'probability'), null);
 });
 
 test('the goals strategy prefers a goal market over the match winner', () => {

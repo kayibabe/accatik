@@ -6,6 +6,7 @@ import type {
 } from '../types/fixtures.ts';
 import { calculateImpliedProbability } from './accaMath.ts';
 import { getLeaguePriority } from './leaguePriority.ts';
+import { filterTicketLegs, isTicketAllowed } from './marketPolicy.ts';
 import { resolvePick, scoreMarket } from './pickResolver.ts';
 
 export function legFromMarket(fixture: Fixture, market: MarketOption): AccaLeg {
@@ -49,15 +50,18 @@ function bestMarketFor(
   const resolved = resolvePick(fixture, strategy);
 
   // Fixtures without a framework decision keep the legacy resolver path, so
-  // archived replays and tests remain unchanged.
+  // archived replays and tests remain unchanged. The resolver already applies
+  // the ticket policy; the explicit check keeps that guarantee local.
   if (!hasFrameworkDecision(fixture)) {
-    if (!resolved) return null;
+    if (!resolved || !isTicketAllowed(resolved, fixture)) return null;
     return { market: resolved, score: scoreMarket(fixture, resolved, strategy) };
   }
 
   const priced = fixture.allMarkets ?? fixture.markets;
   const qualified = priced.filter(
-    (market) => market.framework?.status === 'QUALIFIED'
+    (market) =>
+      market.framework?.status === 'QUALIFIED' &&
+      isTicketAllowed(market, fixture)
   );
   if (qualified.length === 0) return null;
 
@@ -116,7 +120,10 @@ export function completeAccaToTargetOdds(
   strategy: AccaStrategy,
   maxLegs = MAX_ACCA_LEGS
 ): AccaLeg[] {
-  const legs: AccaLeg[] = [...existingLegs];
+  // Existing legs can come from a cached slate, a saved slip or a manual click
+  // that predates the policy. Re-check them so a barred market cannot ride into
+  // the completed ticket.
+  const legs: AccaLeg[] = filterTicketLegs(existingLegs);
   const legCap = Math.min(
     Math.max(1, Math.round(maxLegs)),
     MAX_ACCA_LEGS

@@ -1,4 +1,5 @@
 import type { AccaStrategy, Fixture, MarketOption } from '../types/fixtures.ts';
+import { isTicketAllowed } from './marketPolicy.ts';
 import { marketProbability } from './probability.ts';
 
 /**
@@ -68,19 +69,24 @@ function highestProbability(markets: MarketOption[]): MarketOption {
 
 /**
  * Picks the market this strategy would back on `fixture`, or null when the book
- * has no usable price.
+ * has no usable, ticket-eligible price.
  *
  * `balanced` keeps following the server's `recommendedPickId` (the price-band
  * sweet spot computed from the live book) so the card stays stable between
  * re-renders. Every other strategy is scored locally. Callers can pass a pool
  * (for example the outcomes left by the market filters) to restrict the pick.
+ *
+ * Selections barred by `marketPolicy` are filtered before scoring, so the card
+ * and the auto-built ticket never recommend a bet the ticket builder refuses.
  */
 export function resolvePick(
   fixture: Fixture,
   strategy: AccaStrategy,
   pool?: MarketOption[]
 ): MarketOption | null {
-  const priced = (pool ?? fixture.markets).filter(isPriced);
+  const priced = (pool ?? fixture.markets)
+    .filter(isPriced)
+    .filter((market) => isTicketAllowed(market, fixture));
   if (priced.length === 0) return null;
 
   if (strategy === 'probability') return highestProbability(priced);

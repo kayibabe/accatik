@@ -201,7 +201,7 @@ function goalLineFromLabel(label: string): { side: 'O' | 'U'; line: string } | n
  * label is the fallback for older archive rows with an unfamiliar id.
  */
 export function resolveMarketSelection(
-  market: MarketOption,
+  market: Pick<MarketOption, 'id' | 'label' | 'marketType'>,
   fixture?: Pick<Fixture, 'homeTeam' | 'awayTeam'>
 ): MarketSelection {
   const type = market.marketType;

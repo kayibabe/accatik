@@ -1,5 +1,6 @@
 import type { PositiveReadPick } from '../types/analytics.ts';
 import type { AccaLeg } from '../types/fixtures.ts';
+import { isTicketAllowed } from './marketPolicy.ts';
 import { mergeResearchLegs } from './researchSlip.ts';
 
 /** A positive-read card is already a fully priced pick; no board lookup needed. */
@@ -32,6 +33,15 @@ export function eligiblePositiveReadPicks(
   const byFixture = new Map<string, PositiveReadPick>();
   for (const pick of picks) {
     if (pick.status !== 'Pending') continue;
+    if (
+      !isTicketAllowed({
+        id: pick.marketId,
+        label: pick.marketLabel,
+        marketType: pick.marketType,
+      })
+    ) {
+      continue;
+    }
     if (!byFixture.has(pick.fixtureId)) byFixture.set(pick.fixtureId, pick);
   }
   return [...byFixture.values()];

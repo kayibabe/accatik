@@ -36,6 +36,22 @@ test('a research merge replaces the held leg for the same fixture', () => {
   );
 });
 
+test('a research merge drops a ticket-barred goals leg', () => {
+  const barred = makeLeg('f1', 'f1-ou-15', 1.2, {
+    marketLabel: 'Over 1.5 Goals',
+    marketType: 'Goals',
+  });
+  const allowed = makeLeg('f2', 'f2-ou-25', 1.9, {
+    marketLabel: 'Over 2.5 Goals',
+    marketType: 'Goals',
+  });
+
+  assert.deepEqual(
+    mergeResearchLegs([], [barred, allowed]).map((leg) => leg.fixtureId),
+    ['f2']
+  );
+});
+
 test('a research merge keeps one leg per incoming fixture', () => {
   const first = makeLeg('f1', 'first-market', 2.1);
   const duplicate = makeLeg('f1', 'second-market', 3.1);

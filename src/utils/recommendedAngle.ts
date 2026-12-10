@@ -1,4 +1,5 @@
 import type { AccaStrategy, Fixture, MarketOption } from '../types/fixtures.ts';
+import { isTicketAllowed } from './marketPolicy.ts';
 import { isPriced, resolvePick } from './pickResolver.ts';
 import { marketProbability } from './probability.ts';
 
@@ -67,12 +68,14 @@ export function buildRecommendedAngle(
   const confidence = angleConfidence(probability);
 
   // A cover only makes sense when it is both safer and a different bet
-  // (a lower-probability side of the same market is not a cover).
+  // (a lower-probability side of the same market is not a cover). It must also
+  // be ticket-eligible: recommending a market the builder refuses is noise.
   const cover =
     priced
       .filter(
         (market) =>
           market.marketType !== primary.marketType &&
+          isTicketAllowed(market, fixture) &&
           marketProbability(market) > probability
       )
       .sort((a, b) => marketProbability(b) - marketProbability(a))[0] ?? null;

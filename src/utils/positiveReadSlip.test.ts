@@ -95,6 +95,30 @@ test('a positive-read pick replaces the existing leg for its fixture', () => {
   assert.deepEqual(existing, makeLeg('f0', 'old-market', 1.8, { homeTeam: 'Old Home' }));
 });
 
+test('ticket-barred goals picks are dropped from a positive-read slip', () => {
+  const over15 = makePick('f1', {
+    marketId: 'f1-ou-15',
+    marketLabel: 'Over 1.5 Goals',
+    odds: 1.2,
+  });
+  const under35 = makePick('f2', {
+    marketId: 'f2-ou-u35',
+    marketLabel: 'Under 3.5 Goals',
+    odds: 1.4,
+  });
+  const over25 = makePick('f3');
+
+  const eligible = eligiblePositiveReadPicks([over15, under35, over25]);
+  assert.deepEqual(
+    eligible.map((pick) => pick.fixtureId),
+    ['f3']
+  );
+  assert.equal(
+    mergePositiveReadPicks([], [over15, under35, over25]).length,
+    1
+  );
+});
+
 test('settled picks are ignored and duplicate fixtures stay single-legged', () => {
   const settled = makePick('f0', { status: 'Lost' });
   const first = makePick('f1', { odds: 2.1 });

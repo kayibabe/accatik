@@ -90,6 +90,9 @@ test('pick analytics prices featured picks and individual markets at one flat un
     },
     { wins: 1, losses: 1, stake: 2, returns: 2, netPnl: 0, roi: 0 }
   );
+  // Over 1.5 is still priced and counted as an individual market (and can back
+  // the research note), but it is barred as a featured cover, so this board has
+  // no alternative cover at all.
   assert.deepEqual(
     {
       wins: cover.wins,
@@ -98,7 +101,7 @@ test('pick analytics prices featured picks and individual markets at one flat un
       netPnl: cover.netPnl,
       roi: cover.roi,
     },
-    { wins: 2, hitRate: 100, returns: 3, netPnl: 1, roi: 50 }
+    { wins: 0, hitRate: null, returns: 0, netPnl: 0, roi: null }
   );
   assert.deepEqual(
     {
@@ -134,8 +137,8 @@ test('pick analytics prices featured picks and individual markets at one flat un
       day.cumulativeMarkets,
     ]),
     [
-      ['2026-01-01', 2.5, 1.5, 2.5, 1.5],
-      ['2026-01-02', 0, -0.5, 2.5, 1],
+      ['2026-01-01', 2, 1.5, 2, 1.5],
+      ['2026-01-02', -0.5, -0.5, 1.5, 1],
     ]
   );
 });

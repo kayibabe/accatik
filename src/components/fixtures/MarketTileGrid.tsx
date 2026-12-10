@@ -3,10 +3,8 @@ import type { MarketOption } from '../../types/fixtures.ts';
 import { evaluateMarketSettlement } from '../../utils/accaMath.ts';
 import { marketProbability } from '../../utils/probability.ts';
 import { fmtOdds, fmtPercent } from '../../utils/format.ts';
-import {
-  frameworkDecisionCopy,
-  frameworkStatusLabel,
-} from '../../utils/frameworkCopy.ts';
+import { frameworkDecisionCopy, frameworkStatusLabel } from '../../utils/frameworkCopy.ts';
+import { ticketPolicyFor } from '../../utils/marketPolicy.ts';
 import { frameworkDot } from '../../utils/uiTone.ts';
 import { SettlementLabel } from '../SettlementLabel.tsx';
 import { MarketLabelText } from '../ui/MarketLabel.tsx';
@@ -84,6 +82,9 @@ export function MarketTileGrid({
         {displayMarkets.map((market) => {
           const isSelected = activeLeg?.marketId === market.id;
           const isRecommended = market.id === pickMarket?.id;
+          const policy = ticketPolicyFor(market, fixture);
+          const ticketBlocked = !policy.allowInTicket;
+          const disabled = !isPreMatch || ticketBlocked;
           const probability = marketProbability(market);
           const modelPct = modelPercentFor(market, fixture.modelProbabilities);
           const marketOutcome =
@@ -103,12 +104,14 @@ export function MarketTileGrid({
             <button
               key={market.id}
               type="button"
-              onClick={() => onToggleMarket(market)}
-              disabled={!isPreMatch}
+              onClick={disabled ? undefined : () => onToggleMarket(market)}
+              disabled={disabled}
               aria-pressed={isSelected}
               title={[
                 !isPreMatch
                   ? 'Kickoff has passed — this price is no longer available for a new bet.'
+                  : ticketBlocked
+                  ? policy.reason
                   : null,
                 market.rationale,
                 modelPct !== null

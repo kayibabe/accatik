@@ -9,6 +9,7 @@ import type {
 } from '../types/fixtures.ts';
 import { fmtFixed, fmtPercent } from './format.ts';
 import { frameworkDecisionCopy } from './frameworkCopy.ts';
+import { isTicketAllowed } from './marketPolicy.ts';
 import { isPreMatchFixture } from './priceQuality.ts';
 import {
   angleConfidence,
@@ -146,6 +147,9 @@ export function evaluatePickCandidate(
   if (!angle) return null;
 
   const { market } = angle;
+  // The angle is already policy-filtered, but the guide must never become a
+  // back door for a market the ticket builder refuses.
+  if (!isTicketAllowed(market, fixture)) return null;
   const framework = market.framework;
   const edgePts = edgePtsOf(framework?.edge);
   const ev = framework?.ev ?? null;

@@ -55,6 +55,7 @@ import {
   calculateTotalOdds,
 } from './utils/accaMath.ts';
 import { completeAccaToTargetOdds } from './utils/accaEngine.ts';
+import { isTicketAllowed } from './utils/marketPolicy.ts';
 import {
   eligiblePositiveReadPicks,
   mergePositiveReadPicks,
@@ -703,6 +704,8 @@ export default function App() {
   const handleToggleMarket = (fixture: Fixture, market: MarketOption) => {
     // A price on a live or finished match is not a bet that can be placed.
     if (!isPreMatchFixture(fixture)) return;
+    // Analytics-only selections cannot enter a new ticket, even by a click.
+    if (!isTicketAllowed(market, fixture)) return;
 
     setSelectedLegs((prev) => {
       const existing = prev.find((l) => l.fixtureId === fixture.id);

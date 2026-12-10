@@ -7,6 +7,7 @@ import type {
   SettlementStatus,
 } from '../types/fixtures.ts';
 import { fmtMwk } from './format.ts';
+import { isTicketAllowed } from './marketPolicy.ts';
 
 export function calculateTotalOdds(legs: AccaLeg[]): number {
   if (legs.length === 0) return 0;
@@ -254,6 +255,9 @@ export function buildLegsFromRefs(
       fixture.markets.find((m) => m.id === fixture.recommendedPickId) ??
       fixture.markets[0];
     if (!market) continue;
+    // Cached slates and AI-desk legs can still name a barred selection; the
+    // policy is enforced here so every leg-building path shares one gate.
+    if (!isTicketAllowed(market, fixture)) continue;
 
     seenFixtures.add(fixture.id);
     legs.push({

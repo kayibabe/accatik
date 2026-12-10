@@ -74,9 +74,10 @@ test('the cover is a safer outcome from a different market', () => {
 
   const angle = buildRecommendedAngle(fixture, 'balanced');
   assert.equal(angle?.market.id, 'f-1x2-a');
-  // Over 1.5 Goals (80%) beats BTTS Yes (71.4%) among safer options.
-  assert.equal(angle?.cover?.id, 'f-ou-15');
-  assert.equal(angle?.coverProbability, 80);
+  // Over 1.5 (80%) is safer but barred from tickets, so the allowed BTTS Yes
+  // (71.4%) is the cover the card can actually recommend.
+  assert.equal(angle?.cover?.id, 'f-btts-y');
+  assert.equal(angle?.coverProbability, 71.4);
 });
 
 test('a safer side of the same market is not a cover', () => {

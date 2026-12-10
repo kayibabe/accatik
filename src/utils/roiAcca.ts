@@ -10,6 +10,7 @@ import type {
   RoiRegistryEntry,
 } from '../types/analytics.ts';
 import { legFromMarket } from './accaEngine.ts';
+import { isTicketAllowed } from './marketPolicy.ts';
 import { isPriced } from './pickResolver.ts';
 import { resolveMarketSelection } from './marketSelection.ts';
 import { resolveFeaturedPick } from './featuredPickSnapshot.ts';
@@ -61,6 +62,7 @@ function candidatesFor(
   const result: Candidate[] = [];
   for (const card of cards) {
     if (!card.market || !isPriced(card.market)) continue;
+    if (!isTicketAllowed(card.market, fixture)) continue;
     const selection = resolveMarketSelection(card.market, fixture);
     const entry = promoted.get(`${card.source}:${selection.key}`);
     if (!entry) continue;

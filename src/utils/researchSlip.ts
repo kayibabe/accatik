@@ -1,4 +1,5 @@
 import type { AccaLeg } from '../types/fixtures.ts';
+import { isTicketAllowedLeg } from './marketPolicy.ts';
 
 /**
  * Merge research selections into the working slip without applying the
@@ -15,6 +16,7 @@ export function mergeResearchLegs(
 ): AccaLeg[] {
   const byFixture = new Map<string, AccaLeg>();
   for (const leg of incoming) {
+    if (!isTicketAllowedLeg(leg)) continue;
     if (!byFixture.has(leg.fixtureId)) byFixture.set(leg.fixtureId, leg);
   }
   if (byFixture.size === 0) return current;

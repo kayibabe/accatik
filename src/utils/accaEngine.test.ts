@@ -170,6 +170,72 @@ test('only framework-qualified markets are eligible for the recommended acca', (
   assert.equal(legs[0].framework?.status, 'QUALIFIED');
 });
 
+test('O1.5 and U3.5 never enter the auto ticket', () => {
+  const fixture = makeFixture({
+    id: 'barred',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: withFairProbabilities([
+      makeMarket('barred-ou-15', 1.12, 'Goals', 'Over 1.5 Goals'),
+      makeMarket('barred-ou-u35', 1.2, 'Goals', 'Under 3.5 Goals'),
+      makeMarket('barred-1x2-h', 1.9, '1X2', 'Home FC Win'),
+    ]),
+    recommendedPickId: 'barred-ou-15',
+  });
+
+  const legs = buildRecommendedAcca([fixture], 1.1, 'probability');
+
+  assert.deepEqual(
+    legs.map((leg) => leg.marketId),
+    ['barred-1x2-h']
+  );
+});
+
+test('a framework-QUALIFIED Over 1.5 is still barred from the ticket', () => {
+  const fixture = makeFixture({
+    id: 'fwb',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      {
+        ...makeMarket('fwb-ou-15', 1.12, 'Goals', 'Over 1.5 Goals'),
+        framework: marketFramework('fwb-ou-15', 'QUALIFIED'),
+      },
+      {
+        ...makeMarket('fwb-1x2-h', 1.8, '1X2', 'Home FC Win'),
+        framework: marketFramework('fwb-1x2-h', 'QUALIFIED'),
+      },
+    ],
+    framework: frameworkSummary('QUALIFIED'),
+  });
+
+  const legs = buildRecommendedAcca([fixture], 1.1, 'balanced');
+
+  assert.deepEqual(
+    legs.map((leg) => leg.marketId),
+    ['fwb-1x2-h']
+  );
+});
+
+test('completing a ticket drops an existing barred leg', () => {
+  const legs = completeAccaToTargetOdds(
+    [pricedFixture('keep', 1.5)],
+    [makeLeg('old', 'old-ou-15', 1.2, {
+      marketLabel: 'Over 1.5 Goals',
+      marketType: 'Goals',
+    })],
+    1.1,
+    'balanced'
+  );
+
+  assert.deepEqual(
+    legs.map((leg) => leg.marketId),
+    ['keep-1x2-h']
+  );
+});
+
 test('a fixture with no framework-qualified market contributes no leg', () => {
   const fixture = makeFixture({
     id: 'none',
@@ -278,7 +344,7 @@ test('the probability strategy takes the most likely outcome on each fixture', (
       score: { home: null, away: null },
       markets: withFairProbabilities([
         makeMarket('p1-1x2-h', 2.2, '1X2', 'Home FC Win'),
-        makeMarket('p1-ou-15', 1.24, 'Goals', 'Over 1.5 Goals'),
+        makeMarket('p1-ou-u45', 1.24, 'Goals', 'Under 4.5 Goals'),
       ]),
       recommendedPickId: 'p1-1x2-h',
     }),
@@ -286,7 +352,7 @@ test('the probability strategy takes the most likely outcome on each fixture', (
 
   const legs = buildRecommendedAcca(fixtures, 1.2, 'probability');
 
-  assert.equal(legs[0].marketId, 'p1-ou-15');
+  assert.equal(legs[0].marketId, 'p1-ou-u45');
   assert.ok((legs[0].fairProbability ?? 0) > 70);
 });
 
@@ -374,7 +440,7 @@ test('probability legs carry the de-vigged value through to the ticket', () => {
     statusShort: 'NS',
     score: { home: null, away: null },
     markets: withFairProbabilities([
-      makeMarket('carry-ou-15', 1.25, 'Goals', 'Over 1.5 Goals'),
+      makeMarket('carry-ou-u45', 1.25, 'Goals', 'Under 4.5 Goals'),
     ]),
   });
 
