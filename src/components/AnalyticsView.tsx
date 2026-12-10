@@ -151,7 +151,7 @@ export function AnalyticsView({
   const pendingForceRef = useRef(false);
 
   /**
-   * One refresh at a time: mount, the five-minute poll and tab visibility can
+   * One refresh at a time: mount, the two-minute poll and tab visibility can
    * all fire together. The endpoint is time-gated server-side, but coalescing
    * here stops duplicate client requests. A forced click during an in-flight
    * check is queued rather than dropped, so an explicit Reload still lands.
@@ -182,7 +182,7 @@ export function AnalyticsView({
     void refreshTables(false);
     const interval = window.setInterval(
       () => void refreshTables(false),
-      5 * 60 * 1000
+      2 * 60 * 1000
     );
     const onVisibility = () => {
       if (document.visibilityState === 'visible') void refreshTables(false);

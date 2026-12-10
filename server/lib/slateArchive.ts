@@ -82,7 +82,18 @@ export async function writeArchivedSlate(slate: ArchivedSlate): Promise<void> {
 }
 
 export function isFixtureFinal(fixture: Fixture, nowMs: number): boolean {
-  if (fixture.status === 'Finished' || fixture.status === 'Void') return true;
+  if (fixture.status === 'Void') return true;
+  if (fixture.status === 'Finished') {
+    // A finished status without a score cannot settle a market. Keep it open
+    // until the feed publishes the full-time score; the grace window below
+    // still seals a feed that never does.
+    if (
+      typeof fixture.score?.home === 'number' &&
+      typeof fixture.score?.away === 'number'
+    ) {
+      return true;
+    }
+  }
   // Feed never published a result: seal after a grace window instead of
   // refetching the same match forever.
   if (!fixture.kickoffTimestamp) return false;

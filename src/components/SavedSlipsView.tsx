@@ -1,15 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import type {
-  AccaLeg,
-  Fixture,
-  SavedTicket,
-  SettlementStatus,
-} from '../types/fixtures.ts';
-import {
-  evaluateMarketSettlement,
-  formatTicketForCopy,
-} from '../utils/accaMath.ts';
+import type { AccaLeg, Fixture, SavedTicket } from '../types/fixtures.ts';
+import { formatTicketForCopy } from '../utils/accaMath.ts';
 import {
   resolveSettlementPool,
   type FixtureSnapshots,
@@ -25,6 +17,7 @@ import { buildSlipActivityData } from '../utils/slipActivity.ts';
 import { SavedMatchDetailDialog } from './SavedMatchDetailDialog.tsx';
 import { ShadowLedgerPanel } from './ShadowLedgerPanel.tsx';
 import { SlipDateGroups } from './tickets/SlipDateGroups.tsx';
+import { usePendingResultRefresh } from './tickets/usePendingResultRefresh.ts';
 import { DataStatus } from './ui/DataStatus.tsx';
 import { useDateGroupExpansion } from './ui/DateGroups.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
@@ -60,29 +53,6 @@ interface SavedSlipsViewProps {
 }
 
 const RESULT_REQUEST_BATCH = 20;
-const RESULT_REFRESH_CONCURRENCY = 3;
-
-async function runWithConcurrency<T>(
-  items: T[],
-  limit: number,
-  worker: (item: T) => Promise<void>
-): Promise<void> {
-  let next = 0;
-  const runners = Array.from(
-    { length: Math.min(limit, items.length) },
-    async () => {
-      while (next < items.length) {
-        const item = items[next++];
-        await worker(item);
-      }
-    }
-  );
-  await Promise.all(runners);
-}
-
-function isOpen(status: SettlementStatus): boolean {
-  return status === 'Pending' || status === 'Live';
-}
 
 export function SavedSlipsView({
   savedTickets,
@@ -99,10 +69,6 @@ export function SavedSlipsView({
   onLoadMatchDetails,
 }: SavedSlipsViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [refreshError, setRefreshError] = useState<string | null>(null);
-  const requestedResultsRef = useRef<Set<string>>(new Set());
-  const refreshInFlightRef = useRef(0);
 
   const [selectedMatch, setSelectedMatch] = useState<{
     ticket: SavedTicket;
@@ -127,79 +93,21 @@ export function SavedSlipsView({
   const groups = useMemo(() => groupTicketsByDate(savedTickets), [savedTickets]);
   const expansion = useDateGroupExpansion(groups, selectedDate);
 
-  /**
-   * Legs that still need a scoreline. Only fixtures whose kickoff has passed
-   * are requested, so a slip saved for next weekend is left alone.
-   */
-  const pendingFixtureIds = useMemo(() => {
-    const nowMs = Date.now();
-    const ids = new Set<string>();
-
-    for (const ticket of savedTickets) {
-      const pool = settlements.get(ticket.id)?.pool;
-      if (!pool) continue;
-      const byId = new Map(pool.map((fixture) => [fixture.id, fixture]));
-
-      for (const leg of ticket.legs) {
-        const fixture = byId.get(leg.fixtureId);
-        if (!fixture) {
-          ids.add(leg.fixtureId);
-          continue;
-        }
-
-        const status = evaluateMarketSettlement(fixture, {
-          id: leg.marketId,
-          label: leg.marketLabel,
-          marketType: leg.marketType,
-        });
-        if (!isOpen(status)) continue;
-
-        const kickoffInFuture =
-          fixture.status === 'Scheduled' &&
-          typeof fixture.kickoffTimestamp === 'number' &&
-          fixture.kickoffTimestamp > nowMs;
-        if (kickoffInFuture) continue;
-
-        ids.add(leg.fixtureId);
-      }
-    }
-
-    return [...ids].sort();
-  }, [savedTickets, settlements]);
-
-  const requestResults = useCallback(
-    async (fixtureIds: string[], forceRefresh = false) => {
-      if (fixtureIds.length === 0) return;
-      refreshInFlightRef.current += 1;
-      setIsRefreshing(true);
-      setRefreshError(null);
-      try {
-        await onRefreshResults(fixtureIds, forceRefresh);
-      } catch (error) {
-        setRefreshError(
-          error instanceof Error
-            ? error.message
-            : 'Could not refresh match results.'
-        );
-      } finally {
-        refreshInFlightRef.current -= 1;
-        if (refreshInFlightRef.current === 0) setIsRefreshing(false);
-      }
-    },
-    [onRefreshResults]
-  );
-
-  // Settle finished legs without the user hunting for their old matchday.
-  // Requested IDs are remembered so a feed that stays silent can't loop.
-  useEffect(() => {
-    const batch = pendingFixtureIds
-      .filter((id) => !requestedResultsRef.current.has(id))
-      .slice(0, RESULT_REQUEST_BATCH);
-    if (batch.length === 0) return;
-
-    for (const id of batch) requestedResultsRef.current.add(id);
-    void requestResults(batch);
-  }, [pendingFixtureIds, requestResults]);
+  // One shared loop drives the automatic pass, the visible poll and the manual
+  // button, so a finished match settles without the user reopening its matchday.
+  const {
+    pendingFixtureIds,
+    isRefreshing,
+    refreshError,
+    refreshPending,
+    clearError,
+  } = usePendingResultRefresh({
+    tickets: savedTickets,
+    settlements,
+    onRefreshResults,
+    batchSize: RESULT_REQUEST_BATCH,
+    pollIntervalMs: 60_000,
+  });
 
   const toggleAllGroups = () => expansion.setAll(!expansion.allExpanded);
 
@@ -275,14 +183,9 @@ export function SavedSlipsView({
     : null;
 
   const handleManualRefresh = async () => {
-    requestedResultsRef.current = new Set(pendingFixtureIds);
-    const batches: string[][] = [];
-    for (let i = 0; i < pendingFixtureIds.length; i += RESULT_REQUEST_BATCH) {
-      batches.push(pendingFixtureIds.slice(i, i + RESULT_REQUEST_BATCH));
-    }
-    await runWithConcurrency(batches, RESULT_REFRESH_CONCURRENCY, (batch) =>
-      requestResults(batch, true)
-    );
+    if (isRefreshing || pendingFixtureIds.length === 0) return;
+    clearError();
+    await refreshPending();
   };
 
   return (

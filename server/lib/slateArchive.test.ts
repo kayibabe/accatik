@@ -41,6 +41,32 @@ test('a finished matchday is settled', () => {
   assert.equal(isSlateSettled([finished], NOW), true);
 });
 
+test('a finished fixture without a published score is not settled', () => {
+  const finished = priced('a', {
+    status: 'Finished',
+    statusShort: 'FT',
+    score: { home: null, away: null },
+  });
+  assert.equal(isFixtureFinal(finished, NOW), false);
+  // The grace window still seals a feed that never publishes the score.
+  const stale = priced('a', {
+    status: 'Finished',
+    statusShort: 'FT',
+    score: { home: null, away: null },
+    kickoffTimestamp: NOW - 40 * HOUR,
+  });
+  assert.equal(isFixtureFinal(stale, NOW), true);
+});
+
+test('a void fixture is final even without a score', () => {
+  const voided = priced('a', {
+    status: 'Void',
+    statusShort: 'PST',
+    score: { home: null, away: null },
+  });
+  assert.equal(isFixtureFinal(voided, NOW), true);
+});
+
 test('a match the feed never resolved is sealed after the grace window', () => {
   const stale = priced('a', {
     status: 'Scheduled',

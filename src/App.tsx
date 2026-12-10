@@ -20,6 +20,9 @@ const PickGuideView = lazy(() =>
 const SavedSlipsView = lazy(() =>
   import('./components/SavedSlipsView.tsx').then((m) => ({ default: m.SavedSlipsView }))
 );
+const O25QualifiersView = lazy(() =>
+  import('./components/O25QualifiersView.tsx').then((m) => ({ default: m.O25QualifiersView }))
+);
 const MyActivityView = lazy(() =>
   import('./components/MyActivityView.tsx').then((m) => ({ default: m.MyActivityView }))
 );
@@ -617,6 +620,12 @@ export default function App() {
     fetchSlateForDate(nextDate, strategy, minOdds, maxLegs, false);
   };
 
+  /** Scanner rows on another matchday: load that board so the leg can be added. */
+  const handleOpenO25Date = (dateIso: string) => {
+    handleChangeDate(dateIso);
+    navigate('slate');
+  };
+
   // Explicitly unfreezes the selected matchday: fresh odds, a new capture
   // stamp, and picks rebuilt from that book. Ordinary refreshes never do this.
   const handleRecapturePrices = () => {
@@ -939,6 +948,102 @@ export default function App() {
     },
     []
   );
+
+  /**
+   * Keep the matchday on screen current without a manual refresh. Only the
+   * in-play and score-less fixtures are asked about, and only status/score are
+   * merged back — the archived prices and picks on the board stay frozen.
+   */
+  useEffect(() => {
+    if (!viewSlate || activeTab !== 'slate' || typeof window === 'undefined') {
+      return;
+    }
+    const dateIso = viewSlate.date;
+    let cancelled = false;
+    let inFlight = false;
+
+    const tick = async () => {
+      if (cancelled || inFlight) return;
+      if (document.visibilityState !== 'visible') return;
+
+      const nowMs = Date.now();
+      const ids = viewSlate.fixtures
+        .filter((fixture) => {
+          if (
+            fixture.status === 'Live' ||
+            fixture.awaitingResult ||
+            fixture.status === 'Finished'
+          ) {
+            // A Finished fixture stays here only until its score is published.
+            return (
+              fixture.status !== 'Finished' ||
+              typeof fixture.score?.home !== 'number' ||
+              typeof fixture.score?.away !== 'number'
+            );
+          }
+          return (
+            fixture.status === 'Scheduled' &&
+            typeof fixture.kickoffTimestamp === 'number' &&
+            fixture.kickoffTimestamp <= nowMs
+          );
+        })
+        .map((fixture) => fixture.id)
+        .filter((id) => /^\d+$/.test(id));
+      if (ids.length === 0) return;
+
+      inFlight = true;
+      try {
+        const refreshed = await handleRefreshSavedResults(ids);
+        if (cancelled || refreshed.length === 0) return;
+        const byId = new Map(refreshed.map((fixture) => [fixture.id, fixture]));
+        setSlate((current) => {
+          if (!current || current.date !== dateIso) return current;
+          const changed = current.fixtures.some((fixture) => {
+            const update = byId.get(fixture.id);
+            if (!update) return false;
+            return (
+              fixture.status !== update.status ||
+              fixture.statusShort !== update.statusShort ||
+              fixture.awaitingResult !== update.awaitingResult ||
+              fixture.score?.home !== update.score?.home ||
+              fixture.score?.away !== update.score?.away
+            );
+          });
+          if (!changed) return current;
+          return {
+            ...current,
+            fixtures: current.fixtures.map((fixture) => {
+              const update = byId.get(fixture.id);
+              if (!update) return fixture;
+              return {
+                ...fixture,
+                status: update.status,
+                statusShort: update.statusShort,
+                statusLong: update.statusLong,
+                awaitingResult: update.awaitingResult,
+                score: update.score,
+              };
+            }),
+          };
+        });
+      } catch {
+        // Best-effort: the saved-slip and analytics views have their own retries.
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const interval = window.setInterval(() => void tick(), 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [viewSlate, activeTab, handleRefreshSavedResults]);
 
   /**
    * Reads the archived board for a saved leg's matchday. Read-only: the
@@ -1274,6 +1379,14 @@ export default function App() {
             slateGuard={viewSlate?.ticketGuard}
             onGoToSlate={() => navigate('slate')}
             onApplyLegs={handleApplyPickGuideLegs}
+          />
+        ) : activeTab === 'o25-qualifiers' ? (
+          <O25QualifiersView
+            fixtures={viewSlate?.fixtures ?? []}
+            selectedLegs={selectedLegs}
+            onToggleMarket={handleToggleMarket}
+            onOpenDate={handleOpenO25Date}
+            onGoToSlate={() => navigate('slate')}
           />
         ) : viewSlate ? (
           <>

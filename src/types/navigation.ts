@@ -2,6 +2,7 @@
 export type ActiveTab =
   | 'slate'
   | 'pick-guide'
+  | 'o25-qualifiers'
   | 'acca'
   | 'positive-reads'
   | 'roi-research'
@@ -14,6 +15,7 @@ export type ActiveTab =
 export const ACTIVE_TABS: readonly ActiveTab[] = [
   'slate',
   'pick-guide',
+  'o25-qualifiers',
   'acca',
   'positive-reads',
   'roi-research',
@@ -47,6 +49,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { id: 'slate', label: 'Matchday Slate' },
       { id: 'pick-guide', label: 'Pick Shortlist' },
+      { id: 'o25-qualifiers', label: 'O2.5 Qualifiers' },
       { id: 'acca', label: 'Ticket Builder' },
     ],
   },

@@ -3,8 +3,10 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getHealth } from './server/api.ts';
+import { getHealth, publishRefreshedResults } from './server/api.ts';
+import { getApiFootballLimits } from './server/lib/apiFootball.ts';
 import { createRateLimiter } from './server/lib/cache.ts';
+import { settlePendingResults } from './server/lib/resultSettlement.ts';
 import { aiRouter } from './server/routes/ai.ts';
 import { analyticsRouter } from './server/routes/analytics.ts';
 import { fixturesRouter } from './server/routes/fixtures.ts';
@@ -15,6 +17,79 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const RATE_LIMIT_PER_MIN = Number(process.env.API_RATE_LIMIT_PER_MIN) || 60;
+
+const SETTLEMENT_INTERVAL_OVERRIDE = (() => {
+  const raw = process.env.MATCHSLIP_SETTLEMENT_INTERVAL_MS;
+  if (raw === undefined) return null;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+})();
+const SETTLEMENT_DISABLED =
+  SETTLEMENT_INTERVAL_OVERRIDE === 0 ||
+  process.env.MATCHSLIP_SETTLEMENT_DISABLED === '1';
+
+let settlementTimer: ReturnType<typeof setTimeout> | null = null;
+let settlementRunning = false;
+
+/**
+ * Finished matches must settle without waiting for someone to open that
+ * matchday. A live fixture is checked every minute; an unresolved feed or a
+ * limited plan backs off automatically so the loop cannot exhaust the quota.
+ */
+function settlementDelayMs(): number {
+  if (SETTLEMENT_INTERVAL_OVERRIDE !== null) return SETTLEMENT_INTERVAL_OVERRIDE;
+  const limits = getApiFootballLimits();
+  if (
+    limits?.planHint === 'free-or-limited' ||
+    (limits?.requestsRemaining !== null &&
+      limits?.requestsRemaining !== undefined &&
+      limits.requestsRemaining <= 20)
+  ) {
+    return 5 * 60_000;
+  }
+  return 60_000;
+}
+
+function scheduleSettlementSweep(): void {
+  if (SETTLEMENT_DISABLED) return;
+  settlementTimer = setTimeout(() => {
+    void runSettlementSweep();
+  }, settlementDelayMs());
+  settlementTimer.unref?.();
+}
+
+async function runSettlementSweep(): Promise<void> {
+  if (SETTLEMENT_DISABLED || settlementRunning) return;
+  settlementRunning = true;
+  const started = Date.now();
+  try {
+    const result = await settlePendingResults({
+      onFixturesUpdated: publishRefreshedResults,
+    });
+    if (result.errors.length > 0) {
+      console.warn('[settlement] sweep completed with errors', result.errors);
+    }
+    if (
+      result.changedDates.length > 0 ||
+      result.settledTickets > 0 ||
+      result.o25.files > 0
+    ) {
+      console.log(
+        `[settlement] ${result.changedDates.length} date(s) updated · ` +
+          `${result.finished} finished · ${result.voided} void · ` +
+          `${result.stillOpen} still open · ${result.requests} request(s) · ` +
+          `${result.settledTickets} ledger ticket(s) settled · ` +
+          `${result.o25.files} O25 scan file(s) settled · ` +
+          `${Date.now() - started}ms`
+      );
+    }
+  } catch (error) {
+    console.error('[settlement] sweep failed', error);
+  } finally {
+    settlementRunning = false;
+    scheduleSettlementSweep();
+  }
+}
 
 async function createServer() {
   const app = express();
@@ -77,6 +152,11 @@ async function createServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`MatchSlip server listening on http://localhost:${PORT}`);
+    if (SETTLEMENT_DISABLED) {
+      console.log('[settlement] automatic result settlement is disabled.');
+    } else {
+      void runSettlementSweep();
+    }
   });
 }
 

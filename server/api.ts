@@ -561,6 +561,41 @@ function indexFixtures(fixtures: Fixture[]): void {
 }
 
 /**
+ * Pushes a background settlement pass into the in-memory caches. Without this
+ * a five-minute slate cache could keep serving a live scoreline after the
+ * archive (and the ticket ledger) had already settled the match.
+ */
+export function publishRefreshedResults(
+  dateIso: string,
+  fresh: Fixture[]
+): void {
+  const byId = new Map(fresh.map((fixture) => [fixture.id, fixture]));
+  const cached = slateCache.get(dateIso);
+  if (cached) {
+    slateCache.set(dateIso, {
+      ...cached,
+      fixtures: cached.fixtures.map((fixture) => {
+        const update = byId.get(fixture.id);
+        if (!update) return fixture;
+        return {
+          ...fixture,
+          status: update.status,
+          statusShort: update.statusShort,
+          statusLong: update.statusLong,
+          awaitingResult: update.awaitingResult,
+          score: update.score,
+        };
+      }),
+    });
+  }
+
+  for (const fixture of fresh) {
+    resultCache.set(fixture.id, fixture);
+  }
+  indexFixtures(fresh);
+}
+
+/**
  * Cache → archive → API, in that order.
  *
  * - A settled matchday is served from disk and never costs another API call.

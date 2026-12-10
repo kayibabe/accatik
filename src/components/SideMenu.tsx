@@ -7,6 +7,7 @@ import {
   ChartColumn,
   ClipboardList,
   FlaskConical,
+  Goal,
   ListChecks,
   Sparkles,
   Target,
@@ -25,6 +26,7 @@ interface SideMenuProps {
 const TAB_ICONS: Record<ActiveTab, typeof CalendarDays> = {
   slate: CalendarDays,
   'pick-guide': ListChecks,
+  'o25-qualifiers': Goal,
   acca: ClipboardList,
   'positive-reads': Target,
   'roi-research': FlaskConical,
