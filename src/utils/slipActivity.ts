@@ -18,9 +18,10 @@ import type {
  * The signed-in user's own activity, projected from the slips they saved.
  *
  * This is deliberately a local projection of user data, not a copy of the
- * engine's global shadow ledger. Both the Saved Slips view and the My Activity
- * view read this same computation so settlement numbers cannot drift between
- * them. The engine ledger stays global and append-only in the API/function.
+ * engine's global shadow ledger. Both the Saved Slips archive and its
+ * Performance section read this same computation so settlement numbers cannot
+ * drift between them. The engine ledger stays global and append-only in the
+ * API/function.
  */
 
 export interface TicketSettlementEntry {

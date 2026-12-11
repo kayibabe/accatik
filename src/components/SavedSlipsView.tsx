@@ -13,7 +13,7 @@ import {
 } from '../utils/format.ts';
 import { groupTicketsByDate, ticketDateIso } from '../utils/savedTicketGroups.ts';
 import { buildSlipActivityData } from '../utils/slipActivity.ts';
-import { MyActivityView } from './MyActivityView.tsx';
+import { SavedPerformanceView } from './SavedPerformanceView.tsx';
 import { SavedMatchDetailDialog } from './SavedMatchDetailDialog.tsx';
 import { ShadowLedgerPanel } from './ShadowLedgerPanel.tsx';
 import { SlipDateGroups } from './tickets/SlipDateGroups.tsx';
@@ -219,7 +219,22 @@ export function SavedSlipsView({
         }
       />
 
-      {savedTickets.length === 0 ? (
+      <TabNav
+        items={SAVED_SECTIONS}
+        activeId={section}
+        onSelect={onSectionChange}
+        label="Saved pages"
+      />
+
+      {section === 'performance' ? (
+        <SavedPerformanceView
+          savedTickets={savedTickets}
+          activity={activity}
+          todayDate={todayDate}
+          selectedDate={selectedDate}
+          onGoToSlate={onGoToSlate}
+        />
+      ) : savedTickets.length === 0 ? (
         <EmptyState
           title="No saved accumulator slips yet"
           description="Saving a pre-match accumulator stores its legs, odds, stake and captured price snapshot here. Settlements and personal performance are tracked automatically as results arrive."
@@ -235,24 +250,6 @@ export function SavedSlipsView({
         />
       ) : (
         <>
-          <TabNav
-            items={SAVED_SECTIONS}
-            activeId={section}
-            onSelect={onSectionChange}
-            label="Saved pages"
-          />
-
-          {section === 'performance' ? (
-            <MyActivityView
-              savedTickets={savedTickets}
-              fixtures={fixtures}
-              fixtureSnapshots={fixtureSnapshots}
-              todayDate={todayDate}
-              selectedDate={selectedDate}
-              onGoToSlate={onGoToSlate}
-            />
-          ) : (
-            <>
           <div
             aria-label="Saved slip status"
             className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm"
@@ -340,8 +337,6 @@ export function SavedSlipsView({
           />
 
           <ShadowLedgerPanel />
-            </>
-          )}
         </>
       )}
 

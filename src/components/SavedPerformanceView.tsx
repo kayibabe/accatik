@@ -1,15 +1,14 @@
 import { useMemo } from 'react';
-import type { Fixture, SavedTicket } from '../types/fixtures.ts';
-import type { FixtureSnapshots } from '../utils/fixtureSnapshots.ts';
-import { buildSlipActivityData } from '../utils/slipActivity.ts';
+import type { SavedTicket } from '../types/fixtures.ts';
+import type { SlipActivityData } from '../utils/slipActivity.ts';
 import { SlipPerformancePanel } from './SlipPerformancePanel.tsx';
 import { RecentActivityList } from './tickets/RecentActivityList.tsx';
 import { EmptyState } from './ui/States.tsx';
 
-interface MyActivityViewProps {
+interface SavedPerformanceViewProps {
   savedTickets: SavedTicket[];
-  fixtures: Fixture[];
-  fixtureSnapshots: FixtureSnapshots;
+  /** Settlement projection built once by the Saved Slips page. */
+  activity: SlipActivityData;
   /** CAT calendar date, used for "Today"/"Yesterday" labels. */
   todayDate: string;
   /** Matchday selected in the date bar, whose group opens by default. */
@@ -24,22 +23,17 @@ const RECENT_LIMIT = 12;
  *
  * Everything here comes from the slips this user saved. It is intentionally
  * separate from the global Shadow Ticket Ledger (the engine's append-only
- * proof), and shares its settlement math with the Saved Slips archive through
- * buildSlipActivityData so the two never disagree. This is the only surface
- * that renders the full performance breakdown.
+ * proof), and shares its settlement math with the slip archive through the
+ * activity projection the parent builds, so the two never disagree. This is
+ * the only surface that renders the full performance breakdown.
  */
-export function MyActivityView({
+export function SavedPerformanceView({
   savedTickets,
-  fixtures,
-  fixtureSnapshots,
+  activity,
   todayDate,
   selectedDate,
   onGoToSlate,
-}: MyActivityViewProps) {
-  const activity = useMemo(
-    () => buildSlipActivityData(savedTickets, fixtures, fixtureSnapshots),
-    [savedTickets, fixtures, fixtureSnapshots]
-  );
+}: SavedPerformanceViewProps) {
   const { settlements, analytics, daily, oddsBands, marketTypes } = activity;
 
   const recent = useMemo(

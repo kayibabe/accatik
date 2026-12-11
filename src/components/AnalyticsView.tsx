@@ -355,7 +355,6 @@ export function AnalyticsView({
 
       {currentSection === 'sources' ? (
         <SourcesView
-          embedded
           sources={sources}
           displayDate={displayDate}
           cachedAt={cachedAt}

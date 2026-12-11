@@ -3,7 +3,6 @@ import type { GroundingSource } from '../types/fixtures.ts';
 import { fmtCount } from '../utils/format.ts';
 import { DataCard } from './ui/DataCard.tsx';
 import { DataStatus } from './ui/DataStatus.tsx';
-import { PageHeader } from './ui/PageHeader.tsx';
 import { EmptyState } from './ui/States.tsx';
 
 interface SourcesViewProps {
@@ -11,31 +10,22 @@ interface SourcesViewProps {
   displayDate: string;
   cachedAt: string;
   onGoToSlate: () => void;
-  /** Renders only the body when hosted inside another page's sub-tab. */
-  embedded?: boolean;
 }
 
-function retrievalLabel(cachedAt: string): string {
-  if (!cachedAt) return 'Retrieved today';
-  const parsed = new Date(cachedAt);
-  if (Number.isNaN(parsed.getTime())) return 'Retrieved time unknown';
-  return `Retrieved ${parsed.toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Africa/Blantyre',
-  })} CAT`;
-}
-
+/**
+ * Slate grounding citations, shown as the Sources page of Analytics.
+ *
+ * The former standalone screen header now lives on the Analytics page, so this
+ * view renders only its body.
+ */
 export function SourcesView({
   sources,
   displayDate,
   cachedAt,
   onGoToSlate,
-  embedded = false,
 }: SourcesViewProps) {
-  const body = (
-    <>
+  return (
+    <div className="space-y-6">
       <DataStatus
         source="Fixture schedule & odds grounding"
         mode="Reference"
@@ -91,23 +81,6 @@ export function SourcesView({
           ))}
         </DataCard>
       )}
-    </>
-  );
-
-  if (embedded) {
-    return <div className="space-y-6">{body}</div>;
-  }
-
-  return (
-    <section aria-label="Verified Fixture Sources" className="space-y-6">
-      <PageHeader
-        eyebrow={`${displayDate} · ${retrievalLabel(cachedAt)}`}
-        title="Live Schedule & Odds Grounding Sources"
-        description="Read-only reference list of the external URLs attached to this slate and to fixture news lookups. Refresh the slate from the fixture board to gather new citations."
-        scope="global"
-        onBack={onGoToSlate}
-      />
-      {body}
-    </section>
+    </div>
   );
 }

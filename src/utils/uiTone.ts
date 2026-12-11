@@ -158,7 +158,7 @@ export const SCOPE_META: Record<
 /**
  * Canonical metric definitions used by the info affordances on data-heavy
  * screens. The same key always shows the same wording so numbers mean the
- * same thing in Analytics, My Activity and Saved Slips.
+ * same thing in Analytics and Saved Slips.
  */
 export const METRIC_INFO: Record<
   string,
