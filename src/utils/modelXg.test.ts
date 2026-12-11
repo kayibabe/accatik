@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Fixture } from '../types/fixtures.ts';
 import {
-  formatModelXg,
   formatXg,
   getModelXg,
   getXgDisplay,
@@ -86,8 +85,22 @@ test('display falls back to a labelled market estimate', () => {
   assert.equal(getXgDisplay(withFramework)?.source, 'framework');
 });
 
-test('formats the pair with home and away labels', () => {
-  const xg = getModelXg(withModelXg(1.234, 0.867));
-  assert.ok(xg);
-  assert.equal(formatModelXg(xg), 'xG (model): Home 1.23 / Away 0.87');
+test('formats the pair with home, away and total labels', () => {
+  const display = getXgDisplay(withModelXg(1.234, 0.867));
+  assert.ok(display);
+  assert.equal(
+    formatXg(display),
+    'xG (model): Home 1.23 / Away 0.87 · Total λ 2.10'
+  );
+});
+
+test('rounds the total once from the raw lambdas', () => {
+  // Home and Away each round up to .23/.87 (sum 2.10), but the true total
+  // 1.234 + 0.874 = 2.108 rounds to 2.11. The total must use the raw sum.
+  const display = getXgDisplay(withModelXg(1.234, 0.874));
+  assert.ok(display);
+  assert.equal(
+    formatXg(display),
+    'xG (model): Home 1.23 / Away 0.87 · Total λ 2.11'
+  );
 });

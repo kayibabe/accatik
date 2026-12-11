@@ -14,9 +14,9 @@ export interface ModelXg {
 }
 
 export const MODEL_XG_TITLE =
-  'Expected goals from the framework model, not an observed xG feed.';
+  'Expected goals from the framework model, not an observed xG feed. Total λ is Home + Away, the expected goals for the whole match.';
 export const MARKET_XG_TITLE =
-  'Expected goals estimated from the priced 1X2 and Over/Under 2.5 markets, not an observed xG feed.';
+  'Expected goals estimated from the priced 1X2 and Over/Under 2.5 markets, not an observed xG feed. Total λ is Home + Away, the expected goals for the whole match.';
 
 function isUsable(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -28,11 +28,6 @@ export function getModelXg(fixture: Fixture): ModelXg | null {
   const lambdaAway = fixture.modelXgAway ?? fixture.framework?.model?.lambdaAway;
   if (!isUsable(lambdaHome) || !isUsable(lambdaAway)) return null;
   return { home: lambdaHome, away: lambdaAway };
-}
-
-/** One consistent label for the model xG pair across match views. */
-export function formatModelXg(xg: ModelXg): string {
-  return `xG (model): Home ${fmtFixed(xg.home)} / Away ${fmtFixed(xg.away)}`;
 }
 
 export interface XgDisplay extends ModelXg {
@@ -47,9 +42,12 @@ export function getXgDisplay(fixture: Fixture): XgDisplay | null {
   return market ? { ...market, source: 'market' } : null;
 }
 
+/** One consistent label for the model xG pair and its total across match views. */
 export function formatXg(xg: XgDisplay): string {
   const label = xg.source === 'market' ? 'xG (market estimate)' : 'xG (model)';
-  return `${label}: Home ${fmtFixed(xg.home)} / Away ${fmtFixed(xg.away)}`;
+  // Sum the raw lambdas and round once: adding the already-rounded strings
+  // would drift from the true total.
+  return `${label}: Home ${fmtFixed(xg.home)} / Away ${fmtFixed(xg.away)} · Total λ ${fmtFixed(xg.home + xg.away)}`;
 }
 
 export function xgTitle(xg: XgDisplay): string {
