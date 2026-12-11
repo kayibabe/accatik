@@ -6,7 +6,20 @@ test('unknown tabs fall back to the slate', () => {
   assert.equal(parseAppUrlState('?tab=nope').tab, 'slate');
   assert.equal(parseAppUrlState('?tab=roi').tab, 'slate');
   assert.equal(parseAppUrlState('?tab=analytics').tab, 'analytics');
-  assert.equal(parseAppUrlState('?tab=pick-guide').tab, 'pick-guide');
+});
+
+test('folded tabs land on their new page and sub-section', () => {
+  const pickGuide = parseAppUrlState('?tab=pick-guide');
+  assert.equal(pickGuide.tab, 'slate');
+  assert.equal(pickGuide.section, 'pick-shortlist');
+
+  const sources = parseAppUrlState('?tab=sources');
+  assert.equal(sources.tab, 'analytics');
+  assert.equal(sources.section, 'sources');
+
+  const activity = parseAppUrlState('?tab=activity');
+  assert.equal(activity.tab, 'saved');
+  assert.equal(activity.section, 'performance');
 });
 
 test('dates are validated and fall back to the supplied default', () => {

@@ -232,25 +232,28 @@ export function PositiveRoiView({
       {loading && !qualified && error?.scope !== 'load' ? (
         <LoadingState label="Loading ROI research cards…" count={4} />
       ) : currentSection === 'overview' ? (
-        <PositiveRoiOverview
-          displayDate={displayDate}
-          qualified={qualified}
-          promotedCount={promoted.length}
-          registrySnapshot={registry[0]?.snapshotDateIso ?? null}
-          loading={loading}
-          building={building}
-          onRefresh={() => void load()}
-          onGenerate={() => void generate()}
-          onGoToSlate={onGoToSlate}
-        />
-      ) : currentSection === 'cards' ? (
-        <ResearchTicketCard
-          ticket={ticket}
-          canGenerate={
-            (qualified?.eligibleCount ?? 0) > 0 && !building && !loading
-          }
-          onGenerate={() => void generate()}
-        />
+        <div className="space-y-4">
+          <PositiveRoiOverview
+            displayDate={displayDate}
+            qualified={qualified}
+            promotedCount={promoted.length}
+            registrySnapshot={registry[0]?.snapshotDateIso ?? null}
+            loading={loading}
+            building={building}
+            onRefresh={() => void load()}
+            onGenerate={() => void generate()}
+            onGoToSlate={onGoToSlate}
+          />
+          {ticket && (
+            <ResearchTicketCard
+              ticket={ticket}
+              canGenerate={
+                (qualified?.eligibleCount ?? 0) > 0 && !building && !loading
+              }
+              onGenerate={() => void generate()}
+            />
+          )}
+        </div>
       ) : (
         <QualifiedPicksTable
           rows={rows}

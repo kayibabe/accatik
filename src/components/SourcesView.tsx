@@ -11,6 +11,8 @@ interface SourcesViewProps {
   displayDate: string;
   cachedAt: string;
   onGoToSlate: () => void;
+  /** Renders only the body when hosted inside another page's sub-tab. */
+  embedded?: boolean;
 }
 
 function retrievalLabel(cachedAt: string): string {
@@ -30,17 +32,10 @@ export function SourcesView({
   displayDate,
   cachedAt,
   onGoToSlate,
+  embedded = false,
 }: SourcesViewProps) {
-  return (
-    <section aria-label="Verified Fixture Sources" className="space-y-6">
-      <PageHeader
-        eyebrow={`${displayDate} · ${retrievalLabel(cachedAt)}`}
-        title="Live Schedule & Odds Grounding Sources"
-        description="Read-only reference list of the external URLs attached to this slate and to fixture news lookups. Refresh the slate from the fixture board to gather new citations."
-        scope="global"
-        onBack={onGoToSlate}
-      />
-
+  const body = (
+    <>
       <DataStatus
         source="Fixture schedule & odds grounding"
         mode="Reference"
@@ -96,6 +91,23 @@ export function SourcesView({
           ))}
         </DataCard>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return <div className="space-y-6">{body}</div>;
+  }
+
+  return (
+    <section aria-label="Verified Fixture Sources" className="space-y-6">
+      <PageHeader
+        eyebrow={`${displayDate} · ${retrievalLabel(cachedAt)}`}
+        title="Live Schedule & Odds Grounding Sources"
+        description="Read-only reference list of the external URLs attached to this slate and to fixture news lookups. Refresh the slate from the fixture board to gather new citations."
+        scope="global"
+        onBack={onGoToSlate}
+      />
+      {body}
     </section>
   );
 }

@@ -60,7 +60,6 @@ const ROI_STATUS_LABEL: Record<string, string> = {
 
 export const POSITIVE_ROI_SECTIONS = [
   { id: 'overview', label: 'Overview' },
-  { id: 'cards', label: 'Cards' },
   { id: 'table', label: 'Table' },
   { id: 'combination-roi', label: 'Combination ROI' },
 ] as const;

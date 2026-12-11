@@ -8,6 +8,7 @@ import { DatePickerControl } from './components/DatePickerControl.tsx';
 import { FixtureBoard } from './components/FixtureBoard.tsx';
 import { AccaTicketSlip } from './components/AccaTicketSlip.tsx';
 import { ErrorState, LoadingState } from './components/ui/States.tsx';
+import { TabNav } from './components/ui/TabNav.tsx';
 
 // Secondary views are loaded on demand so the matchday slate stays the small,
 // immediate entry point. Shared types and slate helpers remain in the shell.
@@ -23,9 +24,6 @@ const SavedSlipsView = lazy(() =>
 const O25QualifiersView = lazy(() =>
   import('./components/O25QualifiersView.tsx').then((m) => ({ default: m.O25QualifiersView }))
 );
-const MyActivityView = lazy(() =>
-  import('./components/MyActivityView.tsx').then((m) => ({ default: m.MyActivityView }))
-);
 const AnalyticsView = lazy(() =>
   import('./components/AnalyticsView.tsx').then((m) => ({ default: m.AnalyticsView }))
 );
@@ -34,9 +32,6 @@ const RoiResearchView = lazy(() =>
 );
 const PositiveReadMatches = lazy(() =>
   import('./components/analytics/PositiveReadMatches.tsx').then((m) => ({ default: m.PositiveReadMatches }))
-);
-const SourcesView = lazy(() =>
-  import('./components/SourcesView.tsx').then((m) => ({ default: m.SourcesView }))
 );
 const AiView = lazy(() =>
   import('./components/AiView.tsx').then((m) => ({ default: m.AiView }))
@@ -1136,9 +1131,16 @@ export default function App() {
     activeTab === 'ai' ||
     activeTab === 'positive-reads' ||
     activeTab === 'roi-research' ||
-    activeTab === 'sources' ||
-    activeTab === 'saved' ||
-    activeTab === 'activity';
+    activeTab === 'saved';
+
+  // The Slate hosts the Pick Shortlist as a second page. Any other section
+  // value (including the in-page filter/result anchors) keeps the board.
+  const slateSections = [
+    { id: 'board', label: 'Board' },
+    { id: 'pick-shortlist', label: 'Pick Shortlist' },
+  ] as const;
+  const slateSection: (typeof slateSections)[number]['id'] =
+    activeSection === 'pick-shortlist' ? 'pick-shortlist' : 'board';
   const showGlobalSlateState = !viewSlate && (isLoading || Boolean(errorMessage));
   const blockSlateDependentTab = showGlobalSlateState && !slateIndependentTab;
 
@@ -1305,8 +1307,9 @@ export default function App() {
             strategyName={strategyCopy.title}
             minOdds={minOdds}
             maxLegs={maxLegs}
-            todayDate={todayDate}
-            selectedDate={selectedDate}
+            sources={allSources}
+            displayDate={viewSlate?.displayDate ?? selectedDate}
+            cachedAt={viewSlate?.cachedAt ?? ''}
             activeSection={activeSection}
             onSectionChange={selectSection}
             onGoToSlate={() => navigate('slate')}
@@ -1327,7 +1330,6 @@ export default function App() {
             strategy={strategy}
             todayDate={todayDate}
             refreshKey={slateRefreshKey}
-            mode="build"
             selectedDate={selectedDate}
             onAddPicks={handleAddPositiveReadPicks}
             onOpenTicket={() => navigate('acca')}
@@ -1349,36 +1351,13 @@ export default function App() {
             todayDate={todayDate}
             selectedDate={selectedDate}
             hasCurrentTicket={selectedLegs.length > 0}
+            activeSection={activeSection}
+            onSectionChange={selectSection}
             onLoadTicket={handleLoadTicket}
             onDeleteTicket={handleDeleteTicket}
             onGoToSlate={() => navigate('slate')}
-            onGoToActivity={() => navigate('activity')}
             onRefreshResults={handleRefreshSavedResults}
             onLoadMatchDetails={handleLoadMatchDetails}
-          />
-        ) : activeTab === 'activity' ? (
-          <MyActivityView
-            savedTickets={savedTickets}
-            fixtures={viewSlate?.fixtures ?? []}
-            fixtureSnapshots={fixtureSnapshots}
-            todayDate={todayDate}
-            selectedDate={selectedDate}
-            onGoToSlate={() => navigate('slate')}
-          />
-        ) : activeTab === 'sources' ? (
-          <SourcesView
-            sources={allSources}
-            displayDate={viewSlate?.displayDate ?? selectedDate}
-            cachedAt={viewSlate?.cachedAt ?? ''}
-            onGoToSlate={() => navigate('slate')}
-          />
-        ) : activeTab === 'pick-guide' ? (
-          <PickGuideView
-            fixtures={viewSlate?.fixtures ?? []}
-            strategy={strategy}
-            slateGuard={viewSlate?.ticketGuard}
-            onGoToSlate={() => navigate('slate')}
-            onApplyLegs={handleApplyPickGuideLegs}
           />
         ) : activeTab === 'o25-qualifiers' ? (
           <O25QualifiersView
@@ -1391,61 +1370,79 @@ export default function App() {
         ) : viewSlate ? (
           <>
             {activeTab === 'slate' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-7 min-w-0">
-                  <FixtureBoard
+              <div className="space-y-6">
+                <TabNav
+                  items={slateSections}
+                  activeId={slateSection}
+                  onSelect={selectSection}
+                  label="Slate pages"
+                />
+                {slateSection === 'pick-shortlist' ? (
+                  <PickGuideView
                     fixtures={viewSlate.fixtures}
-                    selectedDate={selectedDate}
-                    todayDate={todayDate}
-                    dataProvider={viewSlate.dataProvider || 'API-Football Pro'}
-                    slateSource={viewSlate.slateSource}
-                    capturedAt={viewSlate.capturedAt}
-                    isFetchingDate={isLoading}
-                    isRecapturing={isRecapturing}
-                    onRecapturePrices={handleRecapturePrices}
-                    selectedLegs={selectedLegs}
                     strategy={strategy}
-                    onToggleMarket={handleToggleMarket}
-                    deepAnalyses={deepAnalyses}
-                    analyzingIds={analyzingIds}
-                    analysisErrors={analysisErrors}
-                    onRequestDeepAnalysis={handleRequestDeepAnalysis}
-                    filters={filters}
-                    onFiltersChange={handleFiltersChange}
-                    activePreset={filterPreset}
-                    onPresetChange={(id) =>
-                      applyFilterPreset(id === 'custom' ? 'default' : id)
-                    }
+                    slateGuard={viewSlate.ticketGuard}
+                    onGoToSlate={() => selectSection('board')}
+                    onApplyLegs={handleApplyPickGuideLegs}
                   />
-                </div>
-                <div className="lg:col-span-5 min-w-0">
-                  <AccaTicketSlip
-                    legs={selectedLegs}
-                    fixtures={viewSlate.fixtures}
-                    minOdds={minOdds}
-                    maxLegs={maxLegs}
-                    strategy={strategy}
-                    displayDate={viewSlate.displayDate}
-                    framework={viewSlate.framework}
-                    stake={stake}
-                    onChangeStake={setStake}
-                    onChangeStrategy={handleChangeStrategy}
-                    onChangeMinOdds={handleChangeMinOdds}
-                    onChangeMaxLegs={handleChangeMaxLegs}
-                    onApplyShape={handleApplyShape}
-                    onRemoveLeg={handleRemoveLeg}
-                    onToggleLock={handleToggleLock}
-                    onAutoCompleteToTarget={handleAutoCompleteToTarget}
-                    onRebuildUnlocked={handleRebuildUnlocked}
-                    onResetRecommended={handleResetRecommended}
-                    onTrimToRecommended={handleTrimToRecommended}
-                    onClearAll={() => {
-                      setSelectedLegs([]);
-                      setSlipOrigin('slate');
-                    }}
-                    onSaveTicket={handleSaveTicket}
-                  />
-                </div>
+                ) : (
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <div className="lg:col-span-7 min-w-0">
+                      <FixtureBoard
+                        fixtures={viewSlate.fixtures}
+                        selectedDate={selectedDate}
+                        todayDate={todayDate}
+                        dataProvider={viewSlate.dataProvider || 'API-Football Pro'}
+                        slateSource={viewSlate.slateSource}
+                        capturedAt={viewSlate.capturedAt}
+                        isFetchingDate={isLoading}
+                        isRecapturing={isRecapturing}
+                        onRecapturePrices={handleRecapturePrices}
+                        selectedLegs={selectedLegs}
+                        strategy={strategy}
+                        onToggleMarket={handleToggleMarket}
+                        deepAnalyses={deepAnalyses}
+                        analyzingIds={analyzingIds}
+                        analysisErrors={analysisErrors}
+                        onRequestDeepAnalysis={handleRequestDeepAnalysis}
+                        filters={filters}
+                        onFiltersChange={handleFiltersChange}
+                        activePreset={filterPreset}
+                        onPresetChange={(id) =>
+                          applyFilterPreset(id === 'custom' ? 'default' : id)
+                        }
+                      />
+                    </div>
+                    <div className="lg:col-span-5 min-w-0">
+                      <AccaTicketSlip
+                        legs={selectedLegs}
+                        fixtures={viewSlate.fixtures}
+                        minOdds={minOdds}
+                        maxLegs={maxLegs}
+                        strategy={strategy}
+                        displayDate={viewSlate.displayDate}
+                        framework={viewSlate.framework}
+                        stake={stake}
+                        onChangeStake={setStake}
+                        onChangeStrategy={handleChangeStrategy}
+                        onChangeMinOdds={handleChangeMinOdds}
+                        onChangeMaxLegs={handleChangeMaxLegs}
+                        onApplyShape={handleApplyShape}
+                        onRemoveLeg={handleRemoveLeg}
+                        onToggleLock={handleToggleLock}
+                        onAutoCompleteToTarget={handleAutoCompleteToTarget}
+                        onRebuildUnlocked={handleRebuildUnlocked}
+                        onResetRecommended={handleResetRecommended}
+                        onTrimToRecommended={handleTrimToRecommended}
+                        onClearAll={() => {
+                          setSelectedLegs([]);
+                          setSlipOrigin('slate');
+                        }}
+                        onSaveTicket={handleSaveTicket}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1453,20 +1450,15 @@ export default function App() {
               <CuratedAccaView
                 strategyName={strategyCopy.title}
                 strategySummary={strategyCopy.summary}
-                selectedDate={selectedDate}
                 displayDate={viewSlate.displayDate}
                 isFetchingDate={isLoading}
                 legs={selectedLegs}
                 fixtures={viewSlate.fixtures}
-                savedTickets={savedTickets}
-                fixtureSnapshots={fixtureSnapshots}
-                todayDate={todayDate}
                 framework={viewSlate.framework}
                 minOdds={minOdds}
                 stake={stake}
                 onGoToSlate={() => navigate('slate')}
                 onOpenArchive={() => navigate('saved')}
-                onRefreshResults={handleRefreshSavedResults}
                 onSaveTicket={handleSaveTicket}
                 onAutoComplete={handleAutoCompleteToTarget}
               />

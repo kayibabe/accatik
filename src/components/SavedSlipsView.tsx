@@ -10,10 +10,10 @@ import {
   fmtCount,
   fmtPercent,
   fmtSignedPercent,
-  fmtUnits,
 } from '../utils/format.ts';
 import { groupTicketsByDate, ticketDateIso } from '../utils/savedTicketGroups.ts';
 import { buildSlipActivityData } from '../utils/slipActivity.ts';
+import { MyActivityView } from './MyActivityView.tsx';
 import { SavedMatchDetailDialog } from './SavedMatchDetailDialog.tsx';
 import { ShadowLedgerPanel } from './ShadowLedgerPanel.tsx';
 import { SlipDateGroups } from './tickets/SlipDateGroups.tsx';
@@ -22,6 +22,19 @@ import { DataStatus } from './ui/DataStatus.tsx';
 import { useDateGroupExpansion } from './ui/DateGroups.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
 import { EmptyState, ErrorState, InlineLoading } from './ui/States.tsx';
+import { TabNav } from './ui/TabNav.tsx';
+
+const SAVED_SECTIONS = [
+  { id: 'slips', label: 'Slips' },
+  { id: 'performance', label: 'Performance' },
+] as const;
+
+type SavedSectionId = (typeof SAVED_SECTIONS)[number]['id'];
+
+/** Unknown or stale deep links land on the slip archive. */
+function resolveSavedSection(value: string | undefined): SavedSectionId {
+  return value === 'performance' ? 'performance' : 'slips';
+}
 
 interface SavedSlipsViewProps {
   savedTickets: SavedTicket[];
@@ -33,14 +46,12 @@ interface SavedSlipsViewProps {
   selectedDate: string;
   /** Whether loading a saved ticket would replace picks already in the builder. */
   hasCurrentTicket: boolean;
+  /** Deep-linkable page selected in the Slips/Performance tab strip. */
+  activeSection?: string;
+  onSectionChange: (id: string) => void;
   onLoadTicket: (ticket: SavedTicket) => void;
   onDeleteTicket: (ticketId: string) => void;
   onGoToSlate: () => void;
-  /**
-   * Opens the authoritative analytics screen. Optional so existing callers
-   * keep working; the slate is used as a safe fallback.
-   */
-  onGoToActivity?: () => void;
   onRefreshResults: (
     fixtureIds: string[],
     forceRefresh?: boolean
@@ -61,14 +72,16 @@ export function SavedSlipsView({
   todayDate,
   selectedDate,
   hasCurrentTicket,
+  activeSection,
+  onSectionChange,
   onLoadTicket,
   onDeleteTicket,
   onGoToSlate,
-  onGoToActivity,
   onRefreshResults,
   onLoadMatchDetails,
 }: SavedSlipsViewProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const section = resolveSavedSection(activeSection);
 
   const [selectedMatch, setSelectedMatch] = useState<{
     ticket: SavedTicket;
@@ -79,11 +92,8 @@ export function SavedSlipsView({
   const [matchDetailError, setMatchDetailError] = useState<string | null>(null);
   const matchDetailRequestRef = useRef(0);
 
-  const goToActivity = onGoToActivity ?? onGoToSlate;
-
-  // Personal activity projection, shared with the My Activity view so both
-  // screens report identical settlement and performance numbers. The detailed
-  // panels are rendered only on that authoritative screen.
+  // Personal activity projection, shared with the Performance section so both
+  // surfaces report identical settlement and performance numbers.
   const activity = useMemo(
     () => buildSlipActivityData(savedTickets, fixtures, fixtureSnapshots),
     [savedTickets, fixtures, fixtureSnapshots]
@@ -191,9 +201,9 @@ export function SavedSlipsView({
   return (
     <section aria-label="Saved Accumulator Slips" className="space-y-6">
       <PageHeader
-        eyebrow="Ticket Archive"
-        title="Saved Accumulator Slips"
-        description="Your personal archive of saved slips. Settlements come from captured price snapshots and the live slate."
+        eyebrow="Ticket Archive & Performance"
+        title="Saved Slips"
+        description="Your personal archive of saved slips and their settlement record. Settlements come from captured price snapshots and the live slate."
         scope="personal"
         onBack={onGoToSlate}
       />
@@ -225,52 +235,48 @@ export function SavedSlipsView({
         />
       ) : (
         <>
-          <section
+          <TabNav
+            items={SAVED_SECTIONS}
+            activeId={section}
+            onSelect={onSectionChange}
+            label="Saved pages"
+          />
+
+          {section === 'performance' ? (
+            <MyActivityView
+              savedTickets={savedTickets}
+              fixtures={fixtures}
+              fixtureSnapshots={fixtureSnapshots}
+              todayDate={todayDate}
+              selectedDate={selectedDate}
+              onGoToSlate={onGoToSlate}
+            />
+          ) : (
+            <>
+          <div
             aria-label="Saved slip status"
-            className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-2.5">
-              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-600">
-                Status snapshot
-              </h2>
-              <button
-                type="button"
-                onClick={goToActivity}
-                className="text-sm font-semibold text-emerald-700 hover:text-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 cursor-pointer"
-              >
-                Full performance in My Performance
-              </button>
-            </div>
-            <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-              <div className="px-4 py-3">
-                <p className="text-xs font-medium text-slate-600">Open slips</p>
-                <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
-                  {fmtCount(analytics.open)}
-                </p>
-                <p className="mt-1 text-xs text-slate-600">
-                  {fmtCount(analytics.total)} saved in this browser
-                </p>
-              </div>
-              <div className="px-4 py-3">
-                <p className="text-xs font-medium text-slate-600">Settled slips</p>
-                <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
-                  {fmtCount(analytics.decided + analytics.voided)}
-                </p>
-                <p className="mt-1 text-xs text-slate-600">
-                  {fmtPercent(analytics.hitRate)} hit rate
-                </p>
-              </div>
-              <div className="px-4 py-3">
-                <p className="text-xs font-medium text-slate-600">ROI</p>
-                <p className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-900">
-                  {fmtSignedPercent(analytics.roi)}
-                </p>
-                <p className="mt-1 text-xs text-slate-600">
-                  Net {fmtUnits(analytics.netPnl)} · full breakdown in My Performance
-                </p>
-              </div>
-            </div>
-          </section>
+            <p className="text-slate-600">
+              <span className="font-semibold text-slate-900">
+                {fmtCount(analytics.total)}
+              </span>{' '}
+              saved · {fmtCount(analytics.open)} open ·{' '}
+              {fmtCount(analytics.decided + analytics.voided)} settled ·{' '}
+              {fmtPercent(analytics.hitRate)} hit rate ·{' '}
+              <span className="font-semibold text-slate-900">
+                {fmtSignedPercent(analytics.roi)}
+              </span>{' '}
+              ROI
+            </p>
+            <button
+              type="button"
+              onClick={() => onSectionChange('performance')}
+              className="text-sm font-semibold text-emerald-700 hover:text-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 cursor-pointer"
+            >
+              Full breakdown in Performance
+            </button>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-slate-500">
@@ -334,6 +340,8 @@ export function SavedSlipsView({
           />
 
           <ShadowLedgerPanel />
+            </>
+          )}
         </>
       )}
 

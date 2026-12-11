@@ -12,48 +12,33 @@ import type {
   AccaLeg,
   Fixture,
   FrameworkSlateSummary,
-  SavedTicket,
 } from '../types/fixtures.ts';
-import type { FixtureSnapshots } from '../utils/fixtureSnapshots.ts';
-import {
-  calculatePotentialReturn,
-  calculateTotalOdds,
-  evaluateTicketSettlement,
-  formatTicketForCopy,
-} from '../utils/accaMath.ts';
-import { fmtCount, fmtMwk, fmtOdds, fmtPercent } from '../utils/format.ts';
+import { formatTicketForCopy } from '../utils/accaMath.ts';
+import { fmtCount, fmtOdds } from '../utils/format.ts';
 import { noQualifiedPicksCopy } from '../utils/frameworkAvailability.ts';
 import { isPreMatchFixture } from '../utils/priceQuality.ts';
 import { MAX_RECOMMENDED_LEGS, guardTicket } from '../utils/ticketGuard.ts';
 import type { SortDirection, SortState } from '../utils/tableSort.ts';
 import { SORT_ASC, toggleSort } from '../utils/tableSort.ts';
 import { researchCopy } from '../utils/researchCopy.ts';
-import { SettlementLabel } from './SettlementLabel.tsx';
 import { RationalePanel } from './tickets/RationalePanel.tsx';
-import { TicketHistoryPanel } from './tickets/TicketHistoryPanel.tsx';
 import { TicketReviewLegTable } from './tickets/TicketReviewLegTable.tsx';
-import { InfoHint } from './ui/DataCard.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
 import { EmptyState, LoadingState } from './ui/States.tsx';
 
 interface CuratedAccaViewProps {
   strategyName: string;
   strategySummary: string;
-  selectedDate: string;
   displayDate: string;
   isFetchingDate: boolean;
   legs: AccaLeg[];
   fixtures: Fixture[];
-  savedTickets: SavedTicket[];
-  fixtureSnapshots: FixtureSnapshots;
-  todayDate: string;
   /** Matchday framework summary, used to explain an empty auto-built slip. */
   framework?: FrameworkSlateSummary;
   minOdds: number;
   stake: number;
   onGoToSlate: () => void;
   onOpenArchive: () => void;
-  onRefreshResults: (fixtureIds: string[]) => Promise<Fixture[]>;
   /** Resolves only once the slip has actually been persisted. */
   onSaveTicket: (stake: number) => Promise<boolean>;
   onAutoComplete: () => void;
@@ -69,20 +54,15 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
 export function CuratedAccaView({
   strategyName,
   strategySummary,
-  selectedDate,
   displayDate,
   isFetchingDate,
   legs,
   fixtures,
-  savedTickets,
-  fixtureSnapshots,
-  todayDate,
   framework,
   minOdds,
   stake,
   onGoToSlate,
   onOpenArchive,
-  onRefreshResults,
   onSaveTicket,
   onAutoComplete,
 }: CuratedAccaViewProps) {
@@ -95,10 +75,7 @@ export function CuratedAccaView({
     direction: SORT_ASC,
   });
 
-  const totalOdds = calculateTotalOdds(legs);
-  const potentialReturn = calculatePotentialReturn(stake, totalOdds);
   const fixtureMap = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
-  const ticketSettlement = evaluateTicketSettlement(legs, fixtures, stake);
   const startedLeg =
     legs.find((leg) => {
       const fixture = fixtureMap.get(leg.fixtureId);
@@ -171,7 +148,7 @@ export function CuratedAccaView({
 
       {isFetchingDate ? (
         <LoadingState
-          label={`Loading matches and building accumulator ticket for ${selectedDate}…`}
+          label={`Loading matches and building accumulator ticket for ${displayDate}…`}
           count={2}
         />
       ) : (
@@ -198,59 +175,6 @@ export function CuratedAccaView({
           with each added leg.
         </div>
       )}
-
-      {/* Quantitative Summary Strip */}
-      <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 lg:grid-cols-5 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-        <div className="p-5">
-          <p className="text-sm text-slate-500">Total Acca Odds</p>
-          <p className="mt-1 text-2xl font-bold font-mono text-slate-900 tabular-nums">
-            {fmtOdds(totalOdds)}
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-sm text-slate-500">Ticket Legs</p>
-          <p className="mt-1 text-2xl font-bold font-mono text-slate-900 tabular-nums">
-            {fmtCount(legs.length)} Matches
-          </p>
-        </div>
-        <div className="p-5">
-          <p className="text-sm text-slate-500">Ticket Status</p>
-          <div className="mt-2">
-            <SettlementLabel status={ticketSettlement.status} />
-          </div>
-          <p className="mt-1 text-xs font-mono text-slate-500 tabular-nums">
-            {fmtCount(ticketSettlement.winCount)}W ·{' '}
-            {fmtCount(ticketSettlement.lostCount)}L ·{' '}
-            {fmtCount(ticketSettlement.voidCount)}V
-          </p>
-        </div>
-        <div
-          className="p-5"
-          title={
-            guard.economics.basis === 'fair'
-              ? 'Chance every leg lands, with the bookmaker margin removed from each price.'
-              : 'Chance every leg lands at the quoted prices (includes bookmaker margin).'
-          }
-        >
-          <p className="flex items-center text-sm text-slate-500">
-            {guard.economics.basis === 'fair'
-              ? 'Combined Win Chance'
-              : 'Combined Implied Prob'}
-            <InfoHint infoKey="fairProbability" />
-          </p>
-          <p className="mt-1 text-2xl font-bold font-mono text-slate-900 tabular-nums">
-            {fmtPercent(guard.economics.fairChance)}
-          </p>
-        </div>
-        <div className="p-5 col-span-2 lg:col-span-1">
-          <p className="text-sm text-slate-500">
-            Est. Return ({fmtMwk(stake)} Stake)
-          </p>
-          <p className="mt-1 text-2xl font-bold font-mono text-emerald-700 tabular-nums">
-            {fmtMwk(potentialReturn)}
-          </p>
-        </div>
-      </div>
 
       <RationalePanel
         guard={guard}
@@ -386,15 +310,19 @@ export function CuratedAccaView({
         </div>
       </footer>
 
-      <TicketHistoryPanel
-        savedTickets={savedTickets}
-        liveFixtures={fixtures}
-        fixtureSnapshots={fixtureSnapshots}
-        todayDate={todayDate}
-        selectedDate={selectedDate}
-        onOpenArchive={onOpenArchive}
-        onRefreshResults={onRefreshResults}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+        <p className="text-slate-600">
+          Saved slip history and settlement tracking live in Saved Slips.
+        </p>
+        <button
+          type="button"
+          onClick={onOpenArchive}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+        >
+          Open Saved Slips
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
         </>
       )}
     </section>

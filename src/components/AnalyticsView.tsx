@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
 import type {
   AnalyticsRefreshResult,
   MarketAnalyticsRow,
   PickAnalyticsResponse,
 } from '../types/analytics.ts';
-import type { AccaStrategy, MarketType } from '../types/fixtures.ts';
+import type { AccaStrategy, GroundingSource, MarketType } from '../types/fixtures.ts';
 import { apiFetch } from '../utils/api.ts';
 import { MARKET_SELECTION_CATALOG } from '../utils/marketSelection.ts';
 import {
@@ -15,13 +14,13 @@ import {
   type SortState,
 } from '../utils/tableSort.ts';
 import { TicketReplayPanel } from './TicketReplayPanel.tsx';
+import { SourcesView } from './SourcesView.tsx';
 import { AnalyticsHeader } from './analytics/AnalyticsHeader.tsx';
 import {
   AnalyticsSectionNav,
   resolveAnalyticsSection,
 } from './analytics/AnalyticsSectionNav.tsx';
 import { AnalyticsSummaryCards } from './analytics/AnalyticsSummaryCards.tsx';
-import { GradeFilterPanel } from './analytics/GradeFilterPanel.tsx';
 import { FeaturedPicksTable } from './analytics/FeaturedPicksTable.tsx';
 import { MarketAnalyticsTable } from './analytics/MarketAnalyticsTable.tsx';
 import { CumulativePnlSection } from './analytics/CumulativePnlSection.tsx';
@@ -45,18 +44,14 @@ interface AnalyticsViewProps {
   /** Current slip controls, so the ticket replay can describe this shape too. */
   minOdds: number;
   maxLegs: number;
-  /** Client-local matchday, used for "Today"/"Yesterday" labels. */
-  todayDate: string;
-  /** Matchday selected in the date bar, whose group opens by default. */
-  selectedDate: string;
+  /** Grounding citations for the current slate, shown under the Sources tab. */
+  sources: GroundingSource[];
+  displayDate: string;
+  cachedAt: string;
   /** Deep-linkable page selected in the analytics tab strip. */
   activeSection?: string;
   onSectionChange: (id: string) => void;
   onGoToSlate: () => void;
-  /** Opens the top-level tab that owns daily qualifying picks. */
-  onGoToPositiveReads?: () => void;
-  /** Opens the standalone Research page for all promoted ROI studies. */
-  onGoToRoiResearch?: (section?: string) => void;
 }
 
 export function AnalyticsView({
@@ -64,13 +59,12 @@ export function AnalyticsView({
   strategyName,
   minOdds,
   maxLegs,
-  todayDate,
-  selectedDate,
+  sources,
+  displayDate,
+  cachedAt,
   activeSection,
   onSectionChange,
   onGoToSlate,
-  onGoToPositiveReads,
-  onGoToRoiResearch,
 }: AnalyticsViewProps) {
   const currentSection = resolveAnalyticsSection(activeSection);
   const [data, setData] = useState<PickAnalyticsResponse | null>(null);
@@ -340,40 +334,6 @@ export function AnalyticsView({
 
   const refreshNow = () => void refreshTables(true);
 
-  const openDetailTab = (
-    tab: 'positive-reads' | 'roi-research',
-    section?: string
-  ) => {
-    if (tab === 'positive-reads') {
-      if (onGoToPositiveReads) {
-        onGoToPositiveReads();
-        return;
-      }
-    } else if (onGoToRoiResearch) {
-      onGoToRoiResearch(section);
-      return;
-    }
-    // Fallback for callers that have not wired the callback yet: the app has no
-    // router, but its popstate handler reads the tab straight from the URL.
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    params.set('tab', tab);
-    if (section) params.set('section', section);
-    else params.delete('section');
-    window.history.pushState(
-      null,
-      '',
-      `${window.location.pathname}?${params.toString()}`
-    );
-    window.dispatchEvent(new Event('popstate'));
-  };
-
-  const detailSection =
-    currentSection === 'positive-reads' || currentSection === 'research'
-      ? currentSection
-      : null;
-  const isCombinationStudy = detailSection === 'research';
-
   return (
     <section aria-label="Analytics" className="space-y-6">
       <AnalyticsHeader
@@ -393,38 +353,15 @@ export function AnalyticsView({
         onSelect={onSectionChange}
       />
 
-      {detailSection && (
-        <section
-          id={detailSection}
-          aria-label={isCombinationStudy ? 'Combination ROI' : 'Positive Reads'}
-          className="rounded-xl border border-slate-200 bg-white px-4 py-4"
-        >
-          <h2 className="text-sm font-bold uppercase tracking-wide text-slate-600">
-            {isCombinationStudy ? 'Combination ROI' : 'Positive Reads'}
-          </h2>
-          <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-700">
-            {isCombinationStudy
-              ? 'The promoted ROI picks and Combination ROI study live on the Promoted ROI Picks page under Research. Analytics here stays focused on aggregate and archive views.'
-              : 'Daily qualifying picks live under the top-level Positive Reads tab. Analytics here stays focused on aggregate and archive views.'}
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              if (isCombinationStudy) {
-                openDetailTab('roi-research', 'combination-roi');
-              } else {
-                openDetailTab('positive-reads');
-              }
-            }}
-            className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-          >
-            {isCombinationStudy ? 'Open Promoted ROI Picks' : 'Open Positive Reads'}
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </section>
-      )}
-
-      {loading && !data ? (
+      {currentSection === 'sources' ? (
+        <SourcesView
+          embedded
+          sources={sources}
+          displayDate={displayDate}
+          cachedAt={cachedAt}
+          onGoToSlate={onGoToSlate}
+        />
+      ) : loading && !data ? (
         <LoadingState label="Loading global analytics archive…" count={6} />
       ) : !data ? (
         <EmptyState
@@ -530,17 +467,6 @@ export function AnalyticsView({
                 minOdds={minOdds}
                 maxLegs={maxLegs}
                 refreshKey={refreshKey}
-              />
-            </section>
-          )}
-
-          {currentSection === 'grade-filter' && (
-            <section id="grade-filter" aria-label="High and Solid grade filter archive">
-              <GradeFilterPanel
-                strategy={strategy}
-                refreshKey={refreshKey}
-                todayDate={todayDate}
-                selectedDate={selectedDate}
               />
             </section>
           )}

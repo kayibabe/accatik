@@ -39,14 +39,26 @@ export function parseAppUrlState(
     rawTab === 'positive-reads' &&
     ['overview', 'cards', 'table', 'combination-roi'].includes(rawSection ?? '');
   const interimCombinationRoi = rawTab === 'combination-roi';
+  // Pick Shortlist, Sources and My Performance are now folded into the Slate,
+  // Analytics and Saved pages respectively; old tab links land on the matching
+  // sub-section.
+  const legacySlateSection = rawTab === 'pick-guide';
+  const legacyAnalyticsSection = rawTab === 'sources';
+  const legacySavedSection = rawTab === 'activity';
 
   return {
     tab:
       legacyRoiSection || interimCombinationRoi
         ? 'roi-research'
-        : ACTIVE_TABS.includes(rawTab as ActiveTab)
-          ? (rawTab as ActiveTab)
-          : 'slate',
+        : legacySlateSection
+          ? 'slate'
+          : legacyAnalyticsSection
+            ? 'analytics'
+            : legacySavedSection
+              ? 'saved'
+              : ACTIVE_TABS.includes(rawTab as ActiveTab)
+                ? (rawTab as ActiveTab)
+                : 'slate',
     date: rawDate && ISO_DATE.test(rawDate) ? rawDate : fallbackDate,
     preset:
       rawPreset && /^[a-z]+$/.test(rawPreset)
@@ -54,9 +66,15 @@ export function parseAppUrlState(
         : undefined,
     section: interimCombinationRoi
       ? 'combination-roi'
-      : rawSection && /^[a-z0-9-]+$/.test(rawSection)
-        ? rawSection
-        : undefined,
+      : legacySlateSection
+        ? 'pick-shortlist'
+        : legacyAnalyticsSection
+          ? 'sources'
+          : legacySavedSection
+            ? 'performance'
+            : rawSection && /^[a-z0-9-]+$/.test(rawSection)
+              ? rawSection
+              : undefined,
   };
 }
 

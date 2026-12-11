@@ -37,7 +37,6 @@ import {
   type PositiveReadFilterState,
   type PositiveReadTier,
 } from '../../utils/positiveReadFilters.ts';
-import { DateNavigator } from '../DateNavigator.tsx';
 import { DataCard } from '../ui/DataCard.tsx';
 import { MarketLabelText } from '../ui/MarketLabel.tsx';
 import { EmptyState, ErrorState, InlineLoading, LoadingState } from '../ui/States.tsx';
@@ -48,10 +47,8 @@ interface PositiveReadMatchesProps {
   todayDate: string;
   /** Bumped by the parent when settled results change. */
   refreshKey: number;
-  /** `build` exposes add-to-slip actions and uses the app-wide date bar. */
-  mode?: 'analytics' | 'build';
-  /** Controlled matchday for Build mode. */
-  selectedDate?: string;
+  /** Controlled matchday from the app-wide date bar. */
+  selectedDate: string;
   /** Returns the number of picks sent to the slip. */
   onAddPicks?: (picks: PositiveReadPick[]) => number;
   onOpenTicket?: () => void;
@@ -292,14 +289,11 @@ export function PositiveReadMatches({
   strategy,
   todayDate,
   refreshKey,
-  mode = 'analytics',
   selectedDate,
   onAddPicks,
   onOpenTicket,
 }: PositiveReadMatchesProps) {
-  const isBuild = mode === 'build';
   const [data, setData] = useState<PositiveReadMatchesResponse | null>(null);
-  const [dateIso, setDateIso] = useState('');
   const [live, setLive] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -309,7 +303,7 @@ export function PositiveReadMatches({
     loadPositiveReadFilters()
   );
 
-  const effectiveDate = isBuild ? selectedDate || '' : dateIso;
+  const effectiveDate = selectedDate || '';
 
   useEffect(() => {
     let cancelled = false;
@@ -333,9 +327,8 @@ export function PositiveReadMatches({
         if (cancelled) return;
         setData(result);
         // The server resolves the default matchday when no date is supplied.
-        // Keep `dateIso` as the user's choice only: writing the resolved date
-        // back here would change this effect's dependency and refetch the same
-        // report. The navigator reads data.dateIso instead.
+        // The controlled date comes from the app-wide date bar; the resolved
+        // date is read back from data.dateIso without refetching.
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : 'Could not load qualifying reads.');
@@ -347,7 +340,7 @@ export function PositiveReadMatches({
     return () => {
       cancelled = true;
     };
-  }, [strategy, effectiveDate, live, refreshKey, localReload, isBuild, dateIso]);
+  }, [strategy, effectiveDate, live, refreshKey, localReload]);
 
   const effectiveFilters = useMemo(
     () => (data ? reconcilePositiveReadFilters(filters, data.combos) : filters),
@@ -440,7 +433,7 @@ export function PositiveReadMatches({
     ? `${universe.sections.length} sections × ${universe.bands.length} bands × ${universe.markets.length} markets`
     : POSITIVE_READ_UNIVERSE_LABEL;
   const displayedDate = data?.dateIso || effectiveDate || todayDate;
-  const surface = isBuild ? 'build' : 'analytics';
+  const surface = 'build' as const;
 
   return (
     <section aria-label="Daily qualifying reads" className="space-y-3">
@@ -461,13 +454,6 @@ export function PositiveReadMatches({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!isBuild && (
-            <DateNavigator
-              selectedDate={dateIso || data?.dateIso || todayDate}
-              todayDate={todayDate}
-              onChangeDate={setDateIso}
-            />
-          )}
           <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
             <button
               type="button"
@@ -500,7 +486,7 @@ export function PositiveReadMatches({
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             Refresh
           </button>
-          {isBuild && onOpenTicket && (
+          {onOpenTicket && (
             <button
               type="button"
               onClick={onOpenTicket}
@@ -513,7 +499,7 @@ export function PositiveReadMatches({
         </div>
       </div>
 
-      {isBuild && lastAdded !== null && (
+      {lastAdded !== null && (
         <p
           role="status"
           className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800"
@@ -524,7 +510,7 @@ export function PositiveReadMatches({
         </p>
       )}
 
-      {isBuild && !live && filtered && filtered.matches.length > 0 && pendingPicks.length === 0 && (
+      {!live && filtered && filtered.matches.length > 0 && pendingPicks.length === 0 && (
         <p
           role="status"
           className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
@@ -548,9 +534,7 @@ export function PositiveReadMatches({
       ) : !data || data.combos.length === 0 ? (
         <EmptyState
           title="No qualifying reads yet"
-          description={`The fixed combination study has no section × band × market parameter with inception-to-date ROI of ${POSITIVE_READ_ROI_LABEL} or more, so there is no qualifying parameter to ${
-            isBuild ? 'pick from' : 'match'
-          } yet.`}
+          description={`The fixed combination study has no section × band × market parameter with inception-to-date ROI of ${POSITIVE_READ_ROI_LABEL} or more, so there is no qualifying parameter to pick from yet.`}
         />
       ) : (
         <>
@@ -597,7 +581,7 @@ export function PositiveReadMatches({
               state={effectiveFilters}
               onChange={updateFilters}
               onReset={resetFilters}
-              idPrefix={isBuild ? 'build-positive-reads' : 'analytics-positive-reads'}
+              idPrefix="build-positive-reads"
               counts={{
                 combos: filtered.combos.length,
                 totalCombos: data.combos.length,
@@ -612,7 +596,7 @@ export function PositiveReadMatches({
             subtitle={`${fmtCount(filtered?.combos.length ?? 0)} of ${fmtCount(data.combos.length)} qualifying ${data.combos.length === 1 ? 'combination' : 'combinations'} with ROI ≥ ${POSITIVE_READ_ROI_LABEL}`}
             actions={
               <div className="flex items-center gap-2">
-                {isBuild && pendingPicks.length > 0 && (
+                {pendingPicks.length > 0 && (
                   <button
                     type="button"
                     onClick={() => addPicks(pendingPicks)}
@@ -767,7 +751,7 @@ export function PositiveReadMatches({
                               key={combo.key}
                               combo={combo}
                               pick={picksByCombo.get(combo.key)}
-                              onAdd={isBuild ? (pick) => addPicks([pick]) : undefined}
+                              onAdd={(pick) => addPicks([pick])}
                             />
                           ))}
                         </div>

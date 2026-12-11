@@ -1,14 +1,11 @@
 import { useEffect, useRef } from 'react';
 import {
-  Activity,
-  BookOpen,
   Bookmark,
   CalendarDays,
   ChartColumn,
   ClipboardList,
   FlaskConical,
   Goal,
-  ListChecks,
   Sparkles,
   Target,
   X,
@@ -25,16 +22,13 @@ interface SideMenuProps {
 
 const TAB_ICONS: Record<ActiveTab, typeof CalendarDays> = {
   slate: CalendarDays,
-  'pick-guide': ListChecks,
   'o25-qualifiers': Goal,
   acca: ClipboardList,
   'positive-reads': Target,
   'roi-research': FlaskConical,
   saved: Bookmark,
-  activity: Activity,
   analytics: ChartColumn,
   ai: Sparkles,
-  sources: BookOpen,
 };
 
 export function SideMenu({
