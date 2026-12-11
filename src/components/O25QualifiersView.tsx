@@ -7,6 +7,7 @@ import type {
   O25ScanRow,
 } from '../types/o25.ts';
 import { apiFetch } from '../utils/api.ts';
+import { fmtPercent, fmtUnits } from '../utils/format.ts';
 import { resolveMarketSelection } from '../utils/marketSelection.ts';
 import {
   SORT_ASC,
@@ -44,14 +45,9 @@ function findOver25Market(fixture: Fixture): MarketOption | undefined {
   );
 }
 
+/** Fractions (model probability, EV) scale to points before formatting. */
 function percent(value: number | null | undefined): string {
-  return value === null || value === undefined
-    ? '—'
-    : `${(value * 100).toFixed(1)}%`;
-}
-
-function signedUnits(value: number): string {
-  return `${value >= 0 ? '+' : ''}${value.toFixed(2)}u`;
+  return value === null || value === undefined ? '—' : fmtPercent(value * 100);
 }
 
 function resultTone(result: string | undefined): string {
@@ -437,13 +433,13 @@ export function O25QualifiersView({
                   {scan.backtest.losses}L / {scan.backtest.voids}V
                 </span>
                 <span>
-                  Hit <strong>{percent(scan.backtest.hitRate)}</strong>
+                  Hit <strong>{fmtPercent(scan.backtest.hitRate)}</strong>
                 </span>
                 <span>
-                  Net <strong>{signedUnits(scan.backtest.netPnl)}</strong>
+                  Net <strong>{fmtUnits(scan.backtest.netPnl)}</strong>
                 </span>
                 <span>
-                  ROI <strong>{percent(scan.backtest.roi)}</strong>
+                  ROI <strong>{fmtPercent(scan.backtest.roi)}</strong>
                 </span>
                 <span>{scan.backtest.pending} pending</span>
               </div>

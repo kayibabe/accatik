@@ -42,7 +42,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     description: 'Assemble and stress-test a ticket.',
     items: [
       { id: 'slate', label: 'Matchday Slate' },
-      { id: 'o25-qualifiers', label: 'O2.5 Qualifiers' },
       { id: 'acca', label: 'Ticket Review' },
     ],
   },
@@ -62,6 +61,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { id: 'positive-reads', label: 'Positive Reads' },
       { id: 'roi-research', label: 'Promoted ROI Picks' },
+      { id: 'o25-qualifiers', label: 'O2.5 Qualifiers' },
       { id: 'ai', label: 'AI Desk' },
     ],
   },

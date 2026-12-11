@@ -417,8 +417,9 @@ async function main(): Promise<void> {
     }
   }
 
+  // hitRate/roi are already percentage points (66.7 = 66.7%).
   const pct = (value: number | null): string =>
-    value === null ? 'n/a' : `${(value * 100).toFixed(1)}%`;
+    value === null ? 'n/a' : `${value.toFixed(1)}%`;
   console.log(
     `\nBacktest (flat 1u, ${backtest.scope}): ${backtest.settled} settled · ` +
       `${backtest.wins}W/${backtest.losses}L/${backtest.voids}V · ` +
