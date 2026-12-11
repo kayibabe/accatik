@@ -7,6 +7,7 @@ import type { Fixture } from '../../src/types/fixtures.ts';
 import type { LedgerFile, LedgerTicket } from '../../src/types/ledger.ts';
 import { makeFixture, makeMarket } from '../../src/utils/testFactories.ts';
 import {
+  closingQuotesBySelection,
   readLedger,
   recordShadowTickets,
   settleTicketsWithFixtures,
@@ -110,6 +111,11 @@ test('tracks closing-line value and settles every shadow ticket', async () => {
   assert.ok((summary.roi ?? 0) > 0, 'all-winning short slips should profit');
   assert.ok((summary.avgClv ?? 0) > 0, 'shortening prices are positive CLV');
   assert.equal(summary.byPriceQuality[0].label, 'Pre-match prices');
+
+  // The slate joins these quotes onto its markets by fixture and selection.
+  const quotes = await closingQuotesBySelection();
+  assert.ok(quotes.size > 0, 'expected closing quotes for the repriced legs');
+  assert.equal(quotes.get('a:a-1x2-h')?.closingOdds, 1.4);
 });
 
 test('leaves CLV unknown when no later pre-match quote was observed', async () => {

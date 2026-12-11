@@ -133,7 +133,7 @@ export function BriefPanel({
       header: (
         <SortableTh
           bare
-          label="Tactical Rationale"
+          label="Definition"
           columnKey="rationale"
           sort={marketSort}
           onSort={onMarketSort}
@@ -154,9 +154,9 @@ export function BriefPanel({
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h3 className="text-sm font-semibold text-slate-900">
           <span className="mr-2 text-xs font-semibold uppercase tracking-wide text-emerald-800">
-            Tactical brief
+            Match brief
           </span>
-          Market rationales &amp; fair probabilities
+          Market definitions &amp; fair probabilities
           <span className="ml-2 font-normal text-slate-500">
             click a column to sort
           </span>
@@ -204,7 +204,7 @@ export function BriefPanel({
                   </dd>
                 </>
               )}
-              <dt className="col-span-2 mt-1 text-slate-500">Rationale</dt>
+              <dt className="col-span-2 mt-1 text-slate-500">Definition</dt>
               <dd className="col-span-2 text-slate-700">
                 {market.rationale}
               </dd>

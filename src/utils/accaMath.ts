@@ -139,6 +139,31 @@ export function getFixtureMatchResultSummary(fixture: Fixture): string {
   return `${h} - ${a} (Draw)`;
 }
 
+/**
+ * Past-tense state for the score line. The inline score already carries the
+ * numbers, so this never repeats them and never says "Win" beside a "Won" chip.
+ */
+export function getFixtureResultLabel(fixture: Fixture): string | null {
+  if (fixture.status === 'Void') {
+    return fixture.statusLong ? `${fixture.statusLong} (Void)` : 'Void';
+  }
+  if (fixture.status === 'Live') {
+    return fixture.statusShort || 'Live';
+  }
+  if (fixture.status === 'Finished') {
+    const home = fixture.score?.home;
+    const away = fixture.score?.away;
+    if (home === null || home === undefined || away === null || away === undefined) {
+      return 'Finished';
+    }
+    if (home > away) return `${fixture.homeTeam} won`;
+    if (away > home) return `${fixture.awayTeam} won`;
+    return 'Draw';
+  }
+  if (fixture.awaitingResult) return 'Kickoff passed · score unconfirmed';
+  return null;
+}
+
 export interface TicketSettlementSummary {
   status: SettlementStatus;
   effectiveOdds: number;

@@ -81,7 +81,14 @@ export function MarketTileGrid({
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
         {displayMarkets.map((market) => {
           const isSelected = activeLeg?.marketId === market.id;
-          const isRecommended = market.id === pickMarket?.id;
+          const isPick = market.id === pickMarket?.id;
+          // The tile may only use the pick label when the same value gate that
+          // powers the Pick Guide clears this exact market. Otherwise the card
+          // would call a rejected price "Recommended".
+          const isRecommended =
+            isPick &&
+            model.valueVerdict.state === 'value' &&
+            model.valueVerdict.market?.id === market.id;
           const policy = ticketPolicyFor(market, fixture);
           const ticketBlocked = !policy.allowInTicket;
           const disabled = !isPreMatch || ticketBlocked;

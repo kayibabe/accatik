@@ -4,6 +4,7 @@ import type {
   AccaStrategy,
   DeepAnalysisResponse,
   Fixture,
+  FrameworkSlateSummary,
   MarketOption,
   PickRecordsResponse,
 } from '../types/fixtures.ts';
@@ -11,12 +12,21 @@ import { apiFetch } from '../utils/api.ts';
 import { groupRowsByDate } from '../utils/dateGroups.ts';
 import {
   evaluateMarketSettlement,
-  getFixtureMatchResultSummary,
+  getFixtureResultLabel,
 } from '../utils/accaMath.ts';
 import {
   getAnalystNote,
+  getAnalystNoteSource,
   resolveAnalystNoteMarket,
 } from '../utils/analystNote.ts';
+import { evaluatePickCandidate } from '../utils/pickSelection.ts';
+import { DEFAULT_FRAMEWORK_CONFIG } from '../framework/config.ts';
+import {
+  buildTicketImpact,
+  buildValueVerdict,
+  type TicketImpact,
+  type ValueVerdict,
+} from '../utils/valueVerdict.ts';
 import {
   marketProbability,
   sortFixturesByProbability,
@@ -89,6 +99,7 @@ interface FixtureBoardProps {
   isFetchingDate: boolean;
   selectedLegs: AccaLeg[];
   strategy: AccaStrategy;
+  frameworkSlate?: FrameworkSlateSummary;
   onToggleMarket: (fixture: Fixture, market: MarketOption) => void;
   deepAnalyses: Record<string, DeepAnalysisResponse>;
   analyzingIds: Record<string, boolean>;
@@ -114,6 +125,7 @@ export function FixtureBoard({
   isFetchingDate,
   selectedLegs,
   strategy,
+  frameworkSlate,
   onToggleMarket,
   deepAnalyses,
   analyzingIds,
@@ -277,10 +289,17 @@ export function FixtureBoard({
       { text: string | null; market: MarketOption | null }
     >();
     for (const fixture of fixtures) {
-      const text = getAnalystNote(fixture, deepAnalyses[fixture.id]?.bestAngle);
+      const fresh = deepAnalyses[fixture.id]?.bestAngle;
+      const text = getAnalystNote(fixture, fresh);
+      // A derived read is research prose, not a bet. Only provider advice (or
+      // a fresh on-demand angle) may attach a settleable market.
+      const source = getAnalystNoteSource(fixture, fresh);
       map.set(fixture.id, {
         text,
-        market: text ? resolveAnalystNoteMarket(fixture, text) : null,
+        market:
+          text && source !== 'derived'
+            ? resolveAnalystNoteMarket(fixture, text)
+            : null,
       });
     }
     return map;
@@ -288,6 +307,38 @@ export function FixtureBoard({
 
   const noteMarketFor = (fixture: Fixture): MarketOption | null =>
     notesByFixture.get(fixture.id)?.market ?? null;
+
+  // One verdict per fixture, built from the Pick Guide's own candidate so the
+  // card cannot recommend a price the ticket builder would refuse.
+  const valueVerdictsByFixture = useMemo(() => {
+    const map = new Map<string, ValueVerdict>();
+    for (const fixture of fixtures) {
+      const angle = anglesByFixture.get(fixture.id) ?? null;
+      const candidate = evaluatePickCandidate(
+        fixture,
+        strategy,
+        marketPools.get(fixture.id)
+      );
+      map.set(
+        fixture.id,
+        buildValueVerdict(fixture, angle?.market ?? null, candidate)
+      );
+    }
+    return map;
+  }, [fixtures, strategy, marketPools, anglesByFixture]);
+
+  // Combined EV and dependence review for the ticket this card would join.
+  const ticketImpactsByFixture = useMemo(() => {
+    const map = new Map<string, TicketImpact | null>();
+    for (const fixture of fixtures) {
+      const angle = anglesByFixture.get(fixture.id) ?? null;
+      map.set(
+        fixture.id,
+        buildTicketImpact(fixture, angle?.market ?? null, selectedLegs)
+      );
+    }
+    return map;
+  }, [fixtures, anglesByFixture, selectedLegs]);
 
   const marketChipsActive = hasMarketFilters(slateFilters);
 
@@ -547,6 +598,12 @@ export function FixtureBoard({
   );
   const pickLabel =
     strategy === 'probability' ? 'Highest chance' : 'Recommended';
+  const weeklyExposure = frameworkSlate?.caps
+    ? {
+        remainingUnits: frameworkSlate.caps.remainingWeeklyExposureUnits,
+        maxUnits: DEFAULT_FRAMEWORK_CONFIG.maxWeeklyExposureUnits,
+      }
+    : null;
 
   const fixtureModels: FixtureCardModel[] = filteredFixtures
     .slice(0, visibleLimit)
@@ -604,9 +661,12 @@ export function FixtureBoard({
         ),
         pickMarket: resolvePick(fixture, strategy, marketPools.get(fixture.id)),
         pickLabel,
-        pickOutcome: null,
-        resultSummary: getFixtureMatchResultSummary(fixture),
+        matchState: getFixtureResultLabel(fixture),
         angle,
+        valueVerdict:
+          valueVerdictsByFixture.get(fixture.id) ??
+          buildValueVerdict(fixture, angle?.market ?? null, null),
+        ticketImpact: ticketImpactsByFixture.get(fixture.id) ?? null,
         angleOutcome: null,
         coverOutcome: null,
         analystNote,
@@ -614,6 +674,7 @@ export function FixtureBoard({
           ? angleConfidence(marketProbability(noteMarket))
           : null,
         noteOutcome: null,
+        weeklyExposure,
         shortestPrice: angle?.shortestPrice ?? null,
         isPreMatch: isPreMatchFixture(fixture),
         isSettled,
@@ -624,18 +685,9 @@ export function FixtureBoard({
     })
     .map((model) => {
       const { fixture } = model;
-      const pickOutcome = model.pickMarket
-        ? evaluateMarketSettlement(fixture, model.pickMarket)
-        : fixture.status === 'Void'
-        ? 'Void'
-        : null;
       const noteMarket = notesByFixture.get(fixture.id)?.market ?? null;
       return {
         ...model,
-        pickOutcome:
-          fixture.status === 'Finished' || fixture.status === 'Void'
-            ? pickOutcome
-            : null,
         angleOutcome:
           model.angle && model.isSettled
             ? evaluateMarketSettlement(fixture, model.angle.market)

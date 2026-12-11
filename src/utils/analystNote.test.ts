@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAnalystNote, resolveAnalystNoteMarket } from './analystNote.ts';
+import {
+  getAnalystNote,
+  getAnalystNoteSource,
+  resolveAnalystNoteMarket,
+} from './analystNote.ts';
 import { makeFixture, makeMarket } from './testFactories.ts';
 
 const markets = () => [
@@ -72,4 +76,10 @@ test('generic on-demand fallback does not replace the derived note', () => {
     'Use Double Chance or Over 1.5 Goals to balance ticket variance.'
   );
   assert.doesNotMatch(note ?? '', /balance ticket variance/);
+});
+
+test('derived notes are research reads, never settled bets', () => {
+  assert.equal(getAnalystNoteSource(fixture()), 'derived');
+  assert.equal(getAnalystNoteSource(fixture({ modelAdvice: 'Home Win' })), 'persisted');
+  assert.equal(getAnalystNoteSource(fixture(), 'Away Win'), 'fresh');
 });

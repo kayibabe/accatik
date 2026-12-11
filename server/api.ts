@@ -6,6 +6,7 @@ import type {
   DeepAnalysisResponse,
   Fixture,
   GroundingSource,
+  MarketOption,
   PickRecordsResponse,
   PublicFixture,
   PublicSlateResponse,
@@ -74,10 +75,13 @@ import {
 } from './lib/frameworkHistory.ts';
 import { getMarketCalibration } from './lib/marketCalibration.ts';
 import { applyFrameworkSlateControls } from './lib/frameworkSlate.ts';
+import { hydrateFromDecisionLog } from './lib/decisionReplay.ts';
 import { readRoiRegistry } from './lib/roiRegistry.ts';
 import {
   applySlateToLedger,
+  closingQuotesBySelection,
   getLedgerSummary,
+  type ClosingQuote,
 } from './lib/ticketLedger.ts';
 import type {
   RawApiFixture,
@@ -306,6 +310,10 @@ function overlayResults(archived: Fixture[], fresh: Fixture[]): Fixture[] {
       statusLong: update.statusLong,
       awaitingResult: update.awaitingResult,
       score: update.score,
+      // The archived prose described the match at capture time. Once the
+      // result changes, rebuild the state line instead of leaving "pre-match"
+      // copy above a finished score. An empty string never erases it.
+      tacticalSummary: update.tacticalSummary || fixture.tacticalSummary,
     };
   });
 }
@@ -1058,6 +1066,9 @@ export async function getTodayFixtures(
       decisionTime
     );
     fixtures = controlled.fixtures;
+    // Archived slates drop derived framework output. Replaying the durable
+    // decision log keeps the model probability, edge and EV on finished cards.
+    fixtures = await hydrateFromDecisionLog(fixtures, requestedDate, decisionTime);
     const frameworkCaps = {
       stakedMarkets: fixtures.reduce(
         (count, fixture) =>
@@ -1160,6 +1171,29 @@ export async function getTodayFixtures(
       })
     );
     if (recapturePersist) await recapturePersist;
+
+    // Closing lines live in the shadow ledger, not in the archive. Join them
+    // onto the served copy only, after the archive write, so the frozen price
+    // block is never rewritten with a later observation. A slate where nothing
+    // has kicked off cannot have a closing quote, so it skips the ledger read.
+    const closingQuotes = fixtures.some(
+      (fixture) => fixture.status !== 'Scheduled'
+    )
+      ? await closingQuotesBySelection()
+      : new Map<string, ClosingQuote>();
+    if (closingQuotes.size > 0) {
+      fixtures = fixtures.map((fixture) => {
+        const attach = (market: MarketOption): MarketOption => {
+          const quote = closingQuotes.get(`${fixture.id}:${market.id}`);
+          return quote ? { ...market, ...quote } : market;
+        };
+        return {
+          ...fixture,
+          markets: fixture.markets.map(attach),
+          allMarkets: fixture.allMarkets?.map(attach),
+        };
+      });
+    }
 
     const recommendedLegIds: RecommendedPickRef[] = legs.map((leg) => ({
       fixtureId: leg.fixtureId,
@@ -1810,7 +1844,11 @@ export async function getQualifiedPicks(body: unknown): Promise<
       dateIso,
       decisionTime
     );
-    const fixtures = controlled.fixtures;
+    const fixtures = await hydrateFromDecisionLog(
+      controlled.fixtures,
+      dateIso,
+      decisionTime
+    );
     const response = buildQualifiedPicksResponse(
       dateIso,
       fixtures,
@@ -1865,7 +1903,12 @@ export async function buildRoiAccaTicket(body: unknown): Promise<
       dateIso,
       decisionTime
     );
-    const built = buildRoiAcca(controlled.fixtures, registry, strategy, {
+    const fixtures = await hydrateFromDecisionLog(
+      controlled.fixtures,
+      dateIso,
+      decisionTime
+    );
+    const built = buildRoiAcca(fixtures, registry, strategy, {
       targetOdds,
       maxLegs,
     });
@@ -1983,7 +2026,11 @@ export function getAiBriefing(body: unknown): Promise<ApiResult<AiBriefingRespon
         request.dateIso,
         decisionTime
       );
-      const fixtures = controlled.fixtures;
+      const fixtures = await hydrateFromDecisionLog(
+        controlled.fixtures,
+        request.dateIso,
+        decisionTime
+      );
 
       const [analytics, combination, registry, ledger] = await Promise.all([
         computePickAnalytics(request.strategy, false),

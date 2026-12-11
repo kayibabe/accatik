@@ -141,9 +141,10 @@ const normalise = (value: string): string =>
  */
 export function evaluatePickCandidate(
   fixture: Fixture,
-  strategy: Parameters<typeof buildRecommendedAngle>[1]
+  strategy: Parameters<typeof buildRecommendedAngle>[1],
+  pool?: MarketOption[]
 ): PickCandidate | null {
-  const angle = buildRecommendedAngle(fixture, strategy);
+  const angle = buildRecommendedAngle(fixture, strategy, pool);
   if (!angle) return null;
 
   const { market } = angle;

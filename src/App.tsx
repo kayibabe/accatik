@@ -1400,6 +1400,7 @@ export default function App() {
                         onRecapturePrices={handleRecapturePrices}
                         selectedLegs={selectedLegs}
                         strategy={strategy}
+                        frameworkSlate={viewSlate.framework}
                         onToggleMarket={handleToggleMarket}
                         deepAnalyses={deepAnalyses}
                         analyzingIds={analyzingIds}

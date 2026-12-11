@@ -283,8 +283,8 @@ export function FixtureFilters({
           </div>
 
           <FilterChipGroup
-            label="Model angle"
-            ariaLabel="Filter by model-angle confidence"
+            label="Pick confidence"
+            ariaLabel="Filter by the recommended pick's confidence band"
             tone="angle"
             value={angleFilter}
             onChange={(value) => onUpdateFilters({ angle: value })}
@@ -295,7 +295,7 @@ export function FixtureFilters({
             )}
           />
           <FilterChipGroup
-            label="Alternative cover"
+            label="Cover confidence"
             ariaLabel="Filter by alternative-cover confidence"
             tone="cover"
             value={coverFilter}
@@ -307,7 +307,7 @@ export function FixtureFilters({
             )}
           />
           <FilterChipGroup
-            label="Research note"
+            label="Note confidence"
             ariaLabel="Filter by research-note confidence"
             tone="note"
             value={noteFilter}

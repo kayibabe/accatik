@@ -91,6 +91,8 @@ function overlayResults(archived: Fixture[], fresh: Fixture[]): Fixture[] {
       statusLong: update.statusLong,
       awaitingResult: update.awaitingResult,
       score: update.score,
+      // Fresh result copy only; an empty string never erases archived prose.
+      tacticalSummary: update.tacticalSummary || fixture.tacticalSummary,
     };
   });
 }

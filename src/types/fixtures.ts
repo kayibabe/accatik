@@ -48,6 +48,13 @@ export interface MarketOption {
   /** Bookmaker that actually published this price (may differ from the fixture's primary book). */
   bookmaker?: string;
   /**
+   * Latest pre-kickoff quote the shadow ledger recorded for this selection.
+   * Joined onto the served slate only; it is never part of the archived price
+   * block, because closing lines are a later observation.
+   */
+  closingOdds?: number;
+  closingPricedAt?: string;
+  /**
    * Framework decision for this selection. Present only while a fixture is
    * assessed; the archive strips it so stored slates stay lean.
    */

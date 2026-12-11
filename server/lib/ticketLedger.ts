@@ -109,6 +109,35 @@ export async function readLedger(): Promise<LedgerFile> {
   return readLedgerFile();
 }
 
+export interface ClosingQuote {
+  closingOdds: number;
+  closingPricedAt?: string;
+}
+
+/**
+ * Latest pre-kickoff quote per selection, keyed `fixtureId:marketId`.
+ *
+ * Closing lines live in the shadow ledger, not in the archived price block.
+ * The slate joins them on read so a card can show CLV without mutating the
+ * frozen archive. The newest recorded ticket wins for a repeated selection.
+ */
+export async function closingQuotesBySelection(): Promise<
+  Map<string, ClosingQuote>
+> {
+  const ledger = await readLedgerFile();
+  const quotes = new Map<string, ClosingQuote>();
+  for (const ticket of ledger.tickets) {
+    for (const leg of ticket.legs) {
+      if (typeof leg.closingOdds !== 'number' || leg.closingOdds <= 1) continue;
+      quotes.set(`${leg.fixtureId}:${leg.marketId}`, {
+        closingOdds: leg.closingOdds,
+        closingPricedAt: leg.closingPricedAt,
+      });
+    }
+  }
+  return quotes;
+}
+
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 

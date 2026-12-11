@@ -8,6 +8,7 @@ import {
   evaluateMarketSettlement,
   evaluateTicketSettlement,
   getFixtureMatchResultSummary,
+  getFixtureResultLabel,
 } from './accaMath.ts';
 import { makeFixture, makeLeg, makeMarket } from './testFactories.ts';
 
@@ -220,6 +221,30 @@ test('legs are built from refs without duplicating a fixture', () => {
   assert.equal(legs.length, 1);
   assert.equal(legs[0].marketId, 'f1-1x2-h');
   assert.equal(legs[0].bookmaker, 'Bet365');
+});
+
+test('finished score labels are past tense and never repeat the score', () => {
+  assert.equal(
+    getFixtureResultLabel(makeFixture({ id: 'a', score: { home: 2, away: 1 } })),
+    'Home FC won'
+  );
+  assert.equal(
+    getFixtureResultLabel(
+      makeFixture({ id: 'b', score: { home: 1, away: 1 } })
+    ),
+    'Draw'
+  );
+  assert.equal(
+    getFixtureResultLabel(
+      makeFixture({
+        id: 'c',
+        status: 'Live',
+        statusShort: '2H',
+        score: { home: 1, away: 0 },
+      })
+    ),
+    '2H'
+  );
 });
 
 test('match result summary is human readable', () => {

@@ -17,6 +17,7 @@ import type {
 import type { ModelComparisonRow } from './types.ts';
 import type { RecommendedAngle } from '../../utils/recommendedAngle.ts';
 import type { AngleFilter } from '../../utils/slateFilters.ts';
+import type { TicketImpact, ValueVerdict } from '../../utils/valueVerdict.ts';
 import { marketProbability } from '../../utils/probability.ts';
 
 export type StatusFilter = 'all' | 'odds' | 'upcoming' | 'played' | 'void';
@@ -136,14 +137,19 @@ export interface FixtureCardModel {
   hasHalftime: boolean;
   pickMarket: MarketOption | null;
   pickLabel: string;
-  pickOutcome: SettlementStatus | null;
-  resultSummary: string;
+  /** Past-tense state for the score line; never repeats the inline score. */
+  matchState: string | null;
   angle: RecommendedAngle | null;
+  valueVerdict: ValueVerdict;
+  /** Combined EV and dependence review for the current ticket. */
+  ticketImpact: TicketImpact | null;
   angleOutcome: SettlementStatus | null;
   coverOutcome: SettlementStatus | null;
   analystNote: string | null;
   noteBand: string | null;
   noteOutcome: SettlementStatus | null;
+  /** Weekly exposure left after this matchday's slate controls ran. */
+  weeklyExposure: { remainingUnits: number; maxUnits: number } | null;
   shortestPrice: MarketOption | null;
   isPreMatch: boolean;
   isSettled: boolean;

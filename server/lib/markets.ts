@@ -399,7 +399,7 @@ export function toFixture(
   if (awaitingResult) {
     tacticalSummary =
       markets.length > 0
-        ? `${roundPrefix}Kickoff passed (${kickoffTime}) — official final score has not yet been reported by the API-Football feed for this fixture. Live ${bookmakerName || 'bookmaker'} markets are listed below.`
+        ? `${roundPrefix}Kickoff passed (${kickoffTime}) — official final score has not yet been reported by the API-Football feed for this fixture. The frozen ${bookmakerName || 'bookmaker'} prices are listed below for reference.`
         : `${roundPrefix}Kickoff passed (${kickoffTime}) — official score has not yet been published by the API-Football feed for this fixture.`;
   } else if (status === 'Finished' && homeScore !== null && awayScore !== null) {
     tacticalSummary =
@@ -418,8 +418,8 @@ export function toFixture(
   } else {
     tacticalSummary =
       markets.length > 0
-        ? `${roundPrefix}Live ${bookmakerName || 'bookmaker'} markets loaded. Open Tactical Brief for API-Football predictions, H2H, and team news.`
-        : `${roundPrefix}Scheduled on this matchday list. Open Tactical Brief to inspect predictions or live team news.`;
+        ? `${roundPrefix}Pre-match ${bookmakerName || 'bookmaker'} prices loaded. Open the brief for API-Football predictions, H2H, and team news.`
+        : `${roundPrefix}Scheduled on this matchday list. Open the brief to inspect predictions or team news.`;
   }
 
   return {

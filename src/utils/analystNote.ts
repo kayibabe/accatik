@@ -162,20 +162,33 @@ export function deriveAnalystNote(fixture: Fixture): string {
   return sentence.endsWith('.') ? sentence : `${sentence}.`;
 }
 
+/** Where the card's note came from, so callers know whether it is a bet. */
+export type AnalystNoteSource = 'persisted' | 'fresh' | 'derived';
+
+export function getAnalystNoteSource(
+  fixture: Fixture,
+  freshBestAngle?: string | null
+): AnalystNoteSource {
+  if (fixture.modelAdvice?.trim()) return 'persisted';
+  const fresh = freshBestAngle?.trim();
+  if (fresh && !GENERIC_ADVICE.test(fresh)) return 'fresh';
+  return 'derived';
+}
+
 /**
  * The note shown on the card. Persisted provider advice wins, then a fresh
  * on-demand API result, then the board-derived note that lets every fixture
  * render without user interaction.
+ *
+ * Only provider advice can name a bet. The derived fallback is a research
+ * read, never a selection, so it must not carry a Win/Lost chip.
  */
 export function getAnalystNote(
   fixture: Fixture,
   freshBestAngle?: string | null
 ): string | null {
-  const persisted = fixture.modelAdvice?.trim();
-  if (persisted) return persisted;
-
-  const fresh = freshBestAngle?.trim();
-  if (fresh && !GENERIC_ADVICE.test(fresh)) return fresh;
-
+  const source = getAnalystNoteSource(fixture, freshBestAngle);
+  if (source === 'persisted') return fixture.modelAdvice?.trim() ?? null;
+  if (source === 'fresh') return freshBestAngle?.trim() ?? null;
   return deriveAnalystNote(fixture);
 }
