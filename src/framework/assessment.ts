@@ -15,8 +15,10 @@ import type {
   TeamMatchResult,
   ProviderIndices,
   FrameworkModelInput,
+  ModelInputFailure,
 } from './model.ts';
-import { buildModelInput } from './model.ts';
+import { buildModelInputDetailed } from './model.ts';
+import { teamHistoryKey } from './identity.ts';
 import { buildMatrixFromConfig, deriveMarketProbabilities, matrixConsistencyFailures } from './scoreline.ts';
 import { buildBenchmark, type BookPrice } from './benchmark.ts';
 import { assessIndexFlags, drawRiskFlag, type ThreeWayProbabilities } from './suitability.ts';
@@ -74,6 +76,8 @@ export interface MarketFrameworkAssessment {
   reasonCodes: ReasonCode[];
   pModel: number | null;
   pFair: number | null;
+  /** Blend probability the value gates ran on (absent on pre-blend records). */
+  pUsed?: number | null;
   /** Fraction, not percentage points. */
   edge: number | null;
   relativeEdge: number | null;
@@ -154,10 +158,15 @@ function oddsAge(
     fixture.status === 'Scheduled'
       ? nowMs
       : (fixture.kickoffTimestamp ?? nowMs);
-  const age = (decisionMs - captured) / 1000;
+  const raw = (decisionMs - captured) / 1000;
+  // A price captured after kickoff (or after the decision moment) is not a
+  // pre-match quote at all. It used to clamp to age 0 and pass the freshness
+  // gate, which let bulk post-kickoff re-captures look perfectly fresh.
+  if (raw < 0) return { age: 0, ok: false };
+  const age = Math.round(raw);
   return {
-    age: Math.max(0, Math.round(age)),
-    ok: age >= 0 && age <= config.maxOddsAgeSeconds,
+    age,
+    ok: age <= config.maxOddsAgeSeconds,
   };
 }
 
@@ -203,27 +212,39 @@ export function assessFixtureFramework(
     (market) => Number.isFinite(market.odds) && market.odds > 1
   );
   const age = oddsAge(fixture, nowMs, cfg);
-  const teamKey = (name: string): string =>
-    `${fixture.country}::${name.trim().toLowerCase()}`;
 
-  const modelInput = options.modelInput ?? buildModelInput({
-    homeTeamId: fixture.homeTeamKey || teamKey(fixture.homeTeam),
-    awayTeamId: fixture.awayTeamKey || teamKey(fixture.awayTeam),
-    competitionId:
-      fixture.competitionKey ||
-      `${fixture.country}::${fixture.competition.trim().toLowerCase()}`,
-    asOfIso: fixture.matchDateIso,
-    results: history,
-    config: cfg,
-    providerIndices: fixture.providerIndices,
-  });
+  const modelResult = options.modelInput
+    ? { input: options.modelInput, failure: null as ModelInputFailure | null }
+    : buildModelInputDetailed({
+        homeTeamId: fixture.homeTeamKey || teamHistoryKey(fixture.country, fixture.homeTeam),
+        awayTeamId: fixture.awayTeamKey || teamHistoryKey(fixture.country, fixture.awayTeam),
+        competitionId:
+          fixture.competitionKey ||
+          `${fixture.country}::${fixture.competition.trim().toLowerCase()}`,
+        asOfIso: fixture.matchDateIso,
+        results: history,
+        config: cfg,
+        providerIndices: fixture.providerIndices,
+      });
+  const modelInput = modelResult.input;
+  // Specific causes replace the single opaque DATA_QUALITY_FAILURE bucket so
+  // the failure rate can be broken down by what is actually missing.
+  const failureCode: ReasonCode = modelResult.failure ?? 'DATA_QUALITY_FAILURE';
+  const failureSummary: Record<ModelInputFailure, string> = {
+    NO_LEAGUE_BASELINE:
+      'No model probability: this competition has too little completed history in the archive.',
+    NO_TEAM_HISTORY:
+      'No model probability: both teams need completed matches before this fixture can be assessed.',
+    LOW_MODEL_CONFIDENCE:
+      'No model probability: the sample behind this fixture is too small to model.',
+  };
 
   if (!modelInput) {
     const markets: MarketFrameworkAssessment[] = priced.map((market) => ({
       marketId: market.id,
       selectionKey: market.selectionKey,
       status: 'INSUFFICIENT_DATA',
-      reasonCodes: ['DATA_QUALITY_FAILURE'],
+      reasonCodes: [failureCode],
       pModel: null,
       pFair: null,
       edge: null,
@@ -251,11 +272,13 @@ export function assessFixtureFramework(
       confidence: 'Insufficient evidence',
       dataOk: false,
       flags: [],
-      reasonCodes: ['DATA_QUALITY_FAILURE'],
+      reasonCodes: [failureCode],
       model: null,
       markets,
       summary:
-        'No model-derived probability: both teams need completed matches before this fixture can be assessed.',
+        modelResult.failure !== null
+          ? failureSummary[modelResult.failure]
+          : 'No model-derived probability: both teams need completed matches before this fixture can be assessed.',
     };
   }
 
@@ -375,6 +398,7 @@ export function assessFixtureFramework(
       benchmarkBook: benchmarkEntry?.book ?? benchmark.benchmarkBook,
       executionBook: market.bookmaker ?? null,
       value,
+      pUsed: value?.pUsed ?? null,
       calibration,
       calibrationUnavailable: marketConfidence.calibrationUnavailable,
     };

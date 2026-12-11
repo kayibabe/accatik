@@ -32,6 +32,9 @@ export type ReasonCode =
   | 'UNRESOLVED_RISK_FLAG'
   | 'NO_MODEL_PROBABILITY'
   | 'DATA_QUALITY_FAILURE'
+  | 'NO_LEAGUE_BASELINE'
+  | 'NO_TEAM_HISTORY'
+  | 'LOW_MODEL_CONFIDENCE'
   | 'INDEX_SUM_INVALID'
   | 'SLATE_CAP_EXCEEDED'
   | 'FORM_NOT_SUPPORTIVE'
@@ -85,8 +88,22 @@ export interface FrameworkConfig {
   minEdge: number;
   /** Minimum execution decimal odds. */
   minOdds: number;
-  /** Edge above this is held for manual review (fraction). */
+  /**
+   * Edge above this flags the model for review rather than trusting it
+   * (fraction). Measured: model-market gaps of 20+ pp (e.g. away underdogs)
+   * were where the model was most wrong, so a large gap is a model alarm,
+   * not an opportunity.
+   */
   outlierEdge: number;
+  /**
+   * Market base-rate blend for the value gates:
+   * pUsed = (1 − λ)·pFair + λ·pModel. λ = 0 makes the de-vigged market the
+   * base rate and is the evidence-based default: the book is better
+   * calibrated than the model (Brier 0.208 vs 0.225) and the model's claimed
+   * EV was anti-correlated with realized return. Raise λ only after
+   * out-of-sample validation shows the calibrated model beats the book.
+   */
+  modelBlendLambda: number;
   /** Probability clip: every model and fair probability is kept in [ε, 1−ε]. */
   epsilon: number;
   /** Stress shrinkage: P_stress = P_model − s · (P_model − P_fair). */
@@ -97,7 +114,7 @@ export interface FrameworkConfig {
   assumedOverround: number;
   /** Flat stake in units. */
   standardStakeUnits: number;
-  /** Accumulator leg limits (§14.1). */
+  /** Accumulator leg limits (§14.1). Hard evidence: 4+ leg tickets lost ~49% ROI flat-staked across settled shadow history. */
   minAccaLegs: number;
   maxAccaLegs: number;
   /** Slate-level controls (§13.3). */
@@ -162,14 +179,15 @@ export const DEFAULT_FRAMEWORK_CONFIG: FrameworkConfig = {
   // thresholds for how much edge is required, not permission to take -EV odds.
   minEdge: 0.05,
   minOdds: 1.3,
-  outlierEdge: 0.35,
+  outlierEdge: 0.1,
+  modelBlendLambda: 0,
   epsilon: 0.005,
   stressShrinkage: 0.25,
   maxOddsAgeSeconds: 8 * 60 * 60,
   assumedOverround: 0.05,
   standardStakeUnits: 1,
   minAccaLegs: 2,
-  maxAccaLegs: 5,
+  maxAccaLegs: 3,
   maxDailySelections: 6,
   maxWeeklyExposureUnits: 20,
   priorWeeklyStakeUnits: 0,

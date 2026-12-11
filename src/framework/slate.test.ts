@@ -17,7 +17,12 @@ function candidate(
     marketId?: string;
   } = {}
 ): SlateCandidate {
-  const value = evaluateValue({ pModel: 0.7, pFair: 0.5, odds: 2 });
+  const value = evaluateValue({
+    pModel: 0.7,
+    pFair: 0.5,
+    odds: 2,
+    config: { modelBlendLambda: 1 },
+  });
   return {
     fixtureId,
     marketId: options.marketId ?? `${fixtureId}-${options.market ?? '1X2-H'}`,

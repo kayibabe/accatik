@@ -84,16 +84,39 @@ function fixture(
   };
 }
 
-test('a priced fixture with a passing model produces a QUALIFIED market', () => {
+test('a model that clears value but disagrees by more than 10 pp is held', () => {
+  // Evidence-based policy: model-market gaps above 10 pp are where the model
+  // was most wrong historically (away underdogs at ~24 pp lost -25.9% flat),
+  // so a large disagreement is a model alarm held for review, not an edge.
   const assessment = assessFixtureFramework(fixture(), [], {
     nowMs: now,
     modelInput,
+    // Full model credit for the value gates: this pins the assessment
+    // pipeline and the outlier hold, not the default base-rate blend.
+    config: { modelBlendLambda: 1 },
   });
   const home = assessment.markets.find((market) => market.selectionKey === '1X2-H');
-  assert.equal(home?.status, 'QUALIFIED');
   assert.ok((home?.pModel ?? 0) > 0.55);
   assert.ok((home?.pFair ?? 0) > 0.4);
   assert.ok((home?.edge ?? 0) > 0.15);
+  assert.equal(home?.status, 'CONDITIONAL_REVIEW');
+  assert.ok(home?.reasonCodes.includes('EDGE_OUTLIER'));
+  assert.equal(assessment.status, 'CONDITIONAL_REVIEW');
+  assert.equal(assessment.dataOk, true);
+});
+
+test('a model within the gap threshold that clears value gates is QUALIFIED', () => {
+  // The QUALIFIED path stays reachable when the model agrees with the market
+  // inside the outlier threshold; the threshold itself is pinned in
+  // value.test. outlierEdge is overridden only to isolate the pipeline from
+  // this fixture's large model-market gap.
+  const assessment = assessFixtureFramework(fixture(), [], {
+    nowMs: now,
+    modelInput,
+    config: { modelBlendLambda: 1, outlierEdge: 0.5 },
+  });
+  const home = assessment.markets.find((market) => market.selectionKey === '1X2-H');
+  assert.equal(home?.status, 'QUALIFIED');
   assert.equal(assessment.status, 'QUALIFIED');
   assert.equal(assessment.dataOk, true);
 });
@@ -108,6 +131,14 @@ test('no model input means INSUFFICIENT_DATA, not an invented probability', () =
       (market) => market.status === 'INSUFFICIENT_DATA' && market.pModel === null
     )
   );
+  // The cause is named, not swallowed into one opaque bucket: with no history
+  // at all the competition baseline is what is missing.
+  assert.ok(
+    assessment.markets.every((market) =>
+      market.reasonCodes.includes('NO_LEAGUE_BASELINE')
+    )
+  );
+  assert.deepEqual(assessment.reasonCodes, ['NO_LEAGUE_BASELINE']);
 });
 
 test('explicit team identity keys find domestic history on a cross-border tie', () => {
@@ -144,7 +175,7 @@ test('a one-sided market is held as INCOMPLETE_MARKET', () => {
   const assessment = assessFixtureFramework(
     fixture({ markets, allMarkets: markets }),
     [],
-    { nowMs: now, modelInput }
+    { nowMs: now, modelInput, config: { modelBlendLambda: 1 } }
   );
   const market = assessment.markets[0];
   assert.equal(market.marketComplete, false);
@@ -157,6 +188,7 @@ test('stale odds hold every passing market', () => {
   const assessment = assessFixtureFramework(fixture({ pricedAt: stale }), [], {
     nowMs: now,
     modelInput,
+    config: { modelBlendLambda: 1 },
   });
   const home = assessment.markets.find((market) => market.selectionKey === '1X2-H');
   assert.equal(home?.status, 'CONDITIONAL_REVIEW');
@@ -181,7 +213,7 @@ test('provider comparative indices drive the §5.3 flags', () => {
       },
     }),
     [],
-    { nowMs: now, modelInput }
+    { nowMs: now, modelInput, config: { modelBlendLambda: 1 } }
   );
   assert.ok(assessment.flags.includes('ONE_SIDED_ATTACK'));
   assert.ok(assessment.flags.includes('DEFENSIVE_WALL_WARNING'));

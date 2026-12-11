@@ -93,16 +93,19 @@ export function assessMarketConfidence(
   }
 
   const calibration = input.calibration ?? null;
-  const calibrationUnavailable = calibration === null;
-  if (calibration) {
-    if (calibration.settled < cfg.minMarketCalibrationSamples) {
-      confidence = downgrade(confidence);
-      downgrades.push('MARKET_CALIBRATION_SAMPLE');
-    }
-    if (calibration.brier > cfg.marketCalibrationBrierCeiling) {
-      confidence = downgrade(confidence);
-      downgrades.push('MARKET_CALIBRATION_BRIER');
-    }
+  // Calibration only counts once it has enough settled samples to mean
+  // anything; below that it is recorded as unavailable and — matching the
+  // config contract ("minimum settled samples before market calibration can
+  // raise confidence") — it must not punish a market for having a little
+  // history. The old rule downgraded on thin samples, so having any history
+  // at all was worse than having none and the gate rejected nearly every
+  // selection on a base of Low.
+  const usableCalibration =
+    calibration !== null && calibration.settled >= cfg.minMarketCalibrationSamples;
+  const calibrationUnavailable = !usableCalibration;
+  if (usableCalibration && calibration && calibration.brier > cfg.marketCalibrationBrierCeiling) {
+    confidence = downgrade(confidence);
+    downgrades.push('MARKET_CALIBRATION_BRIER');
   }
 
   return { confidence, standardError, downgrades, calibrationUnavailable };

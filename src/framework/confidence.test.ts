@@ -54,7 +54,9 @@ test('stale or unknown odds age degrades market confidence', () => {
   assert.deepEqual(unknown.downgrades, ['ODDS_FRESHNESS']);
 });
 
-test('poor or thin market calibration degrades confidence twice', () => {
+test('thin market calibration is recorded as unavailable, not punished', () => {
+  // A little history must not be worse than none: below the sample floor the
+  // record is unusable and confidence stays at its baseline.
   const result = assessMarketConfidence(
     {
       ...baseInput,
@@ -62,11 +64,22 @@ test('poor or thin market calibration degrades confidence twice', () => {
     },
     strictConfig
   );
-  assert.equal(result.confidence, 'Low');
-  assert.deepEqual(result.downgrades, [
-    'MARKET_CALIBRATION_SAMPLE',
-    'MARKET_CALIBRATION_BRIER',
-  ]);
+  assert.equal(result.confidence, 'High');
+  assert.deepEqual(result.downgrades, []);
+  assert.equal(result.calibrationUnavailable, true);
+});
+
+test('well-sampled poor calibration degrades confidence once', () => {
+  const result = assessMarketConfidence(
+    {
+      ...baseInput,
+      calibration: { settled: 200, brier: 0.3 },
+    },
+    strictConfig
+  );
+  assert.equal(result.confidence, 'Medium');
+  assert.deepEqual(result.downgrades, ['MARKET_CALIBRATION_BRIER']);
+  assert.equal(result.calibrationUnavailable, false);
 });
 
 test('confidence never falls below insufficient evidence', () => {
@@ -82,7 +95,10 @@ test('confidence never falls below insufficient evidence', () => {
     strictConfig
   );
   assert.equal(result.confidence, 'Insufficient evidence');
-  assert.equal(result.downgrades.length, 4);
+  assert.deepEqual(result.downgrades, [
+    'SAMPLE_UNCERTAINTY',
+    'ODDS_FRESHNESS',
+  ]);
 });
 
 test('a clean, well sampled market keeps its baseline confidence', () => {

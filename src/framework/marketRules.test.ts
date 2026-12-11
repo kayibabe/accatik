@@ -43,7 +43,12 @@ function candidate(
     market: 'GOALS-O2.5',
     dataOk: true,
     flags: [],
-    value: evaluateValue({ pModel: 0.7, pFair: 0.5, odds: 2 }),
+    value: evaluateValue({
+      pModel: 0.55,
+      pFair: 0.5,
+      odds: 2,
+      config: { modelBlendLambda: 1 },
+    }),
     oddsAgeOk: true,
     marketComplete: true,
     usesProviderProb: false,

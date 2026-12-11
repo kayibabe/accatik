@@ -56,7 +56,29 @@ export interface LedgerTicket {
   guardEdgePts?: number;
   /** Leg count the gate would have kept. */
   guardLegCap?: number;
+  /**
+   * Would this ticket have passed the framework gates, measured at write time
+   * from the per-leg assessments. Instrumentation for policy evaluation: the
+   * ledger stays an unfiltered record, but every ticket can be filtered by
+   * what the gates would have done with it.
+   */
+  gates?: LedgerTicketGates;
   legs: LedgerLeg[];
+}
+
+export interface LedgerTicketGates {
+  /** Every leg carries a framework assessment. */
+  assessed: boolean;
+  /** Leg count is inside the product cap. */
+  legCap: boolean;
+  /** Every leg carries a value assessment with no gate hard-failure. */
+  value: boolean;
+  /** Every assessed leg has positive stressed EV. */
+  stressEv: boolean;
+  /** Every assessed leg clears the minimum confidence class. */
+  confidence: boolean;
+  /** All of the above: the ticket as a whole would have been eligible. */
+  pass: boolean;
 }
 
 export interface LedgerFile {

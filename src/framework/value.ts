@@ -57,11 +57,22 @@ export interface ValueInput {
 export interface ValueAssessment {
   pModel: number;
   pFair: number;
+  /**
+   * The probability the gates actually use:
+   * pUsed = (1 − λ)·pFair + λ·pModel. With λ = 0 the de-vigged market is the
+   * base rate and the model only earns credit for validated residual skill.
+   */
+  pUsed: number;
+  /** Model-versus-market disagreement (display; unaffected by the blend). */
   edge: number;
+  /** Blended edge the gate applies: λ · (pModel − pFair). */
+  edgeUsed: number;
   relativeEdge: number;
+  /** Expected value of the offered price on pUsed. */
   ev: number;
   pStress: number;
   evStress: number;
+  /** Model break-even price, 1 ÷ pModel (display only). */
   fairOdds: number;
   hardFail: ReasonCode[];
   outlier: boolean;
@@ -70,6 +81,13 @@ export interface ValueAssessment {
 /**
  * Edge, EV and stressed EV (§9.3, §9.5). Edge is returned as a fraction; the
  * UI multiplies by 100 to show percentage points.
+ *
+ * Market base-rate blend: measured history shows the model is worse
+ * calibrated than the book (Brier 0.225 vs 0.208) and its claimed EV is
+ * anti-correlated with realized return, so gates run on `pUsed` — with the
+ * default λ = 0 that is the market's own no-vig probability, and a price
+ * must beat the market, not merely disagree with it. The raw model stays
+ * visible as `pModel`/`edge` for diagnosis.
  */
 export function evaluateValue({
   pModel,
@@ -84,27 +102,35 @@ export function evaluateValue({
     throw new Error('invalid execution odds');
   }
 
+  const lambda = Math.min(Math.max(cfg.modelBlendLambda, 0), 1);
+  const pUsed = (1 - lambda) * fair + lambda * model;
+
   const edge = model - fair;
-  const ev = model * odds - 1;
-  const pStress = model - cfg.stressShrinkage * (model - fair);
+  const edgeUsed = pUsed - fair;
+  const ev = pUsed * odds - 1;
+  const pStress = pUsed - cfg.stressShrinkage * (pUsed - fair);
   const evStress = pStress * odds - 1;
 
   const hardFail: ReasonCode[] = [];
   if (odds < cfg.minOdds) hardFail.push('ODDS_BELOW_MIN');
-  if (edge < cfg.minEdge) hardFail.push('EDGE_BELOW_MIN');
+  if (edgeUsed < cfg.minEdge) hardFail.push('EDGE_BELOW_MIN');
   if (ev <= 0) hardFail.push('NON_POSITIVE_EV');
   if (evStress <= 0) hardFail.push('STRESS_EV_NON_POSITIVE');
 
   return {
     pModel: model,
     pFair: fair,
+    pUsed,
     edge,
+    edgeUsed,
     relativeEdge: model / fair - 1,
     ev,
     pStress,
     evStress,
     fairOdds: 1 / model,
     hardFail,
+    // Outlier flags model-market disagreement regardless of the blend: a
+    // gap above the threshold means the model, not the price, is suspect.
     outlier: edge > cfg.outlierEdge,
   };
 }

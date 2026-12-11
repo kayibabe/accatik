@@ -78,14 +78,16 @@ test('builds a ticket that reaches the target without repeating a fixture', () =
   assert.equal(new Set(legs.map((leg) => leg.fixtureId)).size, legs.length);
 });
 
-test('stops at the requested cap when the target is unreachable', () => {
+test('stops at the product cap when the requested cap is unreachable', () => {
   const fixtures = Array.from({ length: 10 }, (_, index) =>
     pricedFixture(`f${index}`, 1.2)
   );
 
+  // A caller asking for 4 legs is clamped to MAX_ACCA_LEGS (3): the product
+  // cap overrides the request so long parlays cannot be built by parameter.
   const legs = buildRecommendedAcca(fixtures, 100, 'balanced', 4);
 
-  assert.equal(legs.length, 4);
+  assert.equal(legs.length, 3);
   assert.ok(calculateTotalOdds(legs) < 100);
 });
 

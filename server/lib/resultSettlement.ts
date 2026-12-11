@@ -14,7 +14,7 @@ import {
   readArchivedSlate,
   writeArchivedSlate,
 } from './slateArchive.ts';
-import { settleLedgerFromArchives } from './ticketLedger.ts';
+import { settleLedgerFromArchives, updateClosingPrices } from './ticketLedger.ts';
 
 /**
  * Automatic settlement sweep.
@@ -181,10 +181,19 @@ export async function settlePendingResults(
   }
 
   const dates = await listArchivedSlateDates();
+  const closingCandidates: Fixture[] = [];
 
   for (const dateIso of dates) {
     const slate = await readArchivedSlate(dateIso);
     if (!slate) continue;
+    // Closing quotes must be captured for every open ticket on every
+    // matchday, not only the ones a user happened to view (the only other
+    // path that observed closing prices). Accumulated and applied once below;
+    // applyClosingPrices self-filters to Scheduled, prematch, pre-kickoff
+    // fixtures and skips the write when nothing changed.
+    if (options.settleTickets !== false) {
+      closingCandidates.push(...slate.fixtures);
+    }
 
     const pollable = slate.fixtures.filter((fixture) =>
       isPollable(fixture, nowMs)
@@ -279,6 +288,9 @@ export async function settlePendingResults(
   if (result.changedDates.length > 0) clearAnalyticsCaches();
 
   if (options.settleTickets !== false) {
+    if (closingCandidates.length > 0) {
+      await updateClosingPrices(closingCandidates, nowMs);
+    }
     try {
       result.settledTickets = await settleLedgerFromArchives();
     } catch (error) {

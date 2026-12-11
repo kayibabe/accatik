@@ -85,6 +85,30 @@ test('records every engine variant once and rejects post-kickoff prices', async 
         (ticket.guardLegCap as number) <= ticket.legCount
     )
   );
+  // Framework gate verdicts are stamped at write time for policy evaluation.
+  assert.ok(
+    ledger.tickets.every(
+      (ticket) =>
+        ticket.gates !== undefined &&
+        typeof ticket.gates.assessed === 'boolean' &&
+        typeof ticket.gates.legCap === 'boolean' &&
+        typeof ticket.gates.value === 'boolean' &&
+        typeof ticket.gates.stressEv === 'boolean' &&
+        typeof ticket.gates.confidence === 'boolean' &&
+        typeof ticket.gates.pass === 'boolean' &&
+        ticket.gates.pass === ticket.gates.assessed &&
+        ticket.gates.pass === (ticket.gates.legCap &&
+          ticket.gates.value &&
+          ticket.gates.stressEv &&
+          ticket.gates.confidence)
+    ),
+    'every recorded ticket carries a consistent framework gate verdict'
+  );
+  // These fixtures have no framework assessments, so the tickets cannot pass.
+  assert.ok(
+    ledger.tickets.every((ticket) => ticket.gates?.assessed === false),
+    'unassessed fixtures must be marked as not assessed'
+  );
 });
 
 test('tracks closing-line value and settles every shadow ticket', async () => {

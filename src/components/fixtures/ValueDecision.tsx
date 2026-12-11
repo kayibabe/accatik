@@ -226,8 +226,11 @@ export function ValueDecision({ model, compact, action }: ValueDecisionProps) {
                 Edge {fmtFixed(numbers.edgePts, 1, { sign: true, suffix: ' pp' })}
               </span>
               <span className="text-slate-300">·</span>
-              <span>
-                EV {fmtSignedPercent(numbers.ev === null ? null : numbers.ev * 100, 1)}
+              <span
+                title="Expected value on the gate probability: pUsed = (1 − λ)·fair + λ·model, λ = modelBlendLambda (currently 0 — the market's no-vig price is the base rate until the model beats the book out-of-sample)."
+              >
+                EV{' '}
+                {fmtSignedPercent(numbers.ev === null ? null : numbers.ev * 100, 1)}
               </span>
               <span className="text-slate-300">·</span>
               <span>
@@ -279,8 +282,11 @@ export function ValueDecision({ model, compact, action }: ValueDecisionProps) {
               </span>
             ) : null}
             {numbers.fairOdds !== null && (
-              <span className="font-mono tabular-nums">
-                Fair odds {fmtOdds(numbers.fairOdds)}
+              <span
+                className="font-mono tabular-nums"
+                title="Price at which the model probability breaks even (1 ÷ model probability). This is the model's number, not the market's no-vig price."
+              >
+                Model break-even {fmtOdds(numbers.fairOdds)}
               </span>
             )}
             {numbers.clvPct !== null && (

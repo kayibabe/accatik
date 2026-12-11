@@ -10,7 +10,7 @@ function leg(
     leagueId?: string;
     status?: FrameworkStatus;
     odds?: number;
-    pModel?: number;
+    pUsed?: number;
     pStress?: number;
   } = {}
 ): AccumulatorLegInput {
@@ -22,7 +22,7 @@ function leg(
     status: options.status ?? 'QUALIFIED',
     odds: options.odds ?? 2,
     value: {
-      pModel: options.pModel ?? 0.7,
+      pUsed: options.pUsed ?? 0.7,
       pStress: options.pStress ?? 0.6,
     },
   };
@@ -56,23 +56,26 @@ test('a shared competition is reviewed only when configured', () => {
   );
 });
 
-test('one leg and six legs are both invalid accumulator shapes', () => {
+test('one leg, four legs and six legs are all invalid accumulator shapes', () => {
   assert.deepEqual(evaluateAccumulator([leg('fixture-1')]), {
     status: 'REJECTED',
     reasonCodes: ['INVALID_LEG_COUNT'],
     metrics: null,
   });
-  assert.equal(
-    evaluateAccumulator(
-      Array.from({ length: 6 }, (_, index) => leg(`fixture-${index + 1}`))
-    ).status,
-    'REJECTED'
-  );
+  for (const count of [4, 6]) {
+    assert.equal(
+      evaluateAccumulator(
+        Array.from({ length: count }, (_, index) => leg(`fixture-${index + 1}`))
+      ).status,
+      'REJECTED',
+      `${count} legs must exceed the three-leg cap`
+    );
+  }
 });
 
-test('five independent qualified legs are a valid accumulator', () => {
+test('three independent qualified legs are a valid accumulator', () => {
   const result = evaluateAccumulator(
-    Array.from({ length: 5 }, (_, index) => leg(`fixture-${index + 1}`))
+    Array.from({ length: 3 }, (_, index) => leg(`fixture-${index + 1}`))
   );
   assert.equal(result.status, 'QUALIFIED');
   assert.deepEqual(result.reasonCodes, []);
@@ -93,8 +96,8 @@ test('same-fixture legs are a combination, not an accumulator', () => {
 
 test('a non-positive combined or stressed EV is rejected', () => {
   const result = evaluateAccumulator([
-    leg('fixture-1', { pModel: 0.4, pStress: 0.35, odds: 2 }),
-    leg('fixture-2', { pModel: 0.4, pStress: 0.35, odds: 2 }),
+    leg('fixture-1', { pUsed: 0.4, pStress: 0.35, odds: 2 }),
+    leg('fixture-2', { pUsed: 0.4, pStress: 0.35, odds: 2 }),
   ]);
   assert.deepEqual(result.reasonCodes, ['ACCA_NON_POSITIVE_EV']);
   assert.ok(result.metrics);

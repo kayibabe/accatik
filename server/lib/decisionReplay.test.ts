@@ -75,6 +75,16 @@ test('a decision record rebuilds the market assessment the card reads', () => {
   assert.equal(assessment.value?.hardFail.length, 0);
 });
 
+test('a missing fairOdds falls back to the model break-even, not the market fair', () => {
+  // fairOdds means 1 ÷ pModel everywhere (src/framework/value.ts). The old
+  // fallback used 1 ÷ pFair, so the same field showed 1.72 on replay but
+  // 1.92 live — two different meanings for one label.
+  const assessment = assessmentFromDecision(record({ fairOdds: null }));
+
+  assert.ok(Math.abs((assessment.value?.fairOdds ?? 0) - 1 / 0.58) < 1e-9);
+  assert.ok(Math.abs((assessment.value?.fairOdds ?? 0) - 1 / 0.52) > 0.1);
+});
+
 test('finished fixtures are hydrated from the durable decision log', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'decision-replay-'));
   const previous = process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;

@@ -13,6 +13,7 @@ import {
   resetSettlementCooldowns,
   settlePendingResults,
 } from './resultSettlement.ts';
+import { readLedger, recordShadowTickets } from './ticketLedger.ts';
 
 const HOUR = 1000 * 60 * 60;
 const NOW = Date.UTC(2026, 10, 17, 20, 0);
@@ -208,6 +209,72 @@ test('a live date is not hammered on every tick, but force bypasses the cooldown
     });
     assert.deepEqual(forced.checkedDates, [DATE]);
     assert.equal(calls, 2);
+  });
+});
+
+test('the sweep captures closing quotes for open tickets without a page view', async () => {
+  // CLV used to depend on someone opening the matchday before kickoff; the
+  // sweep must observe the closing line on its own for every open ticket.
+  await withTempDirs(async () => {
+    const kickoff = NOW + 2 * HOUR;
+    const at = (odds: number) =>
+      ['6006', '7007'].map((id) =>
+        makeFixture({
+          id,
+          status: 'Scheduled',
+          statusShort: 'NS',
+          awaitingResult: false,
+          score: { home: null, away: null },
+          kickoffTimestamp: kickoff,
+          pricedAt: new Date(NOW - HOUR).toISOString(),
+          priceQuality: 'prematch',
+          markets: [makeMarket(`${id}-ou-25`, odds, 'Goals', 'Over 2.5 Goals')],
+          recommendedPickId: `${id}-ou-25`,
+        })
+      );
+
+    await writeArchivedSlate({
+      dateIso: DATE,
+      capturedAt: '2026-11-17T16:00:00.000Z',
+      updatedAt: '2026-11-17T16:00:00.000Z',
+      fixtures: at(1.5),
+    });
+
+    // The engine records open shadow tickets at the original price.
+    const recorded = await recordShadowTickets(DATE, at(1.5), NOW);
+    assert.ok(recorded.added > 0, 'expected open shadow tickets');
+
+    // The market shortens to 1.40 before kickoff and nobody opens the page.
+    await writeArchivedSlate({
+      dateIso: DATE,
+      capturedAt: '2026-11-17T16:00:00.000Z',
+      updatedAt: new Date(NOW + 30 * 60 * 1000).toISOString(),
+      fixtures: at(1.4),
+    });
+
+    await settlePendingResults({
+      nowMs: NOW + 30 * 60 * 1000,
+      force: true,
+      settleScans: false,
+      // Nothing has kicked off, so the feed is never touched; the stub only
+      // satisfies the API-key guard.
+      fetchFixtures: async () => [],
+    });
+
+    const tickets = (await readLedger()).tickets.filter(
+      (ticket) => ticket.dateIso === DATE
+    );
+    assert.ok(tickets.length > 0);
+    for (const ticket of tickets) {
+      assert.equal(ticket.status, 'Pending', 'still open before kickoff');
+      for (const leg of ticket.legs) {
+        assert.equal(leg.closingOdds, 1.4, 'closing quote captured by the sweep');
+      }
+      assert.ok(
+        (ticket.clvPct ?? 0) > 0,
+        'shortening prices produce positive CLV once the closing quote lands'
+      );
+    }
   });
 });
 

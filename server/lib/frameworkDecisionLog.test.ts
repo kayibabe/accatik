@@ -80,6 +80,9 @@ function assessedFixture(
     statusShort: 'NS',
     priceQuality: 'prematch',
     score: { home: null, away: null },
+    // Kickoff after the price capture: a Scheduled fixture priced before the
+    // match. buildDecisionRecords refuses post-kickoff captures.
+    kickoffTimestamp: nowMs + 60 * 60 * 1000,
     pricedAt: new Date(nowMs).toISOString(),
     markets: [market, makeMarket(`${id}-unassessed`, 3, '1X2', 'Draw')],
     framework: {
@@ -139,6 +142,22 @@ test('builds one immutable record per assessed market with its price snapshot', 
   });
   assert.equal(record.staked, false);
   assert.deepEqual(record.capReasonCodes, []);
+});
+
+test('never records a fixture whose price was captured after kickoff', () => {
+  // The 14 Nov bulk re-capture (+70h after kickoff) is the case this guards:
+  // a post-kickoff quote must not become a pre-match decision record.
+  const late = assessedFixture('late-capture');
+  late.kickoffTimestamp = nowMs - 2 * 60 * 60 * 1000; // kicked off 2h ago
+  late.pricedAt = new Date(nowMs).toISOString(); // ...but priced just now
+
+  assert.deepEqual(buildDecisionRecords([late], nowMs), []);
+
+  // The same fixture priced before kickoff records normally.
+  const fine = assessedFixture('on-time-capture');
+  fine.kickoffTimestamp = nowMs + 60 * 60 * 1000;
+  fine.pricedAt = new Date(nowMs).toISOString();
+  assert.equal(buildDecisionRecords([fine], nowMs).length, 1);
 });
 
 test('copies mutable decision arrays instead of aliasing the assessment', () => {

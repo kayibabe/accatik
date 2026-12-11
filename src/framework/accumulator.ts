@@ -16,7 +16,13 @@ export interface AccumulatorLegInput {
   awayTeamId: string;
   status: FrameworkStatus;
   odds: number;
-  value: { pModel: number; pStress: number } | null;
+  /**
+   * Blend probability the single-selection gate ran on (pUsed) plus its
+   * stressed value. The combined EV must multiply the same probability the
+   * legs were qualified on — raw pModel would reintroduce the uncalibrated
+   * model into the acca gate.
+   */
+  value: { pUsed: number; pStress: number } | null;
 }
 
 export interface AccumulatorMetrics {
@@ -65,7 +71,7 @@ export function evaluateAccumulator(
     if (!leg.value) {
       return { status: 'REJECTED', reasonCodes: ['UNQUALIFIED_LEG'], metrics: null };
     }
-    p *= leg.value.pModel;
+    p *= leg.value.pUsed;
     pStress *= leg.value.pStress;
     odds *= leg.odds;
   }

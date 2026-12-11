@@ -11,7 +11,12 @@ function candidate(
     market: '1X2-H',
     dataOk: true,
     flags: [],
-    value: evaluateValue({ pModel: 0.7, pFair: 0.5, odds: 2 }),
+    value: evaluateValue({
+      pModel: 0.55,
+      pFair: 0.5,
+      odds: 2,
+      config: { modelBlendLambda: 1 },
+    }),
     formHome: 70,
     formAway: 50,
     model1x2: { home: 0.5, draw: 0.25, away: 0.25 },
@@ -57,7 +62,12 @@ test('FX-V04: no model probability is SCREEN_ONLY', () => {
 test('FX-V02: the odds floor rejects before suitability is considered', () => {
   const result = qualifyCandidate(
     candidate({
-      value: evaluateValue({ pModel: 0.85, pFair: 0.65, odds: 1.29 }),
+      value: evaluateValue({
+        pModel: 0.85,
+        pFair: 0.65,
+        odds: 1.29,
+        config: { modelBlendLambda: 1 },
+      }),
     })
   );
   assert.equal(result.status, 'REJECTED');
@@ -67,7 +77,12 @@ test('FX-V02: the odds floor rejects before suitability is considered', () => {
 test('FX-V03: the edge gate rejects a small edge', () => {
   const result = qualifyCandidate(
     candidate({
-      value: evaluateValue({ pModel: 0.7, pFair: 0.652, odds: 1.5 }),
+      value: evaluateValue({
+        pModel: 0.7,
+        pFair: 0.652,
+        odds: 1.5,
+        config: { modelBlendLambda: 1 },
+      }),
     })
   );
   assert.deepEqual(result, { status: 'REJECTED', reasonCodes: ['EDGE_BELOW_MIN'] });
@@ -76,7 +91,12 @@ test('FX-V03: the edge gate rejects a small edge', () => {
 test('a negative EV or stressed EV is rejected', () => {
   const result = qualifyCandidate(
     candidate({
-      value: evaluateValue({ pModel: 0.6, pFair: 0.4, odds: 1.6 }),
+      value: evaluateValue({
+        pModel: 0.6,
+        pFair: 0.4,
+        odds: 1.6,
+        config: { modelBlendLambda: 1 },
+      }),
     })
   );
   assert.equal(result.status, 'REJECTED');
@@ -86,7 +106,12 @@ test('a negative EV or stressed EV is rejected', () => {
 test('FX-V01: an outlier resting on an unaudited provider is held', () => {
   const result = qualifyCandidate(
     candidate({
-      value: evaluateValue({ pModel: 0.9, pFair: 0.4, odds: 2 }),
+      value: evaluateValue({
+        pModel: 0.9,
+        pFair: 0.4,
+        odds: 2,
+        config: { modelBlendLambda: 1 },
+      }),
       usesProviderProb: true,
       providerAudited: false,
     })

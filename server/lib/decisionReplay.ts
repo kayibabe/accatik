@@ -44,6 +44,7 @@ function valueFromDecision(
 ): ValueAssessment | null {
   if (record.pModel === null || record.pFair === null) return null;
   const edge = record.edge ?? record.pModel - record.pFair;
+  const pUsed = record.pUsed ?? record.pModel;
   const pStress =
     record.pStress ??
     record.pModel -
@@ -53,13 +54,18 @@ function valueFromDecision(
   return {
     pModel: record.pModel,
     pFair: record.pFair,
+    pUsed,
     edge,
+    edgeUsed: pUsed - record.pFair,
     relativeEdge:
       record.relativeEdge ?? (record.pFair > 0 ? edge / record.pFair : 0),
     ev,
     pStress,
     evStress: record.evStress ?? pStress * record.odds - 1,
-    fairOdds: record.fairOdds ?? (record.pFair > 0 ? 1 / record.pFair : 0),
+    // Matches src/framework/value.ts: fairOdds is the model break-even price
+    // (1 ÷ pModel). An older fallback used 1 ÷ pFair here, which made the same
+    // field mean two different things depending on the code path.
+    fairOdds: record.fairOdds ?? (record.pModel > 0 ? 1 / record.pModel : 0),
     hardFail: record.reasonCodes.filter((code) => HARD_FAIL_CODES.has(code)),
     outlier: edge > DEFAULT_FRAMEWORK_CONFIG.outlierEdge,
   };
@@ -76,6 +82,7 @@ export function assessmentFromDecision(
     reasonCodes: [...record.reasonCodes],
     pModel: record.pModel,
     pFair: record.pFair,
+    pUsed: record.pUsed ?? record.pModel,
     edge: record.edge,
     relativeEdge: record.relativeEdge,
     ev: record.ev,

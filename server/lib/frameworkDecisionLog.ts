@@ -53,6 +53,8 @@ export interface FrameworkDecisionRecord {
   flags: SuitabilityFlag[];
   pModel: number | null;
   pFair: number | null;
+  /** Blend probability the value gates ran on; null on pre-blend records. */
+  pUsed?: number | null;
   edge: number | null;
   relativeEdge: number | null;
   ev: number | null;
@@ -87,6 +89,14 @@ export function buildDecisionRecords(
   const records: FrameworkDecisionRecord[] = [];
 
   for (const fixture of fixtures) {
+    // A price captured after kickoff is not a pre-match decision input. The
+    // Nov-14 bulk re-capture (+70h) showed how a post-kickoff quote can slip
+    // into the log as a valid-looking snapshot; never record it.
+    const pricedAfterKickoff =
+      fixture.kickoffTimestamp !== undefined &&
+      fixture.pricedAt !== undefined &&
+      Date.parse(fixture.pricedAt) > fixture.kickoffTimestamp;
+    if (pricedAfterKickoff) continue;
     for (const market of fixture.markets) {
       const decision = market.framework;
       if (!decision) continue;
@@ -111,6 +121,7 @@ export function buildDecisionRecords(
         flags: [...decision.flags],
         pModel: decision.pModel,
         pFair: decision.pFair,
+        pUsed: decision.pUsed ?? null,
         edge: decision.edge,
         relativeEdge: decision.relativeEdge,
         ev: decision.ev,

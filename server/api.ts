@@ -988,7 +988,7 @@ function frameworkAccumulatorCheck(
       status: framework.status,
       odds: leg.odds,
       value: {
-        pModel: framework.value.pModel,
+        pUsed: framework.value.pUsed,
         pStress: framework.value.pStress,
       },
     };

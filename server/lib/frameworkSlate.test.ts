@@ -40,7 +40,12 @@ function decision(
   evStress: number,
   status: FrameworkStatus = 'QUALIFIED'
 ): MarketFrameworkAssessment {
-  const value = evaluateValue({ pModel: 0.7, pFair: 0.5, odds: 2 });
+  const value = evaluateValue({
+    pModel: 0.7,
+    pFair: 0.5,
+    odds: 2,
+    config: { modelBlendLambda: 1 },
+  });
   return {
     marketId,
     selectionKey,
@@ -92,6 +97,9 @@ function assessedFixture(
     statusShort: 'NS',
     priceQuality: 'prematch',
     score: { home: null, away: null },
+    // Kickoff after the price capture so the fixture is a coherent pre-match
+    // snapshot (buildDecisionRecords refuses post-kickoff captures).
+    kickoffTimestamp: nowMs + 60 * 60 * 1000,
     pricedAt: new Date(nowMs).toISOString(),
     markets: [
       assessedMarket(`${id}-h`, '1X2-H', primaryEv),

@@ -15,6 +15,7 @@ import type {
   LedgerStats,
   LedgerSummary,
   LedgerTicket,
+  LedgerTicketGates,
   LedgerTicketKind,
 } from '../../src/types/ledger.ts';
 import { buildRecommendedAcca } from '../../src/utils/accaEngine.ts';
@@ -28,7 +29,8 @@ import {
   inferPriceQuality,
 } from '../../src/utils/priceQuality.ts';
 import { STRATEGY_LABELS } from '../../src/utils/strategy.ts';
-import { guardTicket } from '../../src/utils/ticketGuard.ts';
+import { confidencePasses } from '../../src/framework/qualification.ts';
+import { guardTicket, MAX_RECOMMENDED_LEGS } from '../../src/utils/ticketGuard.ts';
 import { TICKET_SHAPES } from '../../src/utils/ticketShapes.ts';
 import { readArchivedSlate } from './slateArchive.ts';
 
@@ -40,14 +42,18 @@ import { readArchivedSlate } from './slateArchive.ts';
  * enough to prevent read-modify-write races without adding a database.
  */
 
+// High-Yield is deliberately absent: 190 settled tickets lost 61.5% ROI
+// (t = -5.7). Its history stays in the ledger; no new tickets are recorded.
 const STRATEGIES: AccaStrategy[] = [
   'balanced',
   'favorites',
   'goals',
-  'high-yield',
   'probability',
 ];
-const LEG_BUDGETS = [2, 3, 4, 6, 8] as const;
+// Only budgets inside the product's three-leg cap are recorded. The 4/6/8
+// leg budgets proved the "more legs = worse" claim (-48.9% ROI, t = -6.8);
+// the claim is established, so the ledger stops generating new counterexamples.
+const LEG_BUDGETS = [2, 3] as const;
 const OPEN_STATUSES: SettlementStatus[] = ['Pending', 'Live'];
 
 function ledgerFile(): string {
@@ -96,6 +102,28 @@ function withLedger<T>(mutate: (ledger: LedgerFile) => T | Promise<T>): Promise<
     const ledger = await readLedgerFile();
     const result = await mutate(ledger);
     await writeLedgerFile(ledger);
+    return result;
+  });
+  mutationQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+/**
+ * Like `withLedger` but skips the file write when the mutation reports no
+ * change. Closing-price refresh runs on a one-minute sweep across every
+ * archived matchday; most passes observe no new quote and must not rewrite a
+ * multi-megabyte ledger each time.
+ */
+function withLedgerIfChanged<T>(
+  mutate: (ledger: LedgerFile) => { changed: boolean; result: T }
+): Promise<T> {
+  const run = mutationQueue.then(async () => {
+    const ledger = await readLedgerFile();
+    const { changed, result } = mutate(ledger);
+    if (changed) await writeLedgerFile(ledger);
     return result;
   });
   mutationQueue = run.then(
@@ -168,6 +196,35 @@ function asLedgerLegs(
   }));
 }
 
+/**
+ * Framework gate verdict for a ticket, measured from the per-leg assessments
+ * attached at build time. Recorded so the unfiltered ledger can later be
+ * filtered to "what the gates would have allowed" without re-running them.
+ */
+function ticketGates(legs: LedgerLeg[]): LedgerTicketGates {
+  const assessed = legs.length > 0 && legs.every((leg) => leg.framework != null);
+  const legCap = legs.length <= MAX_RECOMMENDED_LEGS;
+  // Unknown never counts as passing: a leg without a value assessment (or
+  // without an assessment at all) makes the value gate false, not vacuously
+  // true.
+  const value = legs.every(
+    (leg) =>
+      leg.framework?.value != null && leg.framework.value.hardFail.length === 0
+  );
+  const stressEv = legs.every((leg) => (leg.framework?.evStress ?? 0) > 0);
+  const confidence = legs.every((leg) =>
+    confidencePasses(leg.framework?.confidence ?? 'Insufficient evidence')
+  );
+  return {
+    assessed,
+    legCap,
+    value,
+    stressEv,
+    confidence,
+    pass: assessed && legCap && value && stressEv && confidence,
+  };
+}
+
 function makeTicket(
   dateIso: string,
   kind: LedgerTicketKind,
@@ -205,6 +262,7 @@ function makeTicket(
     guardRecommended: guard.recommended,
     guardEdgePts: guard.economics.edgePts,
     guardLegCap: guard.legs.length,
+    gates: ticketGates(legs),
     legs,
   };
 }
@@ -496,7 +554,10 @@ export async function updateClosingPrices(
   fixtures: Fixture[],
   nowMs = Date.now()
 ): Promise<number> {
-  return withLedger((ledger) => applyClosingPrices(ledger, fixtures, nowMs));
+  return withLedgerIfChanged((ledger) => {
+    const changed = applyClosingPrices(ledger, fixtures, nowMs);
+    return { changed: changed > 0, result: changed };
+  });
 }
 
 /**

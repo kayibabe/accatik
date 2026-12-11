@@ -1,5 +1,6 @@
 import type { Fixture } from '../../src/types/fixtures.ts';
 import type { TeamMatchResult } from '../../src/framework/model.ts';
+import { normalizeTeamName, teamHistoryKey } from '../../src/framework/identity.ts';
 import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
 
 /**
@@ -24,7 +25,9 @@ let cache: HistoryCache | null = null;
 let inflight: Promise<TeamMatchResult[]> | null = null;
 
 export function frameworkTeamKey(country: string, team: string): string {
-  return `${country}::${team.trim().toLowerCase()}`;
+  // Shared with the assessment layer (src/framework/identity.ts) so fixture
+  // keys and history keys always derive from the same normalisation.
+  return teamHistoryKey(country, team);
 }
 
 export function frameworkCompetitionKey(
@@ -54,7 +57,8 @@ export function buildTeamKeyResolver(
   const byName = new Map<string, Map<string, number>>();
   for (const row of history) {
     const separator = row.teamId.indexOf('::');
-    const name = (separator >= 0 ? row.teamId.slice(separator + 2) : row.teamId).toLowerCase();
+    const raw = separator >= 0 ? row.teamId.slice(separator + 2) : row.teamId;
+    const name = normalizeTeamName(raw);
     const keys = byName.get(name) ?? new Map<string, number>();
     keys.set(row.teamId, (keys.get(row.teamId) ?? 0) + 1);
     byName.set(name, keys);
@@ -62,7 +66,7 @@ export function buildTeamKeyResolver(
 
   return (country: string, team: string): string => {
     const exact = frameworkTeamKey(country, team);
-    const candidates = byName.get(team.trim().toLowerCase());
+    const candidates = byName.get(normalizeTeamName(team));
     if (!candidates || candidates.has(exact)) return exact;
 
     const ranked = [...candidates.entries()].sort((a, b) => b[1] - a[1]);

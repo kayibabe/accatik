@@ -7,6 +7,11 @@ import { TICKET_SHAPES } from './ticketShapes.ts';
  * The values offered by the accumulator slip, kept in one place so the ticket
  * builder and its inception-to-date replay can never drift apart. Changing a
  * preset here changes both what the user can click and what gets measured.
+ *
+ * High-Yield was removed from the selectable strategies: over 190 settled
+ * shadow tickets it lost 61.5% ROI (t = -5.7) with a median ticket price of
+ * 20.79. Its history stays in the ledger for research; the product no longer
+ * offers it.
  */
 export const TICKET_STRATEGY_OPTIONS: ReadonlyArray<{
   id: AccaStrategy;
@@ -15,14 +20,13 @@ export const TICKET_STRATEGY_OPTIONS: ReadonlyArray<{
   { id: 'balanced', label: 'Balanced' },
   { id: 'favorites', label: 'Favorites' },
   { id: 'goals', label: 'Goals' },
-  { id: 'high-yield', label: 'High-Yield' },
   { id: 'probability', label: 'Most Likely' },
 ];
 
 /** The slip's "Min Odds" buttons are builder targets, not filter thresholds. */
 export const TICKET_TARGET_ODDS_OPTIONS: readonly number[] = [2, 2.8, 3.6, 5, 8];
 
-/** Structural cap of five legs; anything above it would invite lottery accumulators. */
+/** Structural cap of three legs; anything above it invites lottery accumulators. */
 export const TICKET_MAX_LEGS_OPTIONS: readonly number[] = Array.from(
   { length: MAX_RECOMMENDED_LEGS - 1 },
   (_, index) => index + 2

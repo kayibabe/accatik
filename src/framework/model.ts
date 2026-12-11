@@ -238,10 +238,27 @@ export interface BuildModelInputArgs {
 }
 
 /**
- * Builds the model input for one fixture using only results strictly before
- * the decision date (point-in-time integrity, §19.2).
+ * Why no model input could be built. The decision log records this so the
+ * DATA-quality failure rate can be broken down by cause instead of being one
+ * opaque bucket (41% of historical decisions were a single code).
  */
-export function buildModelInput({
+export type ModelInputFailure =
+  | 'NO_LEAGUE_BASELINE'
+  | 'NO_TEAM_HISTORY'
+  | 'LOW_MODEL_CONFIDENCE';
+
+export interface ModelInputResult {
+  input: FrameworkModelInput | null;
+  failure: ModelInputFailure | null;
+}
+
+/**
+ * Builds the model input for one fixture using only results strictly before
+ * the decision date (point-in-time integrity, §19.2). The detailed variant
+ * also reports which requirement failed; `buildModelInput` keeps the original
+ * null-returning signature.
+ */
+export function buildModelInputDetailed({
   homeTeamId,
   awayTeamId,
   competitionId,
@@ -249,22 +266,28 @@ export function buildModelInput({
   results,
   config = {},
   providerIndices,
-}: BuildModelInputArgs): FrameworkModelInput | null {
+}: BuildModelInputArgs): ModelInputResult {
   const cfg = { ...DEFAULT_FRAMEWORK_CONFIG, ...config };
   // Point-in-time integrity: nothing on or after the decision date may enter
   // the baseline or the team strengths (§19.2).
   const pointInTime = results.filter((result) => result.dateIso < asOfIso);
   const baseline = buildLeagueBaseline(pointInTime, competitionId, cfg);
-  if (baseline.matches < cfg.minLeagueMatches) return null;
+  if (baseline.matches < cfg.minLeagueMatches) {
+    return { input: null, failure: 'NO_LEAGUE_BASELINE' };
+  }
 
   const home = buildTeamStrength(pointInTime, homeTeamId, 'home', baseline, asOfIso, cfg);
   const away = buildTeamStrength(pointInTime, awayTeamId, 'away', baseline, asOfIso, cfg);
-  if (!home || !away) return null;
+  if (!home || !away) {
+    return { input: null, failure: 'NO_TEAM_HISTORY' };
+  }
 
   const sampleHome = home.matches;
   const sampleAway = away.matches;
   const confidence = confidenceFor(sampleHome, sampleAway, baseline.matches);
-  if (confidence === 'Insufficient evidence') return null;
+  if (confidence === 'Insufficient evidence') {
+    return { input: null, failure: 'LOW_MODEL_CONFIDENCE' };
+  }
 
   const lambdaHome = Math.min(
     Math.max(baseline.homeGoals * home.attack * away.defence, 0.05),
@@ -276,25 +299,32 @@ export function buildModelInput({
   );
 
   return {
-    lambdaHome,
-    lambdaAway,
-    rho: cfg.rho,
-    attackHome: home.attack,
-    attackAway: away.attack,
-    defenceHome: home.defence,
-    defenceAway: away.defence,
-    formHome: home.form,
-    formAway: away.form,
-    failedToScoreHome: home.failedToScore,
-    failedToScoreAway: away.failedToScore,
-    sampleHome,
-    sampleAway,
-    leagueMatches: baseline.matches,
-    leagueUsedFallback: baseline.usedFallback,
-    modelVersion: cfg.modelVersion,
-    confidence,
-    dataOk: true,
-    providerIndices,
-    providerAudited: cfg.providerAudited,
+    input: {
+      lambdaHome,
+      lambdaAway,
+      rho: cfg.rho,
+      attackHome: home.attack,
+      attackAway: away.attack,
+      defenceHome: home.defence,
+      defenceAway: away.defence,
+      formHome: home.form,
+      formAway: away.form,
+      failedToScoreHome: home.failedToScore,
+      failedToScoreAway: away.failedToScore,
+      sampleHome,
+      sampleAway,
+      leagueMatches: baseline.matches,
+      leagueUsedFallback: baseline.usedFallback,
+      modelVersion: cfg.modelVersion,
+      confidence,
+      dataOk: true,
+      providerIndices,
+      providerAudited: cfg.providerAudited,
+    },
+    failure: null,
   };
+}
+
+export function buildModelInput(args: BuildModelInputArgs): FrameworkModelInput | null {
+  return buildModelInputDetailed(args).input;
 }

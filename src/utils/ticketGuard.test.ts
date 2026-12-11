@@ -14,16 +14,16 @@ function legs(count: number, odds: number, fairProbability: number) {
   );
 }
 
-test('research mode allows short prices but still applies the five-leg cap', () => {
+test('research mode allows short prices but still applies the three-leg cap', () => {
   const shortLegs = legs(8, 1.12, 85);
   const normal = guardTicket(shortLegs);
   const research = guardTicket(shortLegs, { researchMode: true, maxLegs: 8 });
 
-  assert.ok(normal.legs.length <= 5);
-  assert.equal(research.legs.length, 5);
+  assert.ok(normal.legs.length <= 3);
+  assert.equal(research.legs.length, 3);
   assert.equal(research.recommended, false);
   assert.match(research.reason, /not a recommendation/);
-  assert.equal(research.economics.legCount, 5);
+  assert.equal(research.economics.legCount, 3);
 });
 
 test('a wide research slip keeps every leg and never claims a recommendation', () => {
@@ -77,8 +77,8 @@ test('the cap holds ultra-short legs to two selections', () => {
   assert.equal(recommendedLegCap(legs(8, 1.07, 93)), 2);
 });
 
-test('the cap holds normally priced legs to five selections', () => {
-  assert.equal(recommendedLegCap(legs(8, 1.5, 66)), 5);
+test('the cap holds normally priced legs to three selections', () => {
+  assert.equal(recommendedLegCap(legs(8, 1.5, 66)), 3);
 });
 
 test('the cap never pads a ticket that is already short', () => {
@@ -109,11 +109,11 @@ test('guarding an eight-leg ticket trims it to two and explains why', () => {
   assert.match(result.reason, /Capped at 2 legs/);
 });
 
-test('guarding an eight-leg ticket trims it to the five-leg maximum', () => {
+test('guarding an eight-leg ticket trims it to the three-leg maximum', () => {
   const result = guardTicket(legs(8, 1.5, 66));
 
   assert.equal(result.legs.length, MAX_RECOMMENDED_LEGS);
-  assert.equal(result.trimmedCount, 3);
+  assert.equal(result.trimmedCount, 5);
 });
 
 test('a negative-EV ticket is never labelled recommended', () => {
@@ -140,7 +140,7 @@ test('locked selections survive the trim', () => {
 
   const result = guardTicket(legsWithLocks, { preserveLocked: true });
 
-  assert.equal(result.legs.length, 5);
+  assert.equal(result.legs.length, 3);
   assert.equal(result.legs.filter((leg) => leg.locked).length, 2);
   assert.ok(result.legs.some((leg) => !leg.locked));
 });
@@ -150,7 +150,7 @@ test('locks cannot lift the ticket above the cap', () => {
 
   const result = guardTicket(allLocked, { preserveLocked: true });
 
-  assert.equal(result.legs.length, 5);
+  assert.equal(result.legs.length, 3);
   assert.ok(result.legs.every((leg) => leg.locked));
 });
 

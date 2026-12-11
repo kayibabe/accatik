@@ -17,8 +17,10 @@ import { combinedFairProbability } from './probability.ts';
  * and an 8-leg ticket ~56% behind, no matter how good the individual picks
  * look. The guard does two things:
  *
- *   1. It caps the headline ticket at five legs (two when the average price is
- *      so short that the margin compounds fastest).
+ *   1. It caps the headline ticket at three legs (two when the average price is
+ *      so short that the margin compounds fastest). Historical flat-stake
+ *      evidence: 1–3 leg tickets were positive while 4+ leg tickets lost
+ *      ~49% ROI over hundreds of settled shadow tickets.
  *   2. It withholds the "recommended" label when the de-vigged chance is far
  *      below the break-even rate the quoted price needs.
  *
@@ -28,7 +30,7 @@ import { combinedFairProbability } from './probability.ts';
  * Wide research slips use a separate mode: every leg is retained for review,
  * with the recommendation label withheld and full-ticket economics shown.
  */
-export const MAX_RECOMMENDED_LEGS = 5;
+export const MAX_RECOMMENDED_LEGS = 3;
 
 /**
  * A ticket must beat fair, not merely sit close to it. Because the fair
