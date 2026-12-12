@@ -1,0 +1,255 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SAVED_TICKET_KEY_PREFIX,
+  SAVED_TICKETS_LEGACY_KEY,
+  applyTicketStorageEvent,
+  migrateLegacyArchive,
+  readPersistedTickets,
+  syncPersistedTickets,
+  type TicketStorage,
+} from './ticketArchive.ts';
+import { makeTicket } from './testFactories.ts';
+
+function fakeStorage(initial: Record<string, string> = {}): TicketStorage {
+  const map = new Map(Object.entries(initial));
+  return {
+    get length() {
+      return map.size;
+    },
+    key: (index) => [...map.keys()][index] ?? null,
+    getItem: (key) => (map.has(key) ? (map.get(key) as string) : null),
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
+
+function slot(id: string, createdAt: string, name = `Slip ${id}`): string {
+  return JSON.stringify(
+    makeTicket({ id, createdAt, name })
+  );
+}
+
+function keyFor(id: string): string {
+  return `${SAVED_TICKET_KEY_PREFIX}${id}`;
+}
+
+test('reads every per-slip key newest first', () => {
+  const storage = fakeStorage({
+    [keyFor('slip-old')]: slot('slip-old', '2026-11-01T08:00:00.000Z'),
+    [keyFor('slip-new')]: slot('slip-new', '2026-12-01T08:00:00.000Z'),
+    'unrelated:key': 'not a slip',
+  });
+
+  const tickets = readPersistedTickets(storage);
+  assert.deepEqual(
+    tickets?.map((ticket) => ticket.id),
+    ['slip-new', 'slip-old']
+  );
+});
+
+test('folds a never-migrated legacy array into the per-slip keys', () => {
+  const storage = fakeStorage({
+    [SAVED_TICKETS_LEGACY_KEY]: JSON.stringify([
+      makeTicket({ id: 'slip-legacy', createdAt: '2026-10-01T08:00:00.000Z' }),
+      makeTicket({ id: 'slip-modern', createdAt: '2026-11-01T08:00:00.000Z' }),
+    ]),
+    [keyFor('slip-modern')]: slot('slip-modern', '2026-11-01T08:00:00.000Z'),
+  });
+
+  const tickets = readPersistedTickets(storage);
+  assert.deepEqual(
+    tickets?.map((ticket) => ticket.id),
+    ['slip-modern', 'slip-legacy'],
+    'a slip present in both slots is not counted twice'
+  );
+});
+
+test('unreadable storage reports null rather than an empty archive', () => {
+  const corrupt = fakeStorage({ [SAVED_TICKETS_LEGACY_KEY]: '{not json' });
+  assert.equal(readPersistedTickets(corrupt), null);
+
+  const throwing = {
+    get length(): number {
+      throw new Error('denied');
+    },
+    key: () => null,
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+  } satisfies TicketStorage;
+  assert.equal(readPersistedTickets(throwing), null);
+});
+
+test('one unreadable slip does not hide the rest of the archive', () => {
+  const storage = fakeStorage({
+    [keyFor('slip-bad')]: '{not json',
+    [keyFor('slip-good')]: slot('slip-good', '2026-11-01T08:00:00.000Z'),
+  });
+
+  assert.deepEqual(
+    readPersistedTickets(storage)?.map((ticket) => ticket.id),
+    ['slip-good']
+  );
+});
+
+test('migration splits the legacy array and retires the slot', () => {
+  const storage = fakeStorage({
+    [SAVED_TICKETS_LEGACY_KEY]: JSON.stringify([
+      makeTicket({ id: 'slip-a', createdAt: '2026-10-01T08:00:00.000Z' }),
+      makeTicket({ id: 'slip-b', createdAt: '2026-11-01T08:00:00.000Z' }),
+    ]),
+  });
+
+  migrateLegacyArchive(storage);
+
+  assert.equal(storage.getItem(SAVED_TICKETS_LEGACY_KEY), null);
+  assert.deepEqual(
+    readPersistedTickets(storage)?.map((ticket) => ticket.id),
+    ['slip-b', 'slip-a']
+  );
+});
+
+test('migration never overwrites a slip that already has its own key', () => {
+  const storage = fakeStorage({
+    [SAVED_TICKETS_LEGACY_KEY]: JSON.stringify([
+      makeTicket({ id: 'slip-a', name: 'Stale legacy name' }),
+    ]),
+    [keyFor('slip-a')]: slot('slip-a', '2026-11-01T08:00:00.000Z', 'Current name'),
+  });
+
+  migrateLegacyArchive(storage);
+
+  const [migrated] = readPersistedTickets(storage) ?? [];
+  assert.equal(migrated?.name, 'Current name');
+  assert.equal(storage.getItem(SAVED_TICKETS_LEGACY_KEY), null);
+});
+
+test('a corrupt legacy slot is left alone instead of destroyed', () => {
+  const storage = fakeStorage({ [SAVED_TICKETS_LEGACY_KEY]: '{not json' });
+
+  migrateLegacyArchive(storage);
+
+  assert.equal(
+    storage.getItem(SAVED_TICKETS_LEGACY_KEY),
+    '{not json',
+    'data a user may want to recover is never deleted'
+  );
+});
+
+test('sync writes new slips and removes only slips this tab held', () => {
+  const storage = fakeStorage({
+    [keyFor('slip-kept')]: slot('slip-kept', '2026-11-01T08:00:00.000Z'),
+    [keyFor('slip-deleted-here')]: slot('slip-deleted-here', '2026-11-02T08:00:00.000Z'),
+    [keyFor('slip-other-tab')]: slot('slip-other-tab', '2026-11-03T08:00:00.000Z'),
+  });
+  const known = new Set(['slip-kept', 'slip-deleted-here']);
+  const kept = makeTicket({ id: 'slip-kept', createdAt: '2026-11-01T08:00:00.000Z' });
+  const added = makeTicket({ id: 'slip-new', createdAt: '2026-12-01T08:00:00.000Z' });
+
+  const nextKnown = syncPersistedTickets(storage, [added, kept], known);
+
+  assert.ok(storage.getItem(keyFor('slip-new')), 'the new slip is written');
+  assert.equal(
+    storage.getItem(keyFor('slip-deleted-here')),
+    null,
+    'a slip this tab deleted is removed'
+  );
+  assert.ok(
+    storage.getItem(keyFor('slip-other-tab')),
+    'a slip this tab has never seen belongs to another tab and survives'
+  );
+  assert.ok(nextKnown.has('slip-new'));
+});
+
+test('sync does not resurrect a slip another tab deleted', () => {
+  const storage = fakeStorage(); // The other tab already removed the key.
+  const known = new Set(['slip-gone']);
+  const stillHeld = makeTicket({ id: 'slip-gone', createdAt: '2026-11-01T08:00:00.000Z' });
+
+  syncPersistedTickets(storage, [stillHeld], known);
+
+  assert.equal(
+    storage.getItem(keyFor('slip-gone')),
+    null,
+    'the deletion wins until the storage event clears it from memory'
+  );
+});
+
+test('sync is a no-op when disk already matches', () => {
+  const ticket = makeTicket({ id: 'slip-a', createdAt: '2026-11-01T08:00:00.000Z' });
+  const storage = fakeStorage({ [keyFor('slip-a')]: JSON.stringify(ticket) });
+  const writes: string[] = [];
+  const spying: TicketStorage = {
+    ...storage,
+    setItem: (key, value) => {
+      writes.push(key);
+      storage.setItem(key, value);
+    },
+  };
+
+  syncPersistedTickets(spying, [ticket], new Set(['slip-a']));
+
+  assert.deepEqual(writes, []);
+});
+
+test('a storage event folds another tab\'s new slip in', () => {
+  const local = [makeTicket({ id: 'slip-a', createdAt: '2026-11-01T08:00:00.000Z' })];
+  const incoming = makeTicket({ id: 'slip-b', createdAt: '2026-12-01T08:00:00.000Z' });
+
+  const next = applyTicketStorageEvent(
+    local,
+    keyFor('slip-b'),
+    JSON.stringify(incoming)
+  );
+
+  assert.deepEqual(
+    next?.map((ticket) => ticket.id),
+    ['slip-b', 'slip-a'],
+    'the other tab\'s slip lands at the top, newest first'
+  );
+});
+
+test('a storage event applies another tab\'s deletion', () => {
+  const local = [
+    makeTicket({ id: 'slip-a', createdAt: '2026-11-01T08:00:00.000Z' }),
+    makeTicket({ id: 'slip-b', createdAt: '2026-11-02T08:00:00.000Z' }),
+  ];
+
+  const next = applyTicketStorageEvent(local, keyFor('slip-b'), null);
+
+  assert.deepEqual(
+    next?.map((ticket) => ticket.id),
+    ['slip-a']
+  );
+});
+
+test('unrelated or malformed storage events are ignored', () => {
+  const local = [makeTicket({ id: 'slip-a' })];
+
+  assert.equal(applyTicketStorageEvent(local, null, null), null, 'storage.clear()');
+  assert.equal(applyTicketStorageEvent(local, 'other_key', '{}'), null);
+  assert.equal(
+    applyTicketStorageEvent(local, SAVED_TICKETS_LEGACY_KEY, '[]'),
+    null,
+    "another build's array write is not trusted"
+  );
+  assert.equal(
+    applyTicketStorageEvent(local, keyFor('slip-b'), '{not json'),
+    null
+  );
+  assert.equal(
+    applyTicketStorageEvent(local, keyFor('slip-b'), JSON.stringify(local[0])),
+    null,
+    'a payload whose id disagrees with its key is dropped'
+  );
+  assert.equal(
+    applyTicketStorageEvent(local, keyFor('slip-unknown'), null),
+    null,
+    'deleting a slip this tab never held changes nothing'
+  );
+});

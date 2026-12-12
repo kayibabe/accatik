@@ -163,10 +163,14 @@ function withShortLabel(
   };
 }
 
-/** `15` -> `1.5`, `05` -> `0.5`. Goal lines are stored compactly in market ids. */
+/**
+ * `15` -> `1.5`, `275` -> `2.75`, `075` -> `0.75`.
+ * Goal lines are stored compactly in market ids with the decimal removed.
+ */
 function formatLine(compact: string): string {
   if (compact.length <= 1) return `0.${compact}`;
-  return `${compact.slice(0, -1)}.${compact.slice(-1)}`;
+  const formatted = `${compact[0]}.${compact.slice(1)}`;
+  return formatted.replace(/\.0$/, '');
 }
 
 function sideFromLabel(
@@ -211,11 +215,11 @@ export function resolveMarketSelection(
 
   if (type === '1X2') {
     const side =
-      suffix.endsWith('-1x2-h')
+      suffix === '1x2-h'
         ? 'H'
-        : suffix.endsWith('-1x2-d')
+        : suffix === '1x2-d'
           ? 'D'
-          : suffix.endsWith('-1x2-a')
+          : suffix === '1x2-a'
             ? 'A'
             : sideFromLabel(lower, fixture);
     if (side) {
@@ -253,7 +257,7 @@ export function resolveMarketSelection(
   }
 
   if (type === 'BTTS') {
-    const isNo = suffix.endsWith('-btts-no') || /\bno\b/.test(lower);
+    const isNo = suffix === 'btts-no' || /\bno\b/.test(lower);
     return withShortLabel(
       isNo ? 'BTTS-NO' : 'BTTS-YES',
       isNo ? 'BTTS No' : 'BTTS Yes',
@@ -262,11 +266,11 @@ export function resolveMarketSelection(
   }
 
   if (type === 'Double Chance') {
-    const key = suffix.endsWith('-dc-12') || /^12\b/.test(lower)
+    const key = suffix === 'dc-12' || /^12\b/.test(lower)
       ? 'DC-12'
-      : suffix.endsWith('-dc-x2') || /^x2\b/.test(lower)
+      : suffix === 'dc-x2' || /^x2\b/.test(lower)
         ? 'DC-X2'
-        : suffix.endsWith('-dc-1x') || /^1x\b/.test(lower)
+        : suffix === 'dc-1x' || /^1x\b/.test(lower)
           ? 'DC-1X'
           : null;
     if (key) {
@@ -285,9 +289,9 @@ export function resolveMarketSelection(
     const home = fixture?.homeTeam.trim().toLowerCase();
     const away = fixture?.awayTeam.trim().toLowerCase();
     const side =
-      suffix.endsWith('-dnb-h')
+      suffix === 'dnb-h'
         ? 'H'
-        : suffix.endsWith('-dnb-a')
+        : suffix === 'dnb-a'
           ? 'A'
           : home && lower.includes(home)
             ? 'H'

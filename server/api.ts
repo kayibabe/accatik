@@ -23,6 +23,7 @@ import type {
   QualifiedPicksResponse,
   RoiAccaResponse,
   RoiRegistryEntry,
+  SlateFilterPerformanceResponse,
 } from '../src/types/analytics.ts';
 import type {
   AiAccumulatorResponse,
@@ -47,6 +48,7 @@ import {
   isLiveStakingRequest,
 } from '../src/utils/roiAcca.ts';
 import { computePickAnalytics } from './lib/pickAnalytics.ts';
+import { computeSlateFilterPerformance } from './lib/slateFilterPerformance.ts';
 import { computeTicketAnalytics } from './lib/ticketAnalytics.ts';
 import { computeCombinationRoi } from './lib/combinationRoi.ts';
 import { computeGradeFilter } from './lib/gradeFilter.ts';
@@ -1597,6 +1599,25 @@ export async function getPickAnalytics(
   } catch (error) {
     console.error('Error computing pick analytics:', error);
     return fail(500, errorMessage(error, 'Failed to build pick analytics.'));
+  }
+}
+
+/** Match Slate performance at the requested fair-probability filter floors. */
+export async function getSlateFilterPerformance(
+  body: unknown
+): Promise<ApiResult<SlateFilterPerformanceResponse | ErrorBody>> {
+  const source =
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {};
+  try {
+    return ok(await computeSlateFilterPerformance(source.force === true));
+  } catch (error) {
+    console.error('Error computing Match Slate filter performance:', error);
+    return fail(
+      500,
+      errorMessage(error, 'Failed to build Match Slate filter performance.')
+    );
   }
 }
 

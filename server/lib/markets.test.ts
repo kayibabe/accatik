@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import type { RawApiOddsItem } from './apiFootball.ts';
 import { buildMarketsFromOdds, toFixture } from './markets.ts';
 
-function odds(values: Record<string, Array<[string, string]>>): RawApiOddsItem {
+function odds(
+  values: Record<string, Array<[string, string]>>,
+  betIds: Record<string, number> = {}
+): RawApiOddsItem {
   return {
     fixture: { id: 77 },
     bookmakers: [
@@ -11,7 +14,7 @@ function odds(values: Record<string, Array<[string, string]>>): RawApiOddsItem {
         id: 8,
         name: 'Bet365',
         bets: Object.entries(values).map(([name, prices]) => ({
-          id: 0,
+          id: betIds[name] ?? 0,
           name,
           values: prices.map(([value, odd]) => ({ value, odd })),
         })),
@@ -148,5 +151,65 @@ test('books without the extra values still build cleanly', () => {
   assert.deepEqual(
     result.markets.map((market) => market.id),
     ['77-1x2-h', '77-1x2-a', '77-ou-15', '77-ou-25']
+  );
+});
+
+test('a mismatched bet id cannot publish First Half Winner prices as DNB', () => {
+  const feed = odds(
+    {
+      'Match Winner': [
+        ['Home', '1.50'],
+        ['Draw', '4.00'],
+        ['Away', '6.00'],
+      ],
+      'First Half Winner': [
+        ['Home', '2.40'],
+        ['Draw', '2.00'],
+        ['Away', '5.00'],
+      ],
+    },
+    { 'Match Winner': 1, 'First Half Winner': 13 }
+  );
+
+  const result = buildMarketsFromOdds('77', 'Alpha', 'Beta', feed);
+  assert.ok(
+    !result.allMarkets.some((market) => market.marketType === 'Draw No Bet'),
+    'id 13 First Half Winner must not be mislabeled as DNB'
+  );
+});
+
+test('DNB prices use the full-time Home/Away market, not First Half Winner', () => {
+  const feed = odds(
+    {
+      'Match Winner': [
+        ['Home', '1.50'],
+        ['Draw', '4.00'],
+        ['Away', '6.00'],
+      ],
+      'First Half Winner': [
+        ['Home', '2.40'],
+        ['Draw', '2.00'],
+        ['Away', '5.00'],
+      ],
+      'Home/Away': [
+        ['Home', '1.25'],
+        ['Away', '4.20'],
+      ],
+    },
+    {
+      'Match Winner': 1,
+      'First Half Winner': 13,
+      'Home/Away': 2,
+    }
+  );
+
+  const result = buildMarketsFromOdds('77', 'Alpha', 'Beta', feed);
+  assert.equal(
+    result.allMarkets.find((market) => market.id === '77-dnb-h')?.odds,
+    1.25
+  );
+  assert.equal(
+    result.allMarkets.find((market) => market.id === '77-dnb-a')?.odds,
+    4.2
   );
 });

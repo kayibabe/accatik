@@ -120,7 +120,7 @@ function stats(rows) {
   const brierF = avg(rows.filter((r) => r.pf != null && (r.o === 'W' || r.o === 'L')).map((r) => (r.pf - (r.o === 'W' ? 1 : 0)) ** 2));
   return { n: dec.length, hit: wins / dec.length, roi: (ret - dec.length) / dec.length, brier, brierF };
 }
-const contaminated = new Set();
+const contaminated = new Map();
 for (const file of readdirSync(decisionsDir).filter((f) => f.endsWith('.json'))) {
   const dateIso = file.replace('.json', '');
   const log = JSON.parse(readFileSync(join(decisionsDir, file), 'utf8'));
@@ -131,7 +131,7 @@ for (const file of readdirSync(decisionsDir).filter((f) => f.endsWith('.json')))
   for (const d of log.decisions) {
     const t = ko.get(d.fixtureId);
     if (d.oddsSnapshot?.capturedAt && typeof t === 'number' && Date.parse(d.oddsSnapshot.capturedAt) > t) {
-      contaminated.add(d.decisionId);
+      contaminated.set(d.decisionId, dateIso);
     }
   }
 }
@@ -162,6 +162,14 @@ for (const file of readdirSync(decisionsDir).filter((f) => f.endsWith('.json')))
 const clean = allRows.filter((r) => !r.contaminated);
 const dirty = allRows.filter((r) => r.contaminated);
 console.log(`look-ahead check: ${totalSnap} snapshots | pre-kickoff: ${beforeCount} | POST-kickoff: ${afterCount}`);
+// The known 14-Nov-2026 bulk re-capture is frozen history (append-only log);
+// the guard only has to keep NEW captures at zero, so report them apart.
+const byDate = new Map();
+for (const date of contaminated.values()) byDate.set(date, (byDate.get(date) ?? 0) + 1);
+console.log('  post-kickoff captures by matchday: ' + ([...byDate].map(([d, n]) => `${d}=${n}`).join(', ') || 'none'));
+const GUARD_CUTOVER = '2026-12-11';
+const newContamination = [...byDate].filter(([d]) => d > GUARD_CUTOVER).reduce((s, [, n]) => s + n, 0);
+console.log(`  GUARD (captures on matchdays after ${GUARD_CUTOVER}): ${newContamination} — must be 0`);
 const sAll = stats(allRows), sClean = stats(clean), sDirty = stats(dirty);
 const fmt = (label, s) => `${label.padEnd(34)} n=${String(s.n).padStart(4)} win=${pct(s.hit)} ROI=${sign(s.roi)} Brier(model)=${num(s.brier)} Brier(book)=${num(s.brierF)}`;
 console.log(fmt('ALL settled', sAll));

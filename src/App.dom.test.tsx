@@ -1,0 +1,712 @@
+import test, { afterEach, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { installDomTestEnv } from './utils/domTestEnv.ts';
+import { SAVED_TICKET_KEY_PREFIX, SAVED_TICKETS_LEGACY_KEY } from './utils/ticketArchive.ts';
+import { makeFixture, makeLeg, makeMarket, makeTicket } from './utils/testFactories.ts';
+import type { DailySlateResponse, Fixture, SavedTicket } from './types/fixtures.ts';
+
+installDomTestEnv();
+
+const { act, createElement: h } = await import('react');
+const { createRoot } = await import('react-dom/client');
+const { default: App } = await import('./App.tsx');
+
+type Root = ReturnType<typeof createRoot>;
+
+/**
+ * A matchday the board can never be showing on its own: the app opens on
+ * today, so a slip dated here is always loaded from another matchday.
+ */
+const OTHER_DATE = '1999-03-07';
+
+/**
+ * Today in the app's Central Africa Time calendar — the matchday the board
+ * opens on, so a slip dated here lands in the same archive group as a slip
+ * saved in this tab. Call it before rendering: the app reads the date once,
+ * when it first renders, and a slip must not disagree with that.
+ */
+function todayIso(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Blantyre',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+/** The shadow-ledger endpoint's shape when there is nothing to report. */
+const EMPTY_LEDGER_SUMMARY = {
+  tickets: 0,
+  won: 0,
+  lost: 0,
+  voided: 0,
+  live: 0,
+  pending: 0,
+  decided: 0,
+  hitRate: null,
+  breakEvenHitRate: null,
+  settledStake: 0,
+  returns: 0,
+  netPnl: 0,
+  roi: null,
+  avgOdds: 0,
+  avgLegs: 0,
+  avgFairProbability: null,
+  avgClv: null,
+  generatedAt: '2026-12-11T00:00:00.000Z',
+  updatedAt: '2026-12-11T00:00:00.000Z',
+  dateIso: null,
+  availableDates: [],
+  byVariant: [],
+  byLegCount: [],
+  byPriceQuality: [],
+  recent: [],
+};
+
+const originalFetch = globalThis.fetch;
+let requests: { path: string; date?: string }[] = [];
+let mounted: { container: HTMLElement; root: Root } | null = null;
+
+function jsonResponse(data: unknown): Response {
+  return {
+    ok: true,
+    status: 200,
+    headers: {
+      get: (name: string) =>
+        name.toLowerCase() === 'content-type'
+          ? 'application/json; charset=utf-8'
+          : null,
+    },
+    json: async () => data,
+  } as unknown as Response;
+}
+
+function boardFixture(id: string, homeTeam: string, awayTeam: string): Fixture {
+  return makeFixture({
+    id,
+    homeTeam,
+    awayTeam,
+    status: 'Scheduled',
+    statusShort: 'NS',
+    matchDate: '11 Dec 2026',
+    matchDateIso: '2026-12-11',
+    kickoffTime: '18:00 CAT',
+    // Far enough out that the live-result sweep never picks these up.
+    kickoffTimestamp: Date.now() + 6 * 60 * 60 * 1000,
+    recommendedPickId: `${id}-1x2`,
+    markets: [makeMarket(`${id}-1x2`, 1.9, '1X2', `${homeTeam} to win`)],
+  });
+}
+
+function slateFor(date: string): DailySlateResponse {
+  const fixtures =
+    date === OTHER_DATE
+      ? [boardFixture('f-archive', 'Archive FC', 'Museum AFC')]
+      : [
+          boardFixture('f-alpha', 'Alpha Rovers', 'Beta Town'),
+          boardFixture('f-beta', 'Gamma United', 'Delta City'),
+        ];
+
+  return {
+    date,
+    displayDate: date,
+    timezoneLabel: 'Central Africa Time',
+    dataProvider: 'Test Feed',
+    strategy: 'balanced',
+    minOdds: 2.8,
+    strategyName: 'Balanced',
+    strategySummary: 'Test strategy summary.',
+    fixtures,
+    recommendedLegIds: fixtures.map((fixture) => ({
+      fixtureId: fixture.id,
+      marketId: fixture.markets[0].id,
+    })),
+    sources: [],
+    cachedAt: `cached-${date}`,
+  };
+}
+
+/** The slip the tests load from the archive: its fixture is on no board. */
+function loadedSlip(): SavedTicket {
+  return makeTicket({
+    id: 'slip-loaded',
+    name: 'Cross-day Slip',
+    date: '07 Mar 1999',
+    dateIso: OTHER_DATE,
+    stake: 1000,
+    createdAt: '1999-03-07T09:00:00.000Z',
+    legs: [
+      makeLeg('f-loaded', 'm-loaded', 1.9, {
+        homeTeam: 'Loaded FC',
+        awayTeam: 'Slip United',
+      }),
+    ],
+  });
+}
+
+function archiveKeys(): string[] {
+  const keys: string[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith(SAVED_TICKET_KEY_PREFIX)) keys.push(key);
+  }
+  return keys;
+}
+
+function seedArchive(...tickets: SavedTicket[]): void {
+  for (const ticket of tickets) {
+    localStorage.setItem(
+      `${SAVED_TICKET_KEY_PREFIX}${ticket.id}`,
+      JSON.stringify(ticket)
+    );
+  }
+}
+
+function findSlipPanel(container: HTMLElement): HTMLElement | null {
+  return container.querySelector('aside[aria-label^="Accumulator Ticket"]');
+}
+
+function slipPanel(container: HTMLElement): HTMLElement {
+  const panel = findSlipPanel(container);
+  assert.ok(panel, 'expected the accumulator slip panel');
+  return panel;
+}
+
+function buttonIn(root: HTMLElement, text: string): HTMLButtonElement | null {
+  return (
+    [...root.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === text
+    ) ?? null
+  );
+}
+
+function navButton(container: HTMLElement, label: string): HTMLButtonElement | null {
+  return (
+    [...container.querySelectorAll('button')].find((button) =>
+      button.textContent?.trim().startsWith(label)
+    ) ?? null
+  );
+}
+
+function requireButton(root: HTMLElement, text: string): HTMLButtonElement {
+  const button = buttonIn(root, text);
+  assert.ok(button, `expected a "${text}" button`);
+  return button;
+}
+
+/**
+ * A slip card is on screen when its action group is: scoped to the card, so
+ * an incidental mention of the name elsewhere cannot satisfy the assertion.
+ */
+function slipCard(container: HTMLElement, name: string): HTMLElement | null {
+  return container.querySelector(`[aria-label="Actions for ${name}"]`);
+}
+
+async function click(button: HTMLButtonElement): Promise<void> {
+  await act(async () => {
+    button.click();
+  });
+}
+
+async function waitFor(predicate: () => boolean, label: string): Promise<void> {
+  // Generous deadline: the first wait after navigating to a new tab is for a
+  // lazily imported view (and its children) to compile and mount, which on a
+  // cold, CPU-contended runner is far slower than a state update.
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
+/** The slate has landed and built a ticket that is actually saveable. */
+async function waitForSaveReady(container: HTMLElement): Promise<void> {
+  await waitFor(() => {
+    const button = buttonIn(container, 'Save Slip');
+    return button !== null && !button.disabled;
+  }, 'an enabled Save Slip');
+}
+
+/**
+ * The slip reports the archive already holds this ticket. The builder calls it
+ * "Saved", the Ticket Review calls it "Saved to Slips".
+ */
+async function waitForSaved(container: HTMLElement): Promise<void> {
+  await waitFor(() => {
+    const panel = findSlipPanel(container);
+    if (!panel) return false;
+    return [...panel.querySelectorAll('button')].some(
+      (button) =>
+        button.disabled &&
+        (button.textContent === 'Saved' || button.textContent === 'Saved to Slips')
+    );
+  }, 'the save confirmation');
+}
+
+async function renderApp(): Promise<HTMLElement> {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  mounted = { container, root };
+  await act(async () => {
+    root.render(h(App));
+  });
+  return container;
+}
+
+/** Drives the whole load-a-slip flow, including its replace confirmation. */
+async function loadIntoBuilder(container: HTMLElement): Promise<void> {
+  const load = navButton(container, 'Load into Builder');
+  assert.ok(load, 'expected a Load into Builder button');
+  await click(load);
+
+  // The builder holds a ticket, so loading always asks to replace it first.
+  await waitFor(
+    () => buttonIn(container, 'Replace ticket') !== null,
+    'the replace confirmation'
+  );
+  await click(requireButton(container, 'Replace ticket'));
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  // Earlier tests navigate by rewriting the URL; each test starts at the root.
+  window.history.replaceState({}, '', '/');
+  requests = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    let date: string | undefined;
+    if (init?.body) {
+      try {
+        date = (JSON.parse(String(init.body)) as { date?: string }).date;
+      } catch {
+        date = undefined;
+      }
+    }
+    requests.push({ path, date });
+
+    if (path.includes('/api/fixtures/today')) {
+      return jsonResponse(slateFor(date ?? 'unknown'));
+    }
+    if (path.includes('/api/fixtures/pick-records')) {
+      return jsonResponse({
+        strategy: 'balanced',
+        sampleDates: 0,
+        sampleFixtures: 0,
+        records: [],
+        generatedAt: '2026-12-11T00:00:00.000Z',
+      });
+    }
+    if (path.includes('/api/ledger/summary')) {
+      return jsonResponse(EMPTY_LEDGER_SUMMARY);
+    }
+    return jsonResponse({ fixtures: [] });
+  }) as typeof fetch;
+});
+
+afterEach(async () => {
+  if (mounted) {
+    const { container, root } = mounted;
+    mounted = null;
+    await act(async () => root.unmount());
+    container.remove();
+  }
+  // Restored last: an unmount must not be able to reach the real network.
+  globalThis.fetch = originalFetch;
+});
+
+test('a slip saved here never overwrites a slip another tab saved', async () => {
+  // Captured before render: the board fixes its matchday when it first renders.
+  const today = todayIso();
+  const container = await renderApp();
+
+  await waitForSaveReady(container);
+
+  // 1. This tab saves its first slip: one key, no legacy array slot.
+  await click(requireButton(container, 'Save Slip'));
+  await waitForSaved(container);
+  assert.equal(archiveKeys().length, 1);
+  assert.equal(localStorage.getItem(SAVED_TICKETS_LEGACY_KEY), null);
+
+  // 2. Another tab saves a slip of its own; its write arrives as an event.
+  const other = makeTicket({
+    id: 'slip-other',
+    name: 'Other Tab Slip',
+    date: today,
+    dateIso: today,
+    createdAt: new Date().toISOString(),
+    legs: [
+      makeLeg('f-other', 'm-other', 2.1, {
+        homeTeam: 'Other FC',
+        awayTeam: 'Remote United',
+      }),
+    ],
+  });
+  const otherKey = `${SAVED_TICKET_KEY_PREFIX}slip-other`;
+  localStorage.setItem(otherKey, JSON.stringify(other));
+  await act(async () => {
+    window.dispatchEvent(
+      new window.StorageEvent('storage', {
+        key: otherKey,
+        newValue: JSON.stringify(other),
+      })
+    );
+  });
+
+  // The side-menu badge counts what this tab holds: one saved here, one adopted.
+  assert.equal(
+    navButton(container, 'Saved Slips')?.textContent,
+    'Saved Slips2',
+    "the other tab's slip is adopted without a reload"
+  );
+
+  // 3. Both slips are listed.
+  const menu = navButton(container, 'Saved Slips');
+  assert.ok(menu, 'expected the Saved Slips menu item');
+  await click(menu);
+  await waitFor(
+    () => slipCard(container, 'Other Tab Slip') !== null,
+    "the other tab's slip in the archive"
+  );
+
+  // 4. Change this tab's ticket and save again — the other tab's slip must
+  //    still be on disk afterwards, which a whole-archive write would lose.
+  const slateMenu = navButton(container, 'Matchday Slate');
+  assert.ok(slateMenu, 'expected the Matchday Slate menu item');
+  await click(slateMenu);
+  await waitFor(
+    () => findSlipPanel(container) !== null,
+    'the builder after returning to the slate'
+  );
+
+  const panel = slipPanel(container);
+  const remove = panel.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Remove "]'
+  );
+  assert.ok(remove, 'expected a per-leg remove button on the slip');
+  await click(remove);
+  await waitForSaveReady(container);
+  await click(requireButton(container, 'Save Slip'));
+  await waitForSaved(container);
+
+  const survivor = localStorage.getItem(otherKey);
+  assert.ok(survivor, "the other tab's slip survives this tab's write");
+  assert.equal(
+    (JSON.parse(survivor) as SavedTicket).id,
+    'slip-other',
+    "and arrives with its content intact, not rewritten"
+  );
+  assert.equal(
+    archiveKeys().length,
+    3,
+    "both of this tab's slips and the other tab's slip are kept"
+  );
+});
+
+test('a slip another tab deletes is removed from this tab too', async () => {
+  // Captured before render: the board fixes its matchday when it first renders.
+  const today = todayIso();
+  const container = await renderApp();
+  await waitForSaveReady(container);
+  assert.equal(navButton(container, 'Saved Slips')?.textContent, 'Saved Slips');
+
+  const other = makeTicket({
+    id: 'slip-shortlived',
+    name: 'Short-lived Slip',
+    date: today,
+    dateIso: today,
+    createdAt: new Date().toISOString(),
+    legs: [
+      makeLeg('f-short', 'm-short', 1.7, {
+        homeTeam: 'Brief FC',
+        awayTeam: 'Gone United',
+      }),
+    ],
+  });
+  const otherKey = `${SAVED_TICKET_KEY_PREFIX}slip-shortlived`;
+  localStorage.setItem(otherKey, JSON.stringify(other));
+
+  await act(async () => {
+    window.dispatchEvent(
+      new window.StorageEvent('storage', {
+        key: otherKey,
+        newValue: JSON.stringify(other),
+      })
+    );
+  });
+  assert.equal(
+    navButton(container, 'Saved Slips')?.textContent,
+    'Saved Slips1',
+    "the other tab's slip is adopted"
+  );
+
+  // The other tab then deletes it: this tab must follow, key included.
+  await act(async () => {
+    window.dispatchEvent(
+      new window.StorageEvent('storage', { key: otherKey, newValue: null })
+    );
+  });
+  await waitFor(
+    () => navButton(container, 'Saved Slips')?.textContent === 'Saved Slips',
+    "the other tab's deletion to be applied"
+  );
+  assert.equal(
+    localStorage.getItem(otherKey),
+    null,
+    'the key is removed from disk as well'
+  );
+});
+
+test('deleting a slip removes only its own key from the archive', async () => {
+  const doomed = makeTicket({
+    id: 'slip-doomed',
+    name: 'Doomed Slip',
+    date: '07 Mar 1999',
+    dateIso: OTHER_DATE,
+    createdAt: '1999-03-07T11:00:00.000Z',
+    legs: [
+      makeLeg('f-doomed', 'm-doomed', 1.5, {
+        homeTeam: 'Doomed FC',
+        awayTeam: 'Saved United',
+      }),
+    ],
+  });
+  const kept = makeTicket({
+    id: 'slip-kept',
+    name: 'Kept Slip',
+    // Same matchday as the doomed slip: the archive opens one day at a time,
+    // so both cards are only visible together inside a single day group.
+    date: '07 Mar 1999',
+    dateIso: OTHER_DATE,
+    createdAt: '1999-03-07T12:00:00.000Z',
+    legs: [
+      makeLeg('f-kept', 'm-kept', 2.5, {
+        homeTeam: 'Kept FC',
+        awayTeam: 'Retained United',
+      }),
+    ],
+  });
+  seedArchive(doomed, kept);
+
+  const container = await renderApp();
+  await waitForSaveReady(container);
+
+  const menu = navButton(container, 'Saved Slips');
+  assert.ok(menu, 'expected the Saved Slips menu item');
+  await click(menu);
+  await waitFor(
+    () =>
+      slipCard(container, 'Doomed Slip') !== null &&
+      slipCard(container, 'Kept Slip') !== null,
+    'both seeded slips in the archive'
+  );
+  assert.equal(archiveKeys().length, 2);
+
+  const remove = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Delete Doomed Slip"]'
+  );
+  assert.ok(remove, 'expected a delete control on the slip card');
+  await click(remove);
+
+  const confirm = buttonIn(container, 'Delete slip');
+  assert.ok(confirm, 'expected the delete confirmation');
+  await click(confirm);
+
+  await waitFor(
+    () => localStorage.getItem(`${SAVED_TICKET_KEY_PREFIX}slip-doomed`) === null,
+    'the slip key to be removed from storage'
+  );
+  assert.equal(
+    slipCard(container, 'Doomed Slip'),
+    null,
+    'the card is gone from the archive view'
+  );
+
+  // The other slip is untouched: a delete may only ever drop one key.
+  const survivor = localStorage.getItem(`${SAVED_TICKET_KEY_PREFIX}slip-kept`);
+  assert.ok(survivor, 'the other slip keeps its key');
+  assert.equal((JSON.parse(survivor) as SavedTicket).id, 'slip-kept');
+  assert.equal(archiveKeys().length, 1);
+  assert.ok(
+    slipCard(container, 'Kept Slip'),
+    'the other slip is still listed'
+  );
+});
+
+test('loading a slip from another matchday moves the board and keeps its legs', async () => {
+  seedArchive(loadedSlip());
+
+  const container = await renderApp();
+  await waitForSaveReady(container);
+
+  const menu = navButton(container, 'Saved Slips');
+  assert.ok(menu, 'expected the Saved Slips menu item');
+  await click(menu);
+  await waitFor(
+    () => container.textContent?.includes('Cross-day Slip') === true,
+    'the seeded slip in the archive'
+  );
+
+  await loadIntoBuilder(container);
+
+  // The board follows the slip's matchday instead of stamping today's date.
+  await waitFor(
+    () => requests.some((entry) => entry.date === OTHER_DATE),
+    "the slate for the slip's own matchday"
+  );
+
+  // Re-query rather than holding a node React may replace between renders.
+  await waitFor(
+    () => findSlipPanel(container)?.textContent?.includes('Loaded FC') === true,
+    'the loaded legs in the slip'
+  );
+  const panel = slipPanel(container);
+  assert.equal(
+    panel.textContent?.includes('Archive FC'),
+    false,
+    "the new matchday's own picks do not replace the loaded slip"
+  );
+
+  // The board shows the slip's matchday rather than today's.
+  await waitFor(
+    () => container.textContent?.includes(OTHER_DATE) === true,
+    "the date bar to show the slip's matchday"
+  );
+
+  // The system recognises the loaded slip as already archived.
+  const save = [...panel.querySelectorAll('button')].find(
+    (button) =>
+      button.disabled &&
+      (button.textContent === 'Saved' || button.textContent === 'Saved to Slips')
+  );
+  assert.ok(save, 'the save control reports the slip as already saved');
+
+  // Editing the ticket makes it a new bet record, and saving that must be
+  // stamped with the slip's own matchday — not with today's, which is the
+  // re-dating hole this whole flow exists to close.
+  const stakeInput = container.querySelector<HTMLInputElement>('#acca-stake-input');
+  assert.ok(stakeInput, 'expected the stake input on the slip');
+  await act(async () => {
+    // Set through the prototype so React's own value tracker still sees a
+    // change; assigning `stakeInput.value` is recorded by the tracker and the
+    // change event is then swallowed as a no-op.
+    const setter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    )?.set;
+    setter?.call(stakeInput, '500');
+    stakeInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+  await waitForSaveReady(container);
+  await click(requireButton(container, 'Save Slip'));
+  await waitForSaved(container);
+
+  const reSavedKey = archiveKeys().find((key) => !key.endsWith('slip-loaded'));
+  assert.ok(reSavedKey, 'the edited slip is saved as its own record');
+  const reSaved = JSON.parse(
+    localStorage.getItem(reSavedKey) as string
+  ) as SavedTicket;
+  assert.equal(
+    reSaved.dateIso,
+    OTHER_DATE,
+    "the re-save carries the slip's own matchday, not today's"
+  );
+  assert.equal(reSaved.stake, 500, 'the stake edit is part of the new record');
+});
+
+test('a legacy single-array archive is split into one key per slip on mount', async () => {
+  const legacy = makeTicket({
+    id: 'slip-legacy',
+    name: 'Legacy Slip',
+    date: '07 Mar 1999',
+    dateIso: OTHER_DATE,
+    createdAt: '1999-03-07T12:00:00.000Z',
+    legs: [
+      makeLeg('f-legacy', 'm-legacy', 1.6, {
+        homeTeam: 'Legacy FC',
+        awayTeam: 'Archive United',
+      }),
+    ],
+  });
+  localStorage.setItem(SAVED_TICKETS_LEGACY_KEY, JSON.stringify([legacy]));
+
+  const container = await renderApp();
+  await waitForSaveReady(container);
+
+  await waitFor(
+    () => localStorage.getItem(SAVED_TICKETS_LEGACY_KEY) === null,
+    'the legacy array slot to be retired'
+  );
+  const migrated = localStorage.getItem(
+    `${SAVED_TICKET_KEY_PREFIX}slip-legacy`
+  );
+  assert.ok(migrated, 'the slip now lives under its own key');
+  assert.equal((JSON.parse(migrated) as SavedTicket).id, 'slip-legacy');
+  assert.equal(archiveKeys().length, 1, 'and is stored exactly once');
+});
+
+test('a slip this tab has never seen survives a save and a delete', async () => {
+  const container = await renderApp();
+  await waitForSaveReady(container);
+
+  // Written after boot with no storage event: this tab holds it on disk but
+  // knows nothing about it, so every write must leave it strictly alone.
+  const foreign = makeTicket({
+    id: 'slip-foreign',
+    name: 'Foreign Slip',
+    date: '07 Mar 1999',
+    dateIso: OTHER_DATE,
+    createdAt: '1999-03-07T13:00:00.000Z',
+    legs: [
+      makeLeg('f-foreign', 'm-foreign', 1.4, {
+        homeTeam: 'Foreign FC',
+        awayTeam: 'Unknown United',
+      }),
+    ],
+  });
+  const foreignKey = `${SAVED_TICKET_KEY_PREFIX}slip-foreign`;
+  const foreignRaw = JSON.stringify(foreign);
+  localStorage.setItem(foreignKey, foreignRaw);
+
+  await click(requireButton(container, 'Save Slip'));
+  await waitForSaved(container);
+
+  const ourKey = archiveKeys().find((key) => key !== foreignKey);
+  assert.ok(ourKey, 'this tab saved a slip of its own');
+  assert.equal(
+    localStorage.getItem(foreignKey),
+    foreignRaw,
+    'a save leaves a key this tab has never seen untouched'
+  );
+
+  // Now delete this tab's own slip: only that key may go.
+  const menu = navButton(container, 'Saved Slips');
+  assert.ok(menu, 'expected the Saved Slips menu item');
+  await click(menu);
+  await waitFor(
+    () => container.querySelector('button[aria-label^="Delete "]') !== null,
+    "this tab's slip card in the archive"
+  );
+  const deleteControl = container.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Delete "]'
+  );
+  assert.ok(deleteControl, 'expected a delete control on the slip card');
+  await click(deleteControl);
+
+  const confirm = buttonIn(container, 'Delete slip');
+  assert.ok(confirm, 'expected the delete confirmation');
+  await click(confirm);
+
+  await waitFor(
+    () => localStorage.getItem(ourKey) === null,
+    "this tab's slip key to be removed"
+  );
+  assert.equal(
+    localStorage.getItem(foreignKey),
+    foreignRaw,
+    'and the delete still leaves the unseen key alone'
+  );
+});

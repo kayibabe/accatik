@@ -40,6 +40,13 @@ export interface TicketLegGroup {
 }
 
 /**
+ * Matchday `ticketDateIso` reports when a slip carries no readable date at
+ * all. Callers that move the board to a slip's matchday must treat this as
+ * "no matchday" rather than as a real date.
+ */
+export const UNKNOWN_TICKET_MATCHDAY = '1970-01-01';
+
+/**
  * The matchday a slip belongs to. `dateIso` is authoritative; slips saved
  * before that field existed fall back to their display date, then to the
  * moment they were saved.
@@ -51,7 +58,7 @@ export function ticketDateIso(ticket: SavedTicket): string {
   const fromDisplay = catIsoDate(ticket.date);
   if (fromDisplay) return fromDisplay;
 
-  return catIsoDate(ticket.createdAt) ?? '1970-01-01';
+  return catIsoDate(ticket.createdAt) ?? UNKNOWN_TICKET_MATCHDAY;
 }
 
 function createdAtMs(ticket: SavedTicket): number {

@@ -101,6 +101,54 @@ export interface FeaturedPickSample {
   won: boolean;
 }
 
+/** Match Slate angle performance after a probability floor and selection pool. */
+export interface SlateFilterAngleRow {
+  key: string;
+  threshold: number;
+  strategy: AccaStrategy;
+  /** Fixtures that passed the pool's qualifying-market probability floor. */
+  fixtures: number;
+  settled: number;
+  wins: number;
+  losses: number;
+  hitRate: number | null;
+  stake: number;
+  returns: number;
+  netPnl: number;
+  roi: number | null;
+  avgOdds: number | null;
+  /** Average fair chance of the strategy angle, even if it is below the floor. */
+  avgAngleProbability: number | null;
+  /** Settled angle picks whose own fair probability clears the floor. */
+  anglePicksAtThreshold: number;
+}
+
+/** One direct market tile when its own fair probability clears the floor. */
+export interface SlateFilterSelectionRow extends MarketAnalyticsRow {
+  threshold: number;
+}
+
+/**
+ * DNB-clean replay of the Match Slate's selected-market pool at fixed fair
+ * probability floors. Historical DNB prices are deliberately excluded because
+ * the archive mislabeled First Half Winner prices as DNB.
+ */
+export interface SlateFilterPerformanceResponse {
+  generatedAt: string;
+  firstDateIso: string | null;
+  lastDateIso: string | null;
+  sampleDates: number;
+  sampleFixtures: number;
+  thresholds: number[];
+  /** One strategy angle per fixture passing a threshold. */
+  angleRows: SlateFilterAngleRow[];
+  /** Direct tile results; a fixture may contribute multiple selection rows. */
+  selectionRows: SlateFilterSelectionRow[];
+  /** Number of prematch finished fixtures with invalid historical DNB prices. */
+  excludedDnbFixtures: number;
+  caveats: string[];
+}
+
 /* ------------------------------------------------------------------ */
 /* Section x confidence band x market ROI study                        */
 /* ------------------------------------------------------------------ */

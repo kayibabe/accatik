@@ -23,6 +23,7 @@ import {
 import { AnalyticsSummaryCards } from './analytics/AnalyticsSummaryCards.tsx';
 import { FeaturedPicksTable } from './analytics/FeaturedPicksTable.tsx';
 import { MarketAnalyticsTable } from './analytics/MarketAnalyticsTable.tsx';
+import { SlateFilterPerformanceView } from './analytics/SlateFilterPerformanceView.tsx';
 import { CumulativePnlSection } from './analytics/CumulativePnlSection.tsx';
 import { EmptyState, LoadingState } from './ui/States.tsx';
 import {
@@ -360,6 +361,8 @@ export function AnalyticsView({
           cachedAt={cachedAt}
           onGoToSlate={onGoToSlate}
         />
+      ) : currentSection === 'filters' ? (
+        <SlateFilterPerformanceView refreshKey={refreshKey} />
       ) : loading && !data ? (
         <LoadingState label="Loading global analytics archive…" count={6} />
       ) : !data ? (

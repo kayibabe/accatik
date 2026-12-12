@@ -150,9 +150,18 @@ export function buildMarketsFromOdds(
   // The bookmaker travels with the bet so each card shows where the price came from.
   const findBet = (betId: number, nameFragment: string) => {
     for (const bm of sortedBookmakers) {
-      const bet = bm.bets?.find(
-        (b) => b.id === betId || b.name.toLowerCase().includes(nameFragment)
-      );
+      // Bet ids can be reused for a different market in a bookmaker's feed.
+      // Prefer the expected id only when its name agrees, then fall back to
+      // the semantic name match across the bookmaker's listed markets.
+      const bet =
+        bm.bets?.find(
+          (b) =>
+            b.id === betId &&
+            b.name.toLowerCase().includes(nameFragment)
+        ) ??
+        bm.bets?.find((b) =>
+          b.name.toLowerCase().includes(nameFragment)
+        );
       if (bet) return { bet, bookmaker: bm.name };
     }
     return undefined;
@@ -288,7 +297,11 @@ export function buildMarketsFromOdds(
     );
   }
 
-  const dnb = findBet(13, 'draw no bet');
+  // API-Football names its full-time two-way (draw-refunded) market
+  // "Home/Away" (bet id 2) rather than "Draw No Bet". Some feeds instead use
+  // the explicit market name. Never use id 13 alone: it is First Half Winner.
+  const dnb =
+    findBet(2, 'home/away') ?? findBet(13, 'draw no bet');
   if (dnb) {
     pushMarket(
       'dnb-h',

@@ -9,6 +9,7 @@ import {
   getPositiveReadMatches,
   getQualifiedPicks,
   getRoiRegistry,
+  getSlateFilterPerformance,
   getTicketAnalytics,
   refreshAnalytics,
 } from '../api.ts';
@@ -24,6 +25,11 @@ analyticsRouter.get('/o25-scans', async (req: Request, res: Response) => {
 
 analyticsRouter.post('/picks', async (req: Request, res: Response) => {
   const result = await getPickAnalytics(req.body);
+  res.status(result.status).json(result.body);
+});
+
+analyticsRouter.post('/slate-filters', async (req: Request, res: Response) => {
+  const result = await getSlateFilterPerformance(req.body);
   res.status(result.status).json(result.body);
 });
 

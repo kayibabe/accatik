@@ -155,7 +155,7 @@ export const MARKET_FILTERS: MarketSelection[] = MARKET_FILTER_KEYS.map(
 );
 
 /** Win-probability floors offered by the UI, in percent. 0 = any. */
-export const PROBABILITY_THRESHOLDS = [0, 50, 60, 70, 80, 90] as const;
+export const PROBABILITY_THRESHOLDS = [0, 30, 40, 50, 60, 70, 80, 90] as const;
 
 /** Model-over-book gaps offered by the UI, in percentage points. 0 = any. */
 export const MODEL_EDGE_THRESHOLDS = [0, 3, 5, 10] as const;

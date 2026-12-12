@@ -1,4 +1,5 @@
 import type { AccaLeg, Fixture } from '../../types/fixtures.ts';
+import { X } from 'lucide-react';
 import {
   evaluateMarketSettlement,
   getFixtureMatchResultSummary,
@@ -18,13 +19,16 @@ interface TicketReviewLegTableProps {
   legSort: SortState;
   onSort: (key: string, defaultDirection?: SortDirection) => void;
   onRestoreOrder: () => void;
+  /** Drops one leg from the ticket; every other control here only changes the view. */
+  onRemoveLeg: (fixtureId: string) => void;
 }
 
 /**
- * Read-only leg ledger for Ticket Review. Sorting changes only the view order;
- * the original ticket position is carried through and never renumbered.
- * Wide screens get the full ledger table; narrower screens get stacked cards
- * so the review never needs horizontal scrolling.
+ * Leg ledger for Ticket Review. Sorting changes only the view order; the
+ * original ticket position is carried through and never renumbered. Each row
+ * carries a remove control that drops that leg from the ticket. Wide screens
+ * get the full ledger table; narrower screens get stacked cards so the review
+ * never needs horizontal scrolling.
  */
 export function TicketReviewLegTable({
   legs,
@@ -33,6 +37,7 @@ export function TicketReviewLegTable({
   legSort,
   onSort,
   onRestoreOrder,
+  onRemoveLeg,
 }: TicketReviewLegTableProps) {
   const fixtureMap = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
 
@@ -135,7 +140,18 @@ export function TicketReviewLegTable({
               <span className="font-mono text-xs text-slate-600">
                 #{String(index + 1).padStart(2, '0')}
               </span>
-              <SettlementLabel status={status} />
+              <div className="flex items-center gap-2">
+                <SettlementLabel status={status} />
+                <button
+                  type="button"
+                  onClick={() => onRemoveLeg(leg.fixtureId)}
+                  title="Remove from ticket"
+                  aria-label={`Remove ${leg.homeTeam} vs ${leg.awayTeam} from ticket`}
+                  className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
             <div>
               <p className="font-semibold text-slate-900">
@@ -183,8 +199,10 @@ export function TicketReviewLegTable({
         ))}
       </div>
 
-      {/* Wide screens: the full sortable ledger. */}
-      <div className="hidden xl:block">
+      {/* Wide screens: the full sortable ledger. Clipped by DataCard's
+          overflow-hidden, so this wrapper scrolls instead of losing the
+          trailing action column on narrow xl viewports. */}
+      <div className="relative hidden overflow-x-auto xl:block">
         <table className="w-full min-w-[920px] border-collapse text-left text-sm">
           <caption className="sr-only">Selected accumulator legs</caption>
           <thead className="border-b border-slate-200 bg-slate-50 text-sm font-semibold text-slate-600">
@@ -246,6 +264,9 @@ export function TicketReviewLegTable({
                 onSort={onSort}
                 className="py-3 px-4"
               />
+              <th scope="col" className="py-3 px-4 w-14">
+                <span className="sr-only">Ticket actions</span>
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
@@ -292,6 +313,17 @@ export function TicketReviewLegTable({
                 </td>
                 <td className="py-3.5 px-4 text-sm text-slate-600 max-w-sm">
                   {leg.rationale}
+                </td>
+                <td className="py-3.5 px-4 text-right">
+                  <button
+                    type="button"
+                    onClick={() => onRemoveLeg(leg.fixtureId)}
+                    title="Remove from ticket"
+                    aria-label={`Remove ${leg.homeTeam} vs ${leg.awayTeam} from ticket`}
+                    className="p-1.5 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </td>
               </tr>
             ))}

@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   RefreshCw,
+  Trash2,
   Wand2,
 } from 'lucide-react';
 import type {
@@ -42,14 +43,20 @@ interface CuratedAccaViewProps {
   /** Resolves only once the slip has actually been persisted. */
   onSaveTicket: (stake: number) => Promise<boolean>;
   onAutoComplete: () => void;
+  /** True when this exact ticket (selections, matchday, stake) is already archived. */
+  isTicketSaved: boolean;
+  /** Drops a single selection from the ticket. */
+  onRemoveLeg: (fixtureId: string) => void;
+  /** Drops every selection, leaving an empty ticket. */
+  onClearAll: () => void;
 }
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
 
 /**
- * Read-only review of the currently selected ticket. It never builds a second
- * accumulator: the only ways to change the ticket are the slate and the
- * existing auto-complete action.
+ * Review of the currently selected ticket. It never builds a second
+ * accumulator: adding picks stays on the slate, while removing one leg or
+ * clearing the ticket are offered here as destructive edits.
  */
 export function CuratedAccaView({
   strategyName,
@@ -65,6 +72,9 @@ export function CuratedAccaView({
   onOpenArchive,
   onSaveTicket,
   onAutoComplete,
+  onRemoveLeg,
+  onClearAll,
+  isTicketSaved,
 }: CuratedAccaViewProps) {
   const [copied, setCopied] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('idle');
@@ -82,6 +92,11 @@ export function CuratedAccaView({
       return fixture ? !isPreMatchFixture(fixture) : false;
     }) ?? null;
   const canSave = legs.length > 0 && startedLeg === null;
+  /**
+   * Save stays truthful after the click: the archive holds this exact ticket,
+   * so the confirmation must not time out back into an offering Save button.
+   */
+  const showSaved = saveState === 'saved' || isTicketSaved;
   const isWideSlip = legs.length > MAX_RECOMMENDED_LEGS;
   const guard = guardTicket(legs, { wideResearchSlip: isWideSlip });
   const noQualifiedCopy = noQualifiedPicksCopy(framework, fixtures);
@@ -111,7 +126,7 @@ export function CuratedAccaView({
   }, [saveState]);
 
   const handleSave = async () => {
-    if (!canSave || saveState === 'saving') return;
+    if (!canSave || saveState === 'saving' || isTicketSaved) return;
     setSaveState('saving');
     setSaveError(null);
     try {
@@ -138,9 +153,9 @@ export function CuratedAccaView({
   return (
     <section aria-label="Ticket Review" className="space-y-6">
       <PageHeader
-        eyebrow={`Read-only ticket review · ${displayDate}`}
+        eyebrow={`Ticket review · ${displayDate}`}
         title="Ticket Review"
-        description={`A read-only review of the selected ${strategyName} ticket — odds, settlement and rationale only, not a second builder. Change the selection on the fixture board. ${strategySummary}`}
+        description={`A review of the selected ${strategyName} ticket — odds, settlement and rationale only, not a second builder. Remove a single leg or clear the ticket below; add or swap picks on the fixture board. ${strategySummary}`}
         descriptionClassName="w-full max-w-none"
         scope="personal"
         meta={`${fmtCount(legs.length)} ${legs.length === 1 ? 'leg' : 'legs'} · minimum ${fmtOdds(minOdds)} odds qualification`}
@@ -226,6 +241,7 @@ export function CuratedAccaView({
           legSort={legSort}
           onSort={handleSort}
           onRestoreOrder={() => setLegSort({ key: null, direction: SORT_ASC })}
+          onRemoveLeg={onRemoveLeg}
         />
       )}
 
@@ -239,7 +255,9 @@ export function CuratedAccaView({
         </p>
       )}
       <footer className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs text-slate-500">Review only.</p>
+        <p className="text-xs text-slate-500">
+          Remove a leg or clear the ticket here; add picks on the fixture board.
+        </p>
         <div
           role="group"
           aria-label="Ticket review actions"
@@ -267,11 +285,15 @@ export function CuratedAccaView({
           <button
             type="button"
             onClick={() => void handleSave()}
-            disabled={!canSave || isFetchingDate || saveState === 'saving'}
+            disabled={
+              !canSave || isFetchingDate || saveState === 'saving' || isTicketSaved
+            }
             title={
               startedLeg
                 ? 'This slip contains a match that has already started.'
-                : 'Save this slip to your archive'
+                : isTicketSaved
+                  ? 'This exact ticket is already in Saved Slips.'
+                  : 'Save this slip to your archive'
             }
             aria-live="polite"
             className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -281,7 +303,7 @@ export function CuratedAccaView({
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 <span>Saving…</span>
               </>
-            ) : saveState === 'saved' ? (
+            ) : showSaved ? (
               <>
                 <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                 <span>Saved to Slips</span>
@@ -306,6 +328,17 @@ export function CuratedAccaView({
           >
             <span>Edit on Fixture Board</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onClearAll}
+            disabled={legs.length === 0 || isFetchingDate}
+            title="Remove every match from this ticket"
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-slate-500 bg-white border border-slate-200 hover:text-red-600 hover:border-red-200 hover:bg-red-50 disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Clear Ticket</span>
           </button>
         </div>
       </footer>

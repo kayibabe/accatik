@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { TopBar } from './components/TopBar.tsx';
 import type { ActiveTab } from './types/navigation.ts';
@@ -66,6 +66,17 @@ import {
   type SlipOrigin,
 } from './utils/ticketNaming.ts';
 import { MAX_RECOMMENDED_LEGS, guardTicket } from './utils/ticketGuard.ts';
+import {
+  findDuplicateTicket,
+  type TicketIdentity,
+} from './utils/ticketIdentity.ts';
+import {
+  applyTicketStorageEvent,
+  migrateLegacyArchive,
+  readPersistedTickets,
+  syncPersistedTickets,
+} from './utils/ticketArchive.ts';
+import { ticketDateIso, UNKNOWN_TICKET_MATCHDAY } from './utils/savedTicketGroups.ts';
 import { apiFetch } from './utils/api.ts';
 import { describeStrategy } from './utils/strategy.ts';
 import type { TicketShape } from './utils/ticketShapes.ts';
@@ -98,16 +109,13 @@ import {
   writeCachedSlate,
 } from './utils/slateClientCache.ts';
 
-const SAVED_STORAGE_KEY = 'matchslip_saved_tickets_v1';
-
 function loadLocalTickets(): SavedTicket[] {
   try {
-    const raw = localStorage.getItem(SAVED_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    // One key per slip; a never-migrated single-array archive is folded in.
+    const tickets = readPersistedTickets(localStorage);
+    if (!tickets) return [];
     // Slips saved before origin tracking get an origin prefix on first load.
-    return renameLegacyTickets(parsed as SavedTicket[]);
+    return renameLegacyTickets(tickets);
   } catch {
     return [];
   }
@@ -247,8 +255,23 @@ export default function App() {
   // Slate requests can start before saved controls arrive; this marks which
   // slate has already been reconciled with them.
   const prefRecomputedSlateRef = useRef('');
+  /**
+   * A slip loaded from the archive that belongs to another matchday. The
+   * board moves to that matchday, and these legs win over that slate's own
+   * recommendations when its response lands — otherwise the rebuild would
+   * replace the loaded slip, and saving would stamp it with today's date.
+   */
+  const pendingLoadedTicketRef = useRef<SavedTicket | null>(null);
 
   const [savedTickets, setSavedTickets] = useState<SavedTicket[]>(loadLocalTickets);
+  /**
+   * Slips this tab has seen on disk. A key outside this set belongs to
+   * another tab and is never written or removed from here — see
+   * utils/ticketArchive.ts for why a whole-archive write is unsafe.
+   */
+  const knownTicketIdsRef = useRef<Set<string>>(
+    new Set(savedTickets.map((ticket) => ticket.id))
+  );
   const [filterPreset, setFilterPreset] = useState<SlateFilterPresetSelection>(
     () => initialUrl.preset ?? loadPresetPreference()
   );
@@ -433,15 +456,44 @@ export default function App() {
     persistFixtureSnapshots(fixtureSnapshots, savedTicketDatesRef.current);
   }, [fixtureSnapshots]);
 
-  // Local-only persistence: saved slips, filters and slate controls all live
-  // in this browser's localStorage while the app is being tested offline.
+  // Upgrade a single-array archive to one key per slip the first time this
+  // build runs. Reads fold the legacy slot in either way, so a failed attempt
+  // costs nothing but a later retry.
   useEffect(() => {
     try {
-      localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedTickets));
+      migrateLegacyArchive(localStorage);
+    } catch {
+      // Leave the archive exactly as it is.
+    }
+  }, []);
+
+  // Local-only persistence: saved slips, filters and slate controls all live
+  // in this browser's localStorage while the app is being tested offline.
+  // One key per slip: this tab writes only the slips it changed, so a save
+  // here can never overwrite a slip another tab just saved.
+  useEffect(() => {
+    try {
+      knownTicketIdsRef.current = syncPersistedTickets(
+        localStorage,
+        savedTickets,
+        knownTicketIdsRef.current
+      );
     } catch {
       // Ignore storage quota errors.
     }
   }, [savedTickets]);
+
+  // Another tab's write arrives as a storage event. Fold it in so this tab
+  // learns about that slip instead of writing its own stale copy over it.
+  useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      setSavedTickets(
+        (local) => applyTicketStorageEvent(local, event.key, event.newValue) ?? local
+      );
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
   useEffect(() => {
     saveSlateFilterState(filters);
@@ -591,6 +643,22 @@ export default function App() {
     const key = `${viewSlate.date}:${viewSlate.cachedAt}`;
     if (prefRecomputedSlateRef.current === key) return;
     prefRecomputedSlateRef.current = key;
+
+    // applySlateResponse always clears the key above, so this effect is the
+    // one place a landing slate writes legs — which makes it the one place a
+    // loaded slip can be held against the rebuild.
+    const pending = pendingLoadedTicketRef.current;
+    if (pending) {
+      pendingLoadedTicketRef.current = null;
+      if (ticketDateIso(pending) === viewSlate.date) {
+        setSlipOrigin(originFromTicketName(pending.name) ?? 'slate');
+        setSelectedLegs(pending.legs);
+        return;
+      }
+      // The user moved on to another matchday: the loaded slip no longer
+      // applies and this slate's own picks take over.
+    }
+
     setSlipOrigin('slate');
 
     const initialLegs = buildLegsFromRefs(
@@ -745,6 +813,12 @@ export default function App() {
     setSelectedLegs((prev) => prev.filter((l) => l.fixtureId !== fixtureId));
   };
 
+  /** Empties the ticket without touching the saved-slip archive. */
+  const handleClearLegs = () => {
+    setSelectedLegs([]);
+    setSlipOrigin('slate');
+  };
+
   const handleToggleLock = (fixtureId: string) => {
     setSelectedLegs((prev) =>
       prev.map((l) =>
@@ -866,6 +940,29 @@ export default function App() {
     return eligible.length;
   }, []);
 
+  /**
+   * Identity of the ticket now on screen: its selections, matchday and stake.
+   * It is what lets the UI say "already saved" instead of offering a Save
+   * button that would append the same bet record again.
+   */
+  const currentTicketIdentity = useMemo<TicketIdentity | null>(() => {
+    if (selectedLegs.length === 0) return null;
+    return {
+      legs: selectedLegs,
+      stake,
+      date: viewSlate?.displayDate || getClientLocalIsoDate(),
+      dateIso: viewSlate?.date,
+    };
+  }, [selectedLegs, stake, viewSlate]);
+
+  /** True when this exact ticket already sits in the archive. */
+  const isCurrentTicketSaved = useMemo(
+    () =>
+      currentTicketIdentity !== null &&
+      findDuplicateTicket(savedTickets, currentTicketIdentity) !== undefined,
+    [savedTickets, currentTicketIdentity]
+  );
+
   /** Resolves true only after the slip is actually persisted (or stored locally). */
   const handleSaveTicket = async (ticketStake: number): Promise<boolean> => {
     if (selectedLegs.length === 0) return false;
@@ -895,14 +992,37 @@ export default function App() {
       legs: selectedLegs,
     };
 
+    // Same selections, matchday and stake: the bet is already archived, so
+    // appending again would only duplicate the slip and double-count it in
+    // the slip analytics. Resolving true keeps the caller's "saved" feedback
+    // honest — it is saved, just not twice.
+    if (findDuplicateTicket(savedTickets, ticket)) return true;
+
     setSavedTickets((prev) => [ticket, ...prev]);
     return true;
   };
 
   const handleLoadTicket = (ticket: SavedTicket) => {
-    setSelectedLegs(ticket.legs);
     setSlipOrigin(originFromTicketName(ticket.name) ?? 'slate');
     setStake(ticket.stake);
+    setSelectedLegs(ticket.legs);
+
+    const targetDate = ticketDateIso(ticket);
+    // A slip with no readable date has no matchday to move the board to, so
+    // it loads against the board exactly as it stands.
+    const hasMatchday = targetDate !== UNKNOWN_TICKET_MATCHDAY;
+
+    if (!hasMatchday || viewSlate?.date === targetDate) {
+      pendingLoadedTicketRef.current = null;
+    } else {
+      // The slip owns another matchday. Take the board there and hold these
+      // legs until its slate lands, so the rebuild cannot swap them for that
+      // slate's own picks and saving cannot stamp today's date on them.
+      pendingLoadedTicketRef.current = ticket;
+      if (selectedDate !== targetDate) setSelectedDate(targetDate);
+      fetchSlateForDate(targetDate, strategy, minOdds, maxLegs, false);
+    }
+
     navigate('slate');
   };
 
@@ -1435,11 +1555,9 @@ export default function App() {
                         onRebuildUnlocked={handleRebuildUnlocked}
                         onResetRecommended={handleResetRecommended}
                         onTrimToRecommended={handleTrimToRecommended}
-                        onClearAll={() => {
-                          setSelectedLegs([]);
-                          setSlipOrigin('slate');
-                        }}
+                        onClearAll={handleClearLegs}
                         onSaveTicket={handleSaveTicket}
+                        isTicketSaved={isCurrentTicketSaved}
                       />
                     </div>
                   </div>
@@ -1462,6 +1580,9 @@ export default function App() {
                 onOpenArchive={() => navigate('saved')}
                 onSaveTicket={handleSaveTicket}
                 onAutoComplete={handleAutoCompleteToTarget}
+                onRemoveLeg={handleRemoveLeg}
+                onClearAll={handleClearLegs}
+                isTicketSaved={isCurrentTicketSaved}
               />
             )}
 

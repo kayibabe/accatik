@@ -72,6 +72,8 @@ interface AccaTicketSlipProps {
   onClearAll: () => void;
   /** Resolves only once the slip has actually been persisted. */
   onSaveTicket: (stake: number) => Promise<boolean>;
+  /** True when this exact ticket (selections, matchday, stake) is already archived. */
+  isTicketSaved: boolean;
 }
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
@@ -104,6 +106,7 @@ export function AccaTicketSlip({
   onTrimToRecommended,
   onClearAll,
   onSaveTicket,
+  isTicketSaved,
 }: AccaTicketSlipProps) {
   const [copied, setCopied] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('idle');
@@ -130,6 +133,11 @@ export function AccaTicketSlip({
       return fixture ? !isPreMatchFixture(fixture) : false;
     }) ?? null;
   const canSave = legs.length > 0 && startedLeg === null;
+  /**
+   * Save stays truthful after the click: the archive holds this exact ticket,
+   * so the confirmation must not time out back into an offering Save button.
+   */
+  const showSaved = saveState === 'saved' || isTicketSaved;
   const atLegCap = legs.length >= maxLegs;
 
   const handleCopy = async () => {
@@ -156,7 +164,7 @@ export function AccaTicketSlip({
   }, [saveState]);
 
   const handleSave = async () => {
-    if (!canSave || saveState === 'saving') return;
+    if (!canSave || saveState === 'saving' || isTicketSaved) return;
     setSaveState('saving');
     try {
       const saved = await onSaveTicket(stake);
@@ -663,11 +671,15 @@ export function AccaTicketSlip({
           <button
             type="button"
             onClick={() => void handleSave()}
-            disabled={!canSave || saveState === 'saving'}
+            disabled={
+              !canSave || saveState === 'saving' || isTicketSaved
+            }
             title={
               startedLeg
                 ? 'This slip contains a match that has already started.'
-                : 'Save this slip to your archive'
+                : isTicketSaved
+                  ? 'This exact ticket is already in Saved Slips.'
+                  : 'Save this slip to your archive'
             }
             aria-live="polite"
             className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -677,7 +689,7 @@ export function AccaTicketSlip({
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 <span>Saving…</span>
               </>
-            ) : saveState === 'saved' ? (
+            ) : showSaved ? (
               <>
                 <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
                 <span>Saved</span>

@@ -74,6 +74,51 @@ test('goal lines resolve from both the id suffix and the label', () => {
   );
 });
 
+test('numeric fixture ids resolve market suffixes and quarter goal lines', () => {
+  const numericFixture = makeFixture({
+    id: '77',
+    homeTeam: 'Alpha',
+    awayTeam: 'Alpha SC',
+  });
+
+  assert.equal(
+    resolveMarketSelection(
+      makeMarket('77-ou-275', 2.1, 'Goals', 'Over 2.75 Goals'),
+      numericFixture
+    ).key,
+    'GOALS-O2.75'
+  );
+  assert.equal(
+    resolveMarketSelection(
+      makeMarket('77-ou-u075', 1.9, 'Goals', 'Under 0.75 Goals'),
+      numericFixture
+    ).key,
+    'GOALS-U0.75'
+  );
+  assert.equal(
+    resolveMarketSelection(
+      makeMarket('77-1x2-a', 3.2, '1X2', 'Alpha SC Win'),
+      numericFixture
+    ).key,
+    '1X2-A',
+    'the id must win over an overlapping home-team substring in the label'
+  );
+  assert.equal(
+    resolveMarketSelection(
+      makeMarket('77-dc-x2', 1.6, 'Double Chance', 'legacy label'),
+      numericFixture
+    ).key,
+    'DC-X2'
+  );
+  assert.equal(
+    resolveMarketSelection(
+      makeMarket('77-btts-no', 2.1, 'BTTS', 'legacy label'),
+      numericFixture
+    ).key,
+    'BTTS-NO'
+  );
+});
+
 test('BTTS, double chance and DNB sides get their own stable keys', () => {
   const keyOf = (market: ReturnType<typeof makeMarket>) =>
     resolveMarketSelection(market, fixture).key;
