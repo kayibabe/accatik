@@ -922,8 +922,9 @@ export default function App() {
       setSlipOrigin('ai-desk');
       setSelectedLegs((prev) => mergeResearchLegs(prev, built));
       navigate('slate');
+      selectSection('accumulator-ticket');
     },
-    [viewSlate, navigate]
+    [viewSlate, navigate, selectSection]
   );
 
   /**
@@ -1024,6 +1025,7 @@ export default function App() {
     }
 
     navigate('slate');
+    selectSection('accumulator-ticket');
   };
 
   const handleDeleteTicket = (ticketId: string) => {
@@ -1253,14 +1255,19 @@ export default function App() {
     activeTab === 'roi-research' ||
     activeTab === 'saved';
 
-  // The Slate hosts the Pick Shortlist as a second page. Any other section
-  // value (including the in-page filter/result anchors) keeps the board.
+  // Board, shortlist and ticket are separate Slate pages. Unknown legacy
+  // section anchors keep the board; the ticket shares the same App-owned legs.
   const slateSections = [
     { id: 'board', label: 'Board' },
     { id: 'pick-shortlist', label: 'Pick Shortlist' },
+    { id: 'accumulator-ticket', label: 'Accumulator Ticket' },
   ] as const;
   const slateSection: (typeof slateSections)[number]['id'] =
-    activeSection === 'pick-shortlist' ? 'pick-shortlist' : 'board';
+    activeSection === 'pick-shortlist'
+      ? 'pick-shortlist'
+      : activeSection === 'accumulator-ticket'
+        ? 'accumulator-ticket'
+        : 'board';
   const showGlobalSlateState = !viewSlate && (isLoading || Boolean(errorMessage));
   const blockSlateDependentTab = showGlobalSlateState && !slateIndependentTab;
 
@@ -1344,37 +1351,25 @@ export default function App() {
                 )}
               </div>
             ) : isLoading ? (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-7 space-y-4">
-                  <div className="h-8 w-72 bg-slate-200 rounded-md animate-pulse" />
-                  <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                    {[1, 2, 3, 4, 5].map((i) => (
-                      <div
-                        key={i}
-                        className="py-4 border-b last:border-b-0 border-slate-100 space-y-2.5"
-                      >
-                        <div className="h-3 w-48 bg-slate-200 rounded animate-pulse" />
-                        <div className="h-5 w-64 bg-slate-200 rounded animate-pulse" />
-                        <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-1">
-                          {[1, 2, 3, 4, 5].map((m) => (
-                            <div
-                              key={m}
-                              className="h-14 bg-slate-100 rounded-lg animate-pulse"
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-                  <div className="h-6 w-44 bg-slate-200 rounded animate-pulse" />
-                  <div className="h-16 bg-slate-100 rounded-lg animate-pulse" />
-                  {[1, 2, 3, 4].map((i) => (
+              <div className="space-y-4">
+                <div className="h-8 w-72 max-w-full bg-slate-200 rounded-md animate-pulse" />
+                <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+                  {[1, 2, 3, 4, 5].map((i) => (
                     <div
                       key={i}
-                      className="h-14 bg-slate-100 rounded-lg animate-pulse"
-                    />
+                      className="py-4 border-b last:border-b-0 border-slate-100 space-y-2.5"
+                    >
+                      <div className="h-3 w-48 max-w-full bg-slate-200 rounded animate-pulse" />
+                      <div className="h-5 w-64 max-w-full bg-slate-200 rounded animate-pulse" />
+                      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-1">
+                        {[1, 2, 3, 4, 5].map((m) => (
+                          <div
+                            key={m}
+                            className="h-14 bg-slate-100 rounded-lg animate-pulse"
+                          />
+                        ))}
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -1505,62 +1500,64 @@ export default function App() {
                     onGoToSlate={() => selectSection('board')}
                     onApplyLegs={handleApplyPickGuideLegs}
                   />
+                ) : slateSection === 'accumulator-ticket' ? (
+                  <section
+                    aria-label="Accumulator ticket page"
+                    className="mx-auto w-full max-w-4xl"
+                  >
+                    <AccaTicketSlip
+                      legs={selectedLegs}
+                      fixtures={viewSlate.fixtures}
+                      minOdds={minOdds}
+                      maxLegs={maxLegs}
+                      strategy={strategy}
+                      displayDate={viewSlate.displayDate}
+                      framework={viewSlate.framework}
+                      stake={stake}
+                      onChangeStake={setStake}
+                      onChangeStrategy={handleChangeStrategy}
+                      onChangeMinOdds={handleChangeMinOdds}
+                      onChangeMaxLegs={handleChangeMaxLegs}
+                      onApplyShape={handleApplyShape}
+                      onRemoveLeg={handleRemoveLeg}
+                      onToggleLock={handleToggleLock}
+                      onAutoCompleteToTarget={handleAutoCompleteToTarget}
+                      onRebuildUnlocked={handleRebuildUnlocked}
+                      onResetRecommended={handleResetRecommended}
+                      onTrimToRecommended={handleTrimToRecommended}
+                      onClearAll={handleClearLegs}
+                      onSaveTicket={handleSaveTicket}
+                      isTicketSaved={isCurrentTicketSaved}
+                    />
+                  </section>
                 ) : (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                    <div className="lg:col-span-7 min-w-0">
-                      <FixtureBoard
-                        fixtures={viewSlate.fixtures}
-                        selectedDate={selectedDate}
-                        todayDate={todayDate}
-                        dataProvider={viewSlate.dataProvider || 'API-Football Pro'}
-                        slateSource={viewSlate.slateSource}
-                        capturedAt={viewSlate.capturedAt}
-                        isFetchingDate={isLoading}
-                        isRecapturing={isRecapturing}
-                        onRecapturePrices={handleRecapturePrices}
-                        selectedLegs={selectedLegs}
-                        strategy={strategy}
-                        frameworkSlate={viewSlate.framework}
-                        onToggleMarket={handleToggleMarket}
-                        deepAnalyses={deepAnalyses}
-                        analyzingIds={analyzingIds}
-                        analysisErrors={analysisErrors}
-                        onRequestDeepAnalysis={handleRequestDeepAnalysis}
-                        filters={filters}
-                        onFiltersChange={handleFiltersChange}
-                        activePreset={filterPreset}
-                        onPresetChange={(id) =>
-                          applyFilterPreset(id === 'custom' ? 'default' : id)
-                        }
-                      />
-                    </div>
-                    <div className="lg:col-span-5 min-w-0">
-                      <AccaTicketSlip
-                        legs={selectedLegs}
-                        fixtures={viewSlate.fixtures}
-                        minOdds={minOdds}
-                        maxLegs={maxLegs}
-                        strategy={strategy}
-                        displayDate={viewSlate.displayDate}
-                        framework={viewSlate.framework}
-                        stake={stake}
-                        onChangeStake={setStake}
-                        onChangeStrategy={handleChangeStrategy}
-                        onChangeMinOdds={handleChangeMinOdds}
-                        onChangeMaxLegs={handleChangeMaxLegs}
-                        onApplyShape={handleApplyShape}
-                        onRemoveLeg={handleRemoveLeg}
-                        onToggleLock={handleToggleLock}
-                        onAutoCompleteToTarget={handleAutoCompleteToTarget}
-                        onRebuildUnlocked={handleRebuildUnlocked}
-                        onResetRecommended={handleResetRecommended}
-                        onTrimToRecommended={handleTrimToRecommended}
-                        onClearAll={handleClearLegs}
-                        onSaveTicket={handleSaveTicket}
-                        isTicketSaved={isCurrentTicketSaved}
-                      />
-                    </div>
-                  </div>
+                  <section aria-label="Matchday board" className="w-full min-w-0">
+                    <FixtureBoard
+                      fixtures={viewSlate.fixtures}
+                      selectedDate={selectedDate}
+                      todayDate={todayDate}
+                      dataProvider={viewSlate.dataProvider || 'API-Football Pro'}
+                      slateSource={viewSlate.slateSource}
+                      capturedAt={viewSlate.capturedAt}
+                      isFetchingDate={isLoading}
+                      isRecapturing={isRecapturing}
+                      onRecapturePrices={handleRecapturePrices}
+                      selectedLegs={selectedLegs}
+                      strategy={strategy}
+                      frameworkSlate={viewSlate.framework}
+                      onToggleMarket={handleToggleMarket}
+                      deepAnalyses={deepAnalyses}
+                      analyzingIds={analyzingIds}
+                      analysisErrors={analysisErrors}
+                      onRequestDeepAnalysis={handleRequestDeepAnalysis}
+                      filters={filters}
+                      onFiltersChange={handleFiltersChange}
+                      activePreset={filterPreset}
+                      onPresetChange={(id) =>
+                        applyFilterPreset(id === 'custom' ? 'default' : id)
+                      }
+                    />
+                  </section>
                 )}
               </div>
             )}

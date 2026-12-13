@@ -177,7 +177,7 @@ export function AccaTicketSlip({
   return (
     <aside
       aria-label="Accumulator Ticket Slip"
-      className="bg-white border border-slate-200 rounded-xl overflow-hidden lg:sticky lg:top-6"
+      className="bg-white border border-slate-200 rounded-xl overflow-hidden"
     >
       {/* Ticket Header */}
       <div className="p-4 sm:p-5 border-b border-slate-200 space-y-3">

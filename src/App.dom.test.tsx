@@ -222,8 +222,22 @@ async function waitFor(predicate: () => boolean, label: string): Promise<void> {
   throw new Error(`Timed out waiting for ${label}`);
 }
 
+async function openAccumulatorTicket(container: HTMLElement): Promise<void> {
+  await waitFor(
+    () =>
+      findSlipPanel(container) !== null ||
+      buttonIn(container, 'Accumulator Ticket') !== null,
+    'the accumulator ticket tab'
+  );
+  if (!findSlipPanel(container)) {
+    await click(requireButton(container, 'Accumulator Ticket'));
+  }
+  await waitFor(() => findSlipPanel(container) !== null, 'the ticket page');
+}
+
 /** The slate has landed and built a ticket that is actually saveable. */
 async function waitForSaveReady(container: HTMLElement): Promise<void> {
+  await openAccumulatorTicket(container);
   await waitFor(() => {
     const button = buttonIn(container, 'Save Slip');
     return button !== null && !button.disabled;
@@ -318,6 +332,44 @@ afterEach(async () => {
   globalThis.fetch = originalFetch;
 });
 
+test('Board uses the full Slate page and the ticket has its own tab', async () => {
+  const container = await renderApp();
+  await waitFor(
+    () => container.querySelector('nav[aria-label="Slate pages"]') !== null,
+    'the Slate page tabs'
+  );
+
+  const tabs = [
+    ...container.querySelectorAll('nav[aria-label="Slate pages"] button'),
+  ].map((button) => button.textContent?.trim());
+  assert.deepEqual(tabs, ['Board', 'Pick Shortlist', 'Accumulator Ticket']);
+  assert.equal(findSlipPanel(container), null);
+
+  const board = container.querySelector<HTMLElement>(
+    'section[aria-label="Matchday board"]'
+  );
+  assert.ok(board, 'expected the full-width Board page');
+  assert.ok(board.className.includes('w-full'));
+  assert.equal(board.className.includes('lg:grid-cols-12'), false);
+  assert.match(board.textContent ?? '', /Alpha Rovers/);
+
+  await click(requireButton(container, 'Accumulator Ticket'));
+  await waitFor(() => findSlipPanel(container) !== null, 'the ticket page');
+  assert.equal(
+    container.querySelector('section[aria-label="Matchday board"]'),
+    null,
+    'the ticket replaces the Board instead of consuming its sidebar'
+  );
+  assert.match(window.location.search, /section=accumulator-ticket/);
+
+  await click(requireButton(container, 'Board'));
+  await waitFor(
+    () => container.querySelector('section[aria-label="Matchday board"]') !== null,
+    'the Board after returning'
+  );
+  assert.equal(findSlipPanel(container), null);
+});
+
 test('a slip saved here never overwrites a slip another tab saved', async () => {
   // Captured before render: the board fixes its matchday when it first renders.
   const today = todayIso();
@@ -377,10 +429,7 @@ test('a slip saved here never overwrites a slip another tab saved', async () => 
   const slateMenu = navButton(container, 'Matchday Slate');
   assert.ok(slateMenu, 'expected the Matchday Slate menu item');
   await click(slateMenu);
-  await waitFor(
-    () => findSlipPanel(container) !== null,
-    'the builder after returning to the slate'
-  );
+  await openAccumulatorTicket(container);
 
   const panel = slipPanel(container);
   const remove = panel.querySelector<HTMLButtonElement>(
