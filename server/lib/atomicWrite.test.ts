@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { renameWithRetry, writeJsonAtomic } from './atomicWrite.ts';
+import { renameWithRetry, updateJsonAtomic, writeJsonAtomic } from './atomicWrite.ts';
 
 test('concurrent writes to one target use distinct temp files', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-atomic-'));
@@ -26,6 +26,46 @@ test('concurrent writes to one target use distinct temp files', async () => {
       (await fs.readdir(dir)).filter((entry) => entry.endsWith('.tmp')),
       []
     );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('concurrent updates preserve every read-modify-write caller', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-atomic-update-'));
+  const target = path.join(dir, 'nested', 'records.json');
+
+  try {
+    await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        updateJsonAtomic<number[]>(target, [], async (current) => {
+          await new Promise((resolve) => setTimeout(resolve, 1));
+          return [...current, index];
+        })
+      )
+    );
+
+    const parsed = JSON.parse(await fs.readFile(target, 'utf8')) as number[];
+    assert.deepEqual(
+      [...parsed].sort((a, b) => a - b),
+      Array.from({ length: 12 }, (_, index) => index)
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('an update refuses to overwrite malformed existing JSON', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-atomic-invalid-'));
+  const target = path.join(dir, 'records.json');
+
+  try {
+    await fs.writeFile(target, '{not-json', 'utf8');
+    await assert.rejects(
+      updateJsonAtomic<number[]>(target, [], (current) => [...current, 1]),
+      SyntaxError
+    );
+    assert.equal(await fs.readFile(target, 'utf8'), '{not-json');
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

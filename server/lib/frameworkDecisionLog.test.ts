@@ -224,6 +224,49 @@ test('writes atomically and upserts decisions by id in a temp directory', async 
   assert.equal(file.updatedAt, new Date(nowMs + 1000).toISOString());
 });
 
+test('concurrent writes preserve decisions from every caller', async (t) => {
+  await useDecisionDir(t);
+
+  await Promise.all([
+    writeDecisionRecords(dateIso, [seededRecord('first', dateIso, false)], nowMs),
+    writeDecisionRecords(dateIso, [seededRecord('second', dateIso, false)], nowMs + 1),
+  ]);
+
+  clearDecisionLogCache();
+  const file = await readDecisionFile(dateIso, nowMs + 1000);
+  assert.deepEqual(
+    file?.decisions.map((record) => record.fixtureId),
+    ['first', 'second']
+  );
+});
+
+test('a slow decision-file read cannot replace a newer cached write', async (t) => {
+  await useDecisionDir(t);
+  await writeDecisionRecords(dateIso, [seededRecord('first', dateIso, false)], nowMs);
+  clearDecisionLogCache();
+
+  let releaseRead!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => { markStarted = resolve; });
+  const gate = new Promise<void>((resolve) => { releaseRead = resolve; });
+  const pending = readDecisionFile(dateIso, nowMs, async (file) => {
+    const raw = await fs.readFile(file, 'utf8');
+    markStarted();
+    await gate;
+    return raw;
+  });
+  await started;
+
+  await writeDecisionRecords(dateIso, [seededRecord('second', dateIso, false)], nowMs + 1);
+  releaseRead();
+
+  const file = await pending;
+  assert.deepEqual(
+    file?.decisions.map((record) => record.fixtureId),
+    ['first', 'second']
+  );
+});
+
 test('priorWeeklyStakeUnits counts only staked decisions earlier in the same ISO week', async (t) => {
   await useDecisionDir(t);
 

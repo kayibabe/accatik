@@ -103,6 +103,7 @@ import {
   createTtlCache,
 } from './lib/cache.ts';
 import {
+  isOlderCapture,
   isSlateSettled,
   listArchivedSlateDates,
   mergeArchivedPrices,
@@ -232,13 +233,19 @@ const fixtureIndex = createTtlCache<{
 }>(FIXTURE_INDEX_TTL_MS, 4000);
 
 const slateFlight = createSingleFlight<LoadedSlate>();
-const archiveFlight = createSingleFlight<void>();
 const ledgerFlight = createSingleFlight<void>();
 const predictionFlight = createSingleFlight<RawApiPrediction | null>();
 
 /** Per-date markers so a burst of slate requests runs bookkeeping at most once. */
 const lastLedgerRefreshAt = new Map<string, number>();
 const lastArchiveRefreshAt = new Map<string, number>();
+
+/** A late ordinary response must not evict a newer recaptured price era. */
+function cacheSlateCapture(dateIso: string, slate: LoadedSlate): void {
+  const current = slateCache.get(dateIso);
+  if (current && isOlderCapture(slate.capturedAt, current.capturedAt)) return;
+  slateCache.set(dateIso, slate);
+}
 
 /**
  * Ledger upkeep is a single read/write pass, time-gated to one run per date per
@@ -273,30 +280,34 @@ async function persistSlate(
   strict = false
 ): Promise<void> {
   if (!slate.needsArchive) return;
-  await archiveFlight.run(dateIso, async () => {
-    try {
-      const updatedAt = new Date().toISOString();
-      await writeArchivedSlate({
-        dateIso,
-        capturedAt: slate.capturedAt,
-        updatedAt,
-        // Framework decisions are derived per request; the archive stores only
-        // the frozen market inputs it can reproduce them from. Featured picks
-        // are appended so a later recapture cannot rewrite what was captured.
-        fixtures: appendFeaturedPickSnapshots(
-          stripFrameworkFromFixtures(slate.fixtures),
-          Date.parse(updatedAt)
-        ),
-      });
-      // New captures change the inputs behind every inception-to-date table.
-      clearAnalyticsCaches();
-    } catch (error) {
-      // A read-only archive must not take the app down, except for an explicit
-      // recapture whose whole promise is that the new prices are durable.
-      if (strict) throw error;
-      console.warn(`[slate] could not archive ${dateIso}`, error);
+  try {
+    const updatedAt = new Date().toISOString();
+    const written = await writeArchivedSlate({
+      dateIso,
+      capturedAt: slate.capturedAt,
+      updatedAt,
+      // Framework decisions are derived per request; the archive stores only
+      // the frozen market inputs it can reproduce them from. Featured picks
+      // are appended so a later recapture cannot rewrite what was captured.
+      fixtures: appendFeaturedPickSnapshots(
+        stripFrameworkFromFixtures(slate.fixtures),
+        Date.parse(updatedAt)
+      ),
+    });
+    if (!written) {
+      if (strict) {
+        throw new Error('a newer price capture was archived while this recapture was running');
+      }
+      return;
     }
-  });
+    // New captures change the inputs behind every inception-to-date table.
+    clearAnalyticsCaches();
+  } catch (error) {
+    // A read-only archive must not take the app down, except for an explicit
+    // recapture whose whole promise is that the new prices are durable.
+    if (strict) throw error;
+    console.warn(`[slate] could not archive ${dateIso}`, error);
+  }
 }
 
 /** Overlays fresh results without touching the archived prices or picks. */
@@ -345,17 +356,24 @@ async function refreshArchivedResults(
   }
 
   const fixtures = overlayResults(archived.fixtures, fresh);
-  await writeArchivedSlate({
-    dateIso,
-    capturedAt: archived.capturedAt,
-    updatedAt: new Date().toISOString(),
-    fixtures,
-  });
+  const written = await writeArchivedSlate(
+    {
+      dateIso,
+      capturedAt: archived.capturedAt,
+      updatedAt: new Date().toISOString(),
+      fixtures,
+    },
+    { expectedUpdatedAt: archived.updatedAt }
+  );
+  if (!written) {
+    lastArchiveRefreshAt.delete(dateIso);
+    return;
+  }
   // A newly settled match must be visible in every analytics table on the next
   // request, not after each table's ten-minute TTL expires.
   clearAnalyticsCaches();
   indexFixtures(fixtures);
-  slateCache.set(dateIso, {
+  cacheSlateCapture(dateIso, {
     fixtures,
     capturedAt: archived.capturedAt,
     source: 'archive',
@@ -377,12 +395,8 @@ function scheduleArchiveRefresh(dateIso: string, archived: ArchivedSlate): void 
   }
 
   lastArchiveRefreshAt.set(dateIso, now);
-  void archiveFlight.run(dateIso, async () => {
-    try {
-      await refreshArchivedResults(dateIso, archived);
-    } catch (error) {
-      console.warn(`[slate] background refresh failed for ${dateIso}`, error);
-    }
+  void refreshArchivedResults(dateIso, archived).catch((error) => {
+    console.warn(`[slate] background refresh failed for ${dateIso}`, error);
   });
 }
 
@@ -644,7 +658,7 @@ async function getSlate(
         source: 'archive',
         timings: { archiveReadMs, buildMs: 0 },
       };
-      slateCache.set(dateIso, served);
+      cacheSlateCapture(dateIso, served);
       if (!isSlateSettled(archived.fixtures, nowMs)) {
         scheduleArchiveRefresh(dateIso, archived);
       }
@@ -696,7 +710,7 @@ async function getSlate(
         source: 'archive',
         timings: { archiveReadMs, buildMs },
       };
-      slateCache.set(dateIso, fallback);
+      cacheSlateCapture(dateIso, fallback);
       return fallback;
     }
 
@@ -731,7 +745,7 @@ async function getSlate(
       needsArchive: true,
       timings: { archiveReadMs, buildMs },
     };
-    slateCache.set(dateIso, loaded);
+    cacheSlateCapture(dateIso, loaded);
     return loaded;
   });
 }
@@ -1152,7 +1166,9 @@ export async function getTodayFixtures(
       // next visit must not fall back to the board the user just replaced.
       if (recapturePrices) {
         recapturePersist = persist.catch((error) => {
-          slateCache.delete(requestedDate);
+          if (slateCache.get(requestedDate)?.capturedAt === loaded.capturedAt) {
+            slateCache.delete(requestedDate);
+          }
           throw error;
         });
       }

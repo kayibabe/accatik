@@ -7,7 +7,7 @@ import type {
   AiRiskMode,
 } from '../../src/types/ai.ts';
 import type { AccaStrategy } from '../../src/types/fixtures.ts';
-import { writeJsonAtomic } from './atomicWrite.ts';
+import { updateJsonAtomic } from './atomicWrite.ts';
 import { createTtlCache } from './cache.ts';
 
 /**
@@ -130,12 +130,14 @@ export async function listAiDeskDates(): Promise<string[]> {
 
 export async function readAiDeskArchive(
   dateIso: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  readText: (file: string) => Promise<string> = async (file) =>
+    fs.readFile(file, 'utf8')
 ): Promise<AiDeskArchiveFile | null> {
   const cached = cache.get(dateIso);
   if (cached) return cached;
   try {
-    const raw = await fs.readFile(fileFor(dateIso), 'utf8');
+    const raw = await readText(fileFor(dateIso));
     const parsed = JSON.parse(raw) as AiDeskArchiveFile;
     if (!parsed || !Array.isArray(parsed.snapshots)) return null;
     const file: AiDeskArchiveFile = {
@@ -144,20 +146,15 @@ export async function readAiDeskArchive(
       updatedAt: parsed.updatedAt,
       snapshots: parsed.snapshots,
     };
+    // A write may have populated the cache while this disk read was pending.
+    // Never replace that newer entry with the snapshot read earlier.
+    const concurrent = cache.get(dateIso);
+    if (concurrent) return concurrent;
     cache.set(dateIso, file);
     return file;
   } catch {
     return null;
   }
-}
-
-/** Atomic write so a crash mid-save cannot truncate an existing archive. */
-async function writeArchive(file: AiDeskArchiveFile): Promise<void> {
-  const dir = aiDeskArchiveDir();
-  await fs.mkdir(dir, { recursive: true });
-  const target = fileFor(file.dateIso);
-  await writeJsonAtomic(target, file);
-  cache.set(file.dateIso, file);
 }
 
 function snapshotFromBriefing(
@@ -193,27 +190,44 @@ export async function recordAiBriefing(
 ): Promise<void> {
   if (briefing.picks.length === 0) return;
 
-  const previous = await readAiDeskArchive(scope.dateIso, nowMs);
   const fresh = snapshotFromBriefing(scope, briefing, nowMs, accumulators);
-  const snapshots = [...(previous?.snapshots ?? [])];
-  const index = snapshots.findIndex((item) => item.snapshotId === fresh.snapshotId);
-  if (index >= 0) {
-    const existing = snapshots[index];
-    snapshots[index] = {
-      ...fresh,
-      firstSeenAt: existing.firstSeenAt,
-      accumulators: existing.accumulators ?? [],
-    };
-  } else {
-    snapshots.push(fresh);
-  }
+  const file = await updateJsonAtomic<AiDeskArchiveFile>(
+    fileFor(scope.dateIso),
+    {
+      dateIso: scope.dateIso,
+      createdAt: fresh.firstSeenAt,
+      updatedAt: fresh.updatedAt,
+      snapshots: [],
+    },
+    (previous) => {
+      const snapshots = [...(Array.isArray(previous.snapshots) ? previous.snapshots : [])];
+      const index = snapshots.findIndex((item) => item.snapshotId === fresh.snapshotId);
+      if (index >= 0) {
+        const existing = snapshots[index];
+        const accumulatorMap = new Map(
+          (existing.accumulators ?? []).map((item) => [item.configKey, item])
+        );
+        for (const item of fresh.accumulators) {
+          accumulatorMap.set(item.configKey, item);
+        }
+        snapshots[index] = {
+          ...fresh,
+          firstSeenAt: existing.firstSeenAt,
+          accumulators: [...accumulatorMap.values()],
+        };
+      } else {
+        snapshots.push(fresh);
+      }
 
-  await writeArchive({
-    dateIso: scope.dateIso,
-    createdAt: previous?.createdAt ?? fresh.firstSeenAt,
-    updatedAt: fresh.updatedAt,
-    snapshots,
-  });
+      return {
+        dateIso: scope.dateIso,
+        createdAt: previous.createdAt ?? fresh.firstSeenAt,
+        updatedAt: fresh.updatedAt,
+        snapshots,
+      };
+    }
+  );
+  cache.set(scope.dateIso, file);
 }
 
 /** Attach a generated accumulator to the briefing snapshot it came from. */
@@ -229,12 +243,8 @@ export async function recordAiAccumulator(
   ticket: AiAccumulatorResponse,
   nowMs: number = Date.now()
 ): Promise<void> {
-  const previous = await readAiDeskArchive(scope.dateIso, nowMs);
   const snapshotId = aiSnapshotKey(scope, modelVersion);
   const configKey = aiAccumulatorConfigKey(config);
-  const snapshots = [...(previous?.snapshots ?? [])];
-  const index = snapshots.findIndex((item) => item.snapshotId === snapshotId);
-
   const record: AiDeskAccumulatorRecord = {
     configKey,
     riskMode: config.riskMode,
@@ -245,35 +255,51 @@ export async function recordAiAccumulator(
     ticket: { ...ticket },
   };
 
-  if (index >= 0) {
-    const existing = snapshots[index];
-    const accumulators = [...(existing.accumulators ?? [])].filter(
-      (item) => item.configKey !== configKey
-    );
-    accumulators.push(record);
-    snapshots[index] = { ...existing, accumulators, updatedAt: new Date(nowMs).toISOString() };
-  } else {
-    snapshots.push({
-      snapshotId,
-      schemaVersion: AI_DESK_ARCHIVE_SCHEMA,
+  const updatedAt = new Date(nowMs).toISOString();
+  const file = await updateJsonAtomic<AiDeskArchiveFile>(
+    fileFor(scope.dateIso),
+    {
       dateIso: scope.dateIso,
-      strategy: scope.strategy,
-      marketFilter: scope.marketFilter,
-      competitionFilter: scope.competitionFilter,
-      modelVersion,
-      firstSeenAt: record.generatedAt,
-      generatedAt: record.generatedAt,
-      updatedAt: new Date(nowMs).toISOString(),
-      narrativeProvider: null,
-      picks: [],
-      accumulators: [record],
-    });
-  }
+      createdAt: record.generatedAt,
+      updatedAt,
+      snapshots: [],
+    },
+    (previous) => {
+      const snapshots = [...(Array.isArray(previous.snapshots) ? previous.snapshots : [])];
+      const index = snapshots.findIndex((item) => item.snapshotId === snapshotId);
 
-  await writeArchive({
-    dateIso: scope.dateIso,
-    createdAt: previous?.createdAt ?? record.generatedAt,
-    updatedAt: new Date(nowMs).toISOString(),
-    snapshots,
-  });
+      if (index >= 0) {
+        const existing = snapshots[index];
+        const accumulators = [...(existing.accumulators ?? [])].filter(
+          (item) => item.configKey !== configKey
+        );
+        accumulators.push(record);
+        snapshots[index] = { ...existing, accumulators, updatedAt };
+      } else {
+        snapshots.push({
+          snapshotId,
+          schemaVersion: AI_DESK_ARCHIVE_SCHEMA,
+          dateIso: scope.dateIso,
+          strategy: scope.strategy,
+          marketFilter: scope.marketFilter,
+          competitionFilter: scope.competitionFilter,
+          modelVersion,
+          firstSeenAt: record.generatedAt,
+          generatedAt: record.generatedAt,
+          updatedAt,
+          narrativeProvider: null,
+          picks: [],
+          accumulators: [record],
+        });
+      }
+
+      return {
+        dateIso: scope.dateIso,
+        createdAt: previous.createdAt ?? record.generatedAt,
+        updatedAt,
+        snapshots,
+      };
+    }
+  );
+  cache.set(scope.dateIso, file);
 }

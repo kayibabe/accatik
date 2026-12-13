@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { writeJsonAtomic } from './atomicWrite.ts';
+import { updateJsonAtomic } from './atomicWrite.ts';
 import type { Fixture } from '../../src/types/fixtures.ts';
 import type {
   ConfidenceClass,
@@ -170,12 +170,14 @@ export function clearDecisionLogCache(): void {
 
 export async function readDecisionFile(
   dateIso: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  readText: (file: string) => Promise<string> = async (file) =>
+    fs.readFile(file, 'utf8')
 ): Promise<FrameworkDecisionFile | null> {
   const cached = cache.get(dateIso);
   if (cached && nowMs - cached.loadedAt < CACHE_TTL_MS) return cached.file;
   try {
-    const raw = await fs.readFile(fileFor(dateIso), 'utf8');
+    const raw = await readText(fileFor(dateIso));
     const parsed = JSON.parse(raw) as FrameworkDecisionFile;
     if (!parsed || !Array.isArray(parsed.decisions)) return null;
     const file = {
@@ -184,6 +186,12 @@ export async function readDecisionFile(
       updatedAt: parsed.updatedAt,
       decisions: parsed.decisions,
     };
+    // Do not let a slow disk read overwrite a cache entry published by a
+    // completed write while the read was in flight.
+    const concurrent = cache.get(dateIso);
+    if (concurrent && nowMs - concurrent.loadedAt < CACHE_TTL_MS) {
+      return concurrent.file;
+    }
     cache.set(dateIso, { loadedAt: nowMs, file });
     return file;
   } catch {
@@ -198,24 +206,29 @@ export async function writeDecisionRecords(
   nowMs: number = Date.now()
 ): Promise<void> {
   if (records.length === 0) return;
-  const previous = await readDecisionFile(dateIso, nowMs);
-  const byId = new Map(
-    (previous?.decisions ?? []).map((record) => [record.decisionId, record])
+  const timestamp = new Date(nowMs).toISOString();
+  const file = await updateJsonAtomic<FrameworkDecisionFile>(
+    fileFor(dateIso),
+    { dateIso, createdAt: timestamp, updatedAt: timestamp, decisions: [] },
+    (previous) => {
+      const byId = new Map(
+        (Array.isArray(previous.decisions) ? previous.decisions : []).map((record) => [
+          record.decisionId,
+          record,
+        ])
+      );
+      for (const record of records) byId.set(record.decisionId, record);
+
+      return {
+        dateIso,
+        createdAt: previous.createdAt ?? timestamp,
+        updatedAt: timestamp,
+        decisions: [...byId.values()].sort((a, b) =>
+          a.decisionId.localeCompare(b.decisionId)
+        ),
+      };
+    }
   );
-  for (const record of records) byId.set(record.decisionId, record);
-
-  const file: FrameworkDecisionFile = {
-    dateIso,
-    createdAt: previous?.createdAt ?? new Date(nowMs).toISOString(),
-    updatedAt: new Date(nowMs).toISOString(),
-    decisions: [...byId.values()].sort((a, b) =>
-      a.decisionId.localeCompare(b.decisionId)
-    ),
-  };
-
-  const dir = decisionLogDir();
-  await fs.mkdir(dir, { recursive: true });
-  await writeJsonAtomic(fileFor(dateIso), file);
   cache.set(dateIso, { loadedAt: nowMs, file });
 }
 

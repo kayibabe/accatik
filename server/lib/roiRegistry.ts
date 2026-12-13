@@ -2,11 +2,12 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { AccaStrategy } from '../../src/types/fixtures.ts';
 import type {
+  PickAnalyticsResponse,
   RoiPromotionConfig,
   RoiPromotionResult,
   RoiRegistryEntry,
 } from '../../src/types/analytics.ts';
-import { writeJsonAtomic } from './atomicWrite.ts';
+import { updateJsonAtomic } from './atomicWrite.ts';
 import { computePickAnalytics } from './pickAnalytics.ts';
 import {
   applyRoiPromotion,
@@ -31,11 +32,6 @@ async function readJson<T>(file: string, fallback: T): Promise<T> {
   }
 }
 
-async function saveRegistry(file: string, value: unknown): Promise<void> {
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await saveRegistry(file, value);
-}
-
 export async function readRoiRegistry(
   strategy?: AccaStrategy
 ): Promise<RoiRegistryEntry[]> {
@@ -43,13 +39,11 @@ export async function readRoiRegistry(
   return strategy ? entries.filter((entry) => entry.strategy === strategy) : entries;
 }
 
-export async function writeRoiRegistry(
+function mergeRegistryEntries(
+  current: RoiRegistryEntry[],
   entries: RoiRegistryEntry[],
   strategy?: AccaStrategy
-): Promise<void> {
-  const file = registryFile();
-  const current = await readJson<RoiRegistryEntry[]>(file, []);
-
+): RoiRegistryEntry[] {
   // A strategy-scoped write replaces that strategy's rows so removed picks do
   // not linger. A full write still merges by key to preserve unrelated rows.
   const retained = strategy
@@ -64,7 +58,18 @@ export async function writeRoiRegistry(
   for (const entry of entries) {
     byKey.set(registryKey(entry.strategy, entry.source, entry.selectionKey), entry);
   }
-  await saveRegistry(file, [...byKey.values()]);
+  return [...byKey.values()];
+}
+
+export async function writeRoiRegistry(
+  entries: RoiRegistryEntry[],
+  strategy?: AccaStrategy
+): Promise<void> {
+  await updateJsonAtomic<RoiRegistryEntry[]>(
+    registryFile(),
+    [],
+    (current) => mergeRegistryEntries(current, entries, strategy)
+  );
 }
 
 /**
@@ -75,19 +80,40 @@ export async function runDailyRoiPromotion(
   strategy: AccaStrategy,
   config: RoiPromotionConfig = DEFAULT_ROI_PROMOTION_CONFIG,
   force = false,
-  snapshotDateIso?: string
+  snapshotDateIso?: string,
+  loadAnalytics: (
+    strategy: AccaStrategy,
+    force: boolean,
+    options: { prematchOnly?: boolean }
+  ) => Promise<PickAnalyticsResponse> = computePickAnalytics
 ): Promise<RoiPromotionResult> {
-  const analytics = await computePickAnalytics(strategy, force, {
+  const analytics = await loadAnalytics(strategy, force, {
     prematchOnly: config.prematchOnly,
   });
-  const previous = await readRoiRegistry(strategy);
-  const result = applyRoiPromotion(
-    previous,
-    analytics,
-    strategy,
-    config,
-    snapshotDateIso ?? analytics.generatedAt.slice(0, 10)
-  );
-  await writeRoiRegistry(result.entries, strategy);
+  const effectiveSnapshotDate = snapshotDateIso ?? analytics.generatedAt.slice(0, 10);
+  let result: RoiPromotionResult | null = null;
+
+  await updateJsonAtomic<RoiRegistryEntry[]>(registryFile(), [], (current) => {
+    const previous = current.filter((entry) => entry.strategy === strategy);
+    const latestSnapshotDate = previous.reduce(
+      (latest, entry) => entry.snapshotDateIso > latest ? entry.snapshotDateIso : latest,
+      ''
+    );
+    if (latestSnapshotDate && effectiveSnapshotDate < latestSnapshotDate) {
+      throw new Error(
+        `ROI snapshot ${effectiveSnapshotDate} is older than persisted snapshot ${latestSnapshotDate}.`
+      );
+    }
+    result = applyRoiPromotion(
+      previous,
+      analytics,
+      strategy,
+      config,
+      effectiveSnapshotDate
+    );
+    return mergeRegistryEntries(current, result.entries, strategy);
+  });
+
+  if (!result) throw new Error('ROI promotion did not produce a result.');
   return result;
 }

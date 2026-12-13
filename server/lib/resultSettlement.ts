@@ -209,10 +209,10 @@ export async function settlePendingResults(
         continue;
       }
     }
-    lastCheckedAt.set(dateIso, nowMs);
     result.checkedDates.push(dateIso);
 
     const fresh: Fixture[] = [];
+    let stampCooldown = false;
     try {
       for (let offset = 0; offset < pollable.length; offset += batchSize) {
         if (quotaExhausted(options.minQuotaRemaining ?? DEFAULT_MIN_QUOTA_REMAINING)) {
@@ -230,6 +230,7 @@ export async function settlePendingResults(
 
       if (fresh.length === 0) {
         result.stillOpen += pollable.length;
+        stampCooldown = true;
         continue;
       }
 
@@ -264,15 +265,20 @@ export async function settlePendingResults(
       ).length;
 
       if (changed) {
-        await writeArchivedSlate({
-          dateIso,
-          capturedAt: slate.capturedAt,
-          updatedAt: new Date(nowMs).toISOString(),
-          fixtures,
-        });
+        const written = await writeArchivedSlate(
+          {
+            dateIso,
+            capturedAt: slate.capturedAt,
+            updatedAt: new Date(nowMs).toISOString(),
+            fixtures,
+          },
+          { expectedUpdatedAt: slate.updatedAt }
+        );
+        if (!written) continue;
         result.changedDates.push(dateIso);
         options.onFixturesUpdated?.(dateIso, fixtures);
       }
+      stampCooldown = true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       result.errors.push(`${dateIso}: ${message}`);
@@ -282,6 +288,10 @@ export async function settlePendingResults(
         result.skipped = 'API-Football rejected the key or ran out of quota.';
         break;
       }
+    } finally {
+      // A failed or partial sweep must be retryable on the next pass. Only a
+      // completely successful feed/read/write cycle earns the normal cooldown.
+      if (stampCooldown) lastCheckedAt.set(dateIso, nowMs);
     }
   }
 

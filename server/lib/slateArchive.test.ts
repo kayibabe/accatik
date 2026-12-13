@@ -1,10 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   isFixtureFinal,
   isSlateSettled,
   mergeArchivedPrices,
+  readArchivedSlate,
   recaptureFixturePrices,
+  writeArchivedSlate,
 } from './slateArchive.ts';
 import { appendFeaturedPickSnapshots } from '../../src/utils/featuredPickSnapshot.ts';
 import { makeFixture, makeMarket } from '../../src/utils/testFactories.ts';
@@ -200,6 +205,34 @@ test('a scheduled fixture still takes the fresh book', () => {
   assert.equal(merged.markets[0].odds, 1.75);
 });
 
+test('a scheduled fixture keeps its archived prices when the fresh book is empty', () => {
+  const archived = priced('a', {
+    pricedAt: '2026-11-17T08:00:00.000Z',
+    priceQuality: 'prematch',
+    bookmakerName: 'Archived Book',
+  });
+  const fresh = priced('a', {
+    markets: [],
+    allMarkets: [],
+    recommendedPickId: '',
+    bookmakerName: undefined,
+    hasLiveOdds: false,
+    pricedAt: undefined,
+    priceQuality: 'unknown',
+  });
+
+  const [merged] = mergeArchivedPrices([archived], [fresh]);
+
+  assert.equal(merged.status, 'Scheduled');
+  assert.deepEqual(merged.markets, archived.markets);
+  assert.deepEqual(merged.allMarkets, archived.markets);
+  assert.equal(merged.recommendedPickId, archived.recommendedPickId);
+  assert.equal(merged.bookmakerName, 'Archived Book');
+  assert.equal(merged.hasLiveOdds, archived.hasLiveOdds);
+  assert.equal(merged.pricedAt, archived.pricedAt);
+  assert.equal(merged.priceQuality, 'prematch');
+});
+
 test('a fixture archived without prices accepts the fresh book', () => {
   const archived = priced('a', {
     status: 'Finished',
@@ -216,4 +249,108 @@ test('fixtures that were not archived pass through untouched', () => {
   const fresh = priced('new');
   const [merged] = mergeArchivedPrices([], [fresh]);
   assert.equal(merged, fresh);
+});
+
+test('an older capture cannot overwrite a newer archived price era', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-slate-write-'));
+  const previous = process.env.MATCHSLIP_ARCHIVE_DIR;
+  process.env.MATCHSLIP_ARCHIVE_DIR = dir;
+  const dateIso = '2026-11-17';
+  const newer = priced('a', {
+    markets: [makeMarket('new-price', 2, '1X2', 'New Price')],
+    recommendedPickId: 'new-price',
+  });
+  const older = priced('a', {
+    markets: [makeMarket('old-price', 1.8, '1X2', 'Old Price')],
+    recommendedPickId: 'old-price',
+  });
+
+  try {
+    assert.equal(
+      await writeArchivedSlate({
+        dateIso,
+        capturedAt: '2026-11-17T10:00:00.000Z',
+        updatedAt: '2026-11-17T10:05:00.000Z',
+        fixtures: [newer],
+      }),
+      true
+    );
+    assert.equal(
+      await writeArchivedSlate({
+        dateIso,
+        capturedAt: '2026-11-17T09:00:00.000Z',
+        updatedAt: '2026-11-17T10:06:00.000Z',
+        fixtures: [older],
+      }),
+      false
+    );
+
+    const archived = await readArchivedSlate(dateIso);
+    assert.equal(archived?.capturedAt, '2026-11-17T10:00:00.000Z');
+    assert.equal(archived?.fixtures[0].recommendedPickId, 'new-price');
+  } finally {
+    if (previous === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
+    else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a result overlay must match the archive revision it originally read', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-slate-revision-'));
+  const previous = process.env.MATCHSLIP_ARCHIVE_DIR;
+  process.env.MATCHSLIP_ARCHIVE_DIR = dir;
+  const dateIso = '2026-11-17';
+  const capturedAt = '2026-11-17T08:00:00.000Z';
+  const live = priced('a', {
+    status: 'Live',
+    score: { home: 0, away: 0 },
+  });
+  const finished = priced('a', {
+    status: 'Finished',
+    score: { home: 2, away: 1 },
+  });
+
+  try {
+    await writeArchivedSlate({
+      dateIso,
+      capturedAt,
+      updatedAt: '2026-11-17T10:00:00.000Z',
+      fixtures: [live],
+    });
+    assert.equal(
+      await writeArchivedSlate(
+        {
+          dateIso,
+          capturedAt,
+          updatedAt: '2026-11-17T10:05:00.000Z',
+          fixtures: [finished],
+        },
+        { expectedUpdatedAt: '2026-11-17T10:00:00.000Z' }
+      ),
+      true
+    );
+
+    // This slower request also read 10:00, but finishes after the first update.
+    assert.equal(
+      await writeArchivedSlate(
+        {
+          dateIso,
+          capturedAt,
+          updatedAt: '2026-11-17T10:06:00.000Z',
+          fixtures: [live],
+        },
+        { expectedUpdatedAt: '2026-11-17T10:00:00.000Z' }
+      ),
+      false
+    );
+
+    const archived = await readArchivedSlate(dateIso);
+    assert.equal(archived?.updatedAt, '2026-11-17T10:05:00.000Z');
+    assert.equal(archived?.fixtures[0].status, 'Finished');
+    assert.equal(archived?.fixtures[0].score?.home, 2);
+  } finally {
+    if (previous === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
+    else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

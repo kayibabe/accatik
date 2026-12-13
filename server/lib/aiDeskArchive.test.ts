@@ -16,6 +16,7 @@ import {
   readAiDeskArchive,
   recordAiAccumulator,
   recordAiBriefing,
+  type AiDeskAccumulatorRecord,
 } from './aiDeskArchive.ts';
 
 const dateIso = '2026-11-24';
@@ -181,4 +182,85 @@ test('accumulators attach to the matching snapshot and never duplicate a config'
     item.configKey.startsWith('balanced')
   );
   assert.equal(balanced?.generatedAt, '2026-11-24T08:20:00.000Z');
+});
+
+test('concurrent accumulator writes preserve every configuration', async (t) => {
+  await useArchiveDir(t);
+
+  await Promise.all(
+    (['balanced', 'conservative'] as const).map((riskMode) =>
+      recordAiAccumulator(
+        scope,
+        'ai-ensemble-1.0',
+        { riskMode, targetOdds: 2, maxLegs: 2, minScore: 60 },
+        makeTicket('2026-11-24T08:10:00.000Z', riskMode)
+      )
+    )
+  );
+
+  clearAiDeskArchiveCache();
+  const archive = await readAiDeskArchive(dateIso);
+  const configs = archive?.snapshots[0].accumulators.map((item) => item.configKey) ?? [];
+  assert.equal(configs.length, 2);
+  assert.ok(configs.some((key) => key.startsWith('balanced')));
+  assert.ok(configs.some((key) => key.startsWith('conservative')));
+});
+
+test('a slow archive read cannot replace a newer cached write', async (t) => {
+  await useArchiveDir(t);
+  await recordAiAccumulator(
+    scope,
+    'ai-ensemble-1.0',
+    { riskMode: 'balanced', targetOdds: 2, maxLegs: 2, minScore: 60 },
+    makeTicket('2026-11-24T08:00:00.000Z', 'balanced')
+  );
+  clearAiDeskArchiveCache();
+
+  let releaseRead!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => { markStarted = resolve; });
+  const gate = new Promise<void>((resolve) => { releaseRead = resolve; });
+  const pending = readAiDeskArchive(dateIso, Date.now(), async (file) => {
+    const raw = await fs.readFile(file, 'utf8');
+    markStarted();
+    await gate;
+    return raw;
+  });
+  await started;
+
+  await recordAiAccumulator(
+    scope,
+    'ai-ensemble-1.0',
+    { riskMode: 'conservative', targetOdds: 2, maxLegs: 2, minScore: 60 },
+    makeTicket('2026-11-24T08:01:00.000Z', 'conservative')
+  );
+  releaseRead();
+
+  const archive = await pending;
+  assert.equal(archive?.snapshots[0].accumulators.length, 2);
+});
+
+test('briefing upserts merge explicitly supplied accumulators', async (t) => {
+  await useArchiveDir(t);
+  await recordAiBriefing(scope, makeBriefing('2026-11-24T08:00:00.000Z', 2));
+  const ticket = makeTicket('2026-11-24T08:10:00.000Z', 'balanced');
+  const accumulator: AiDeskAccumulatorRecord = {
+    configKey: 'balanced|2|2|60',
+    riskMode: 'balanced',
+    targetOdds: 2,
+    maxLegs: 2,
+    minScore: 60,
+    generatedAt: ticket.generatedAt,
+    ticket,
+  };
+
+  await recordAiBriefing(
+    scope,
+    makeBriefing('2026-11-24T09:00:00.000Z', 2.2),
+    Date.parse('2026-11-24T09:00:00.000Z'),
+    [accumulator]
+  );
+
+  const archive = await readAiDeskArchive(dateIso);
+  assert.deepEqual(archive?.snapshots[0].accumulators, [accumulator]);
 });

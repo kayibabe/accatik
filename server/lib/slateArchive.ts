@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Fixture } from '../../src/types/fixtures.ts';
-import { writeJsonAtomic } from './atomicWrite.ts';
+import { updateJsonAtomic } from './atomicWrite.ts';
 
 /**
  * Permanent, on-disk slate archive.
@@ -74,11 +74,55 @@ export async function readArchivedSlate(
   }
 }
 
-/** Atomic write so a crash mid-save can never truncate an existing archive. */
-export async function writeArchivedSlate(slate: ArchivedSlate): Promise<void> {
-  const dir = archiveDir();
-  await fs.mkdir(dir, { recursive: true });
-  await writeJsonAtomic(fileFor(slate.dateIso), slate);
+/** True when an incoming snapshot belongs to an older price capture. */
+export function isOlderCapture(incoming: string, current: string): boolean {
+  const incomingMs = Date.parse(incoming);
+  const currentMs = Date.parse(current);
+  return (
+    Number.isFinite(incomingMs) &&
+    Number.isFinite(currentMs) &&
+    incomingMs < currentMs
+  );
+}
+
+const SKIP_STALE_ARCHIVE_WRITE = Symbol('skip-stale-archive-write');
+
+export interface ArchiveWriteOptions {
+  /** Revision the caller read before starting its network/enrichment work. */
+  expectedUpdatedAt?: string;
+}
+
+/**
+ * Atomically persists a snapshot unless a newer price capture or archive
+ * revision won the race. Returns false for a skipped stale write so an explicit
+ * recapture can fail loudly instead of claiming its snapshot became durable.
+ */
+export async function writeArchivedSlate(
+  slate: ArchivedSlate,
+  options: ArchiveWriteOptions = {}
+): Promise<boolean> {
+  try {
+    await updateJsonAtomic<ArchivedSlate | null>(
+      fileFor(slate.dateIso),
+      null,
+      (current) => {
+        if (
+          options.expectedUpdatedAt !== undefined &&
+          (!current || current.updatedAt !== options.expectedUpdatedAt)
+        ) {
+          throw SKIP_STALE_ARCHIVE_WRITE;
+        }
+        if (current && isOlderCapture(slate.capturedAt, current.capturedAt)) {
+          throw SKIP_STALE_ARCHIVE_WRITE;
+        }
+        return slate;
+      }
+    );
+    return true;
+  } catch (error) {
+    if (error === SKIP_STALE_ARCHIVE_WRITE) return false;
+    throw error;
+  }
 }
 
 export function isFixtureFinal(fixture: Fixture, nowMs: number): boolean {
@@ -156,9 +200,10 @@ export function recaptureFixturePrices(
 /**
  * Merges fresh results over an archived slate without losing its prices.
  *
- * Pre-kickoff prices still move, so a scheduled fixture takes the fresh book.
- * Once a fixture has kicked off, the archived price block wins: that is the
- * market the user was actually shown, and the one their ticket was built from.
+ * Pre-kickoff prices still move, so a scheduled fixture takes a non-empty fresh
+ * book. An empty feed response must not erase a previously captured book. Once
+ * a fixture has kicked off, the archived price block wins: that is the market
+ * the user was actually shown, and the one their ticket was built from.
  */
 export function mergeArchivedPrices(
   archived: Fixture[],
@@ -175,7 +220,7 @@ export function mergeArchivedPrices(
         ? { ...fixture, featuredPickSnapshots }
         : fixture;
     }
-    if (fixture.status === 'Scheduled') {
+    if (fixture.status === 'Scheduled' && fixture.markets.length > 0) {
       return featuredPickSnapshots
         ? { ...fixture, featuredPickSnapshots }
         : fixture;

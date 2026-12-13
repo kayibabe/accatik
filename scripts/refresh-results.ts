@@ -228,13 +228,16 @@ async function main(): Promise<void> {
       ).length;
 
       if (changed) {
-        await writeArchivedSlate({
-          dateIso,
-          capturedAt: slate.capturedAt,
-          updatedAt: new Date().toISOString(),
-          fixtures,
-        });
-        datesChanged += 1;
+        const written = await writeArchivedSlate(
+          {
+            dateIso,
+            capturedAt: slate.capturedAt,
+            updatedAt: new Date().toISOString(),
+            fixtures,
+          },
+          { expectedUpdatedAt: slate.updatedAt }
+        );
+        if (written) datesChanged += 1;
       }
 
       totalResolved += resolved;

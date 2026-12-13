@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import path from 'node:path';
 
 /**
  * Unique scratch path for an atomic replace. A pid-only suffix collides when
@@ -52,26 +53,59 @@ export async function renameWithRetry(
   }
 }
 
+/** Runs one file operation after all earlier operations on that target. */
+async function enqueue<T>(target: string, task: () => Promise<T>): Promise<T> {
+  const previous = queues.get(target) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(task);
+  queues.set(target, run);
+  try {
+    return await run;
+  } finally {
+    if (queues.get(target) === run) queues.delete(target);
+  }
+}
+
+/** Must be called from inside the target's queue. */
+async function writeJson(target: string, value: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  const temp = tempPathFor(target);
+  await fs.writeFile(temp, JSON.stringify(value), 'utf8');
+  try {
+    await renameWithRetry(fs.rename, temp, target);
+  } catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 /** Writes a JSON value via a unique temp file, then atomically replaces target. */
 export async function writeJsonAtomic(
   target: string,
   value: unknown
 ): Promise<void> {
-  const previous = queues.get(target) ?? Promise.resolve();
-  const run = previous.catch(() => undefined).then(async () => {
-    const temp = tempPathFor(target);
-    await fs.writeFile(temp, JSON.stringify(value), 'utf8');
+  await enqueue(target, () => writeJson(target, value));
+}
+
+/**
+ * Serialises the complete read-modify-write sequence for one JSON file. Atomic
+ * rename alone cannot prevent two callers from merging against the same stale
+ * snapshot and losing one caller's records. The fallback is used only when the
+ * file does not exist; malformed or unreadable existing JSON fails loudly.
+ */
+export async function updateJsonAtomic<T>(
+  target: string,
+  fallback: T,
+  updater: (current: T) => T | Promise<T>
+): Promise<T> {
+  return enqueue(target, async () => {
+    let current = fallback;
     try {
-      await renameWithRetry(fs.rename, temp, target);
+      current = JSON.parse(await fs.readFile(target, 'utf8')) as T;
     } catch (error) {
-      await fs.rm(temp, { force: true }).catch(() => undefined);
-      throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
+    const next = await updater(current);
+    await writeJson(target, next);
+    return next;
   });
-  queues.set(target, run);
-  try {
-    await run;
-  } finally {
-    if (queues.get(target) === run) queues.delete(target);
-  }
 }

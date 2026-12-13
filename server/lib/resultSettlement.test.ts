@@ -212,6 +212,56 @@ test('a live date is not hammered on every tick, but force bypasses the cooldown
   });
 });
 
+test('a failed sweep retries immediately and only success starts the cooldown', async () => {
+  await withTempDirs(async () => {
+    await writeArchivedSlate({
+      dateIso: DATE,
+      capturedAt: '2026-11-17T16:00:00.000Z',
+      updatedAt: '2026-11-17T16:00:00.000Z',
+      fixtures: [liveFixture('4004')],
+    });
+
+    let calls = 0;
+    const first = await settlePendingResults({
+      nowMs: NOW,
+      settleTickets: false,
+      settleScans: false,
+      fetchFixtures: async () => {
+        calls += 1;
+        throw new Error('temporary network failure');
+      },
+    });
+    assert.deepEqual(first.checkedDates, [DATE]);
+    assert.equal(first.requests, 0);
+    assert.match(first.errors[0], /temporary network failure/);
+
+    const second = await settlePendingResults({
+      nowMs: NOW + 10_000,
+      settleTickets: false,
+      settleScans: false,
+      fetchFixtures: async () => {
+        calls += 1;
+        return [liveFixture('4004')];
+      },
+    });
+    assert.deepEqual(second.checkedDates, [DATE]);
+    assert.equal(second.requests, 1);
+    assert.equal(calls, 2);
+
+    const third = await settlePendingResults({
+      nowMs: NOW + 20_000,
+      settleTickets: false,
+      settleScans: false,
+      fetchFixtures: async () => {
+        calls += 1;
+        return [liveFixture('4004')];
+      },
+    });
+    assert.deepEqual(third.checkedDates, []);
+    assert.equal(calls, 2);
+  });
+});
+
 test('the sweep captures closing quotes for open tickets without a page view', async () => {
   // CLV used to depend on someone opening the matchday before kickoff; the
   // sweep must observe the closing line on its own for every open ticket.
