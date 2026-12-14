@@ -124,8 +124,16 @@ test('a negative-EV ticket is never labelled recommended', () => {
   assert.match(result.reason, /negative-EV/);
 });
 
-test('a ticket that genuinely beats fair keeps the recommended label', () => {
+test('a positive-EV ticket below the fair-probability floor is not recommended', () => {
   const result = guardTicket(legs(3, 2, 60));
+
+  assert.ok(result.economics.edgePts > 0);
+  assert.equal(result.recommended, false);
+  assert.match(result.reason, /at least 70%/);
+});
+
+test('a ticket that genuinely beats fair keeps the recommended label', () => {
+  const result = guardTicket(legs(3, 2, 75));
 
   assert.ok(result.economics.edgePts > 0);
   assert.equal(result.recommended, true);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { Fixture } from '../../src/types/fixtures.ts';
+import type { Fixture, MarketOption } from '../../src/types/fixtures.ts';
 import { makeFixture, makeMarket } from '../../src/utils/testFactories.ts';
 import {
   readArchivedSlate,
@@ -18,6 +18,37 @@ import { readLedger, recordShadowTickets } from './ticketLedger.ts';
 const HOUR = 1000 * 60 * 60;
 const NOW = Date.UTC(2026, 10, 17, 20, 0);
 const DATE = '2026-11-17';
+
+function qualified(market: MarketOption): MarketOption {
+  return {
+    ...market,
+    fairProbability: 75,
+    framework: {
+      marketId: market.id,
+      selectionKey: 'GOALS-O2.5',
+      status: 'QUALIFIED',
+      reasonCodes: [],
+      pModel: 0.75,
+      pFair: 0.75,
+      pUsed: 0.75,
+      edge: 0,
+      relativeEdge: 0,
+      ev: 0.125,
+      evStress: 0.125,
+      pStress: 0.75,
+      fairOdds: 1 / 0.75,
+      confidence: 'Low',
+      confidenceDowngrades: [],
+      flags: [],
+      marketContext: null,
+      oddsAgeSeconds: 60,
+      marketComplete: true,
+      benchmarkBook: 'Bet365',
+      executionBook: 'Bet365',
+      value: null,
+    },
+  };
+}
 
 interface TempEnv {
   archive: string;
@@ -267,7 +298,7 @@ test('the sweep captures closing quotes for open tickets without a page view', a
   // sweep must observe the closing line on its own for every open ticket.
   await withTempDirs(async () => {
     const kickoff = NOW + 2 * HOUR;
-    const at = (odds: number) =>
+    const at = (odds: number, capturedMs = NOW - HOUR) =>
       ['6006', '7007'].map((id) =>
         makeFixture({
           id,
@@ -276,9 +307,9 @@ test('the sweep captures closing quotes for open tickets without a page view', a
           awaitingResult: false,
           score: { home: null, away: null },
           kickoffTimestamp: kickoff,
-          pricedAt: new Date(NOW - HOUR).toISOString(),
+          pricedAt: new Date(capturedMs).toISOString(),
           priceQuality: 'prematch',
-          markets: [makeMarket(`${id}-ou-25`, odds, 'Goals', 'Over 2.5 Goals')],
+          markets: [qualified(makeMarket(`${id}-ou-25`, odds, 'Goals', 'Over 2.5 Goals'))],
           recommendedPickId: `${id}-ou-25`,
         })
       );
@@ -299,7 +330,7 @@ test('the sweep captures closing quotes for open tickets without a page view', a
       dateIso: DATE,
       capturedAt: '2026-11-17T16:00:00.000Z',
       updatedAt: new Date(NOW + 30 * 60 * 1000).toISOString(),
-      fixtures: at(1.4),
+      fixtures: at(1.4, NOW + 30 * 60 * 1000),
     });
 
     await settlePendingResults({

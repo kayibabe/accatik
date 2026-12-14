@@ -29,7 +29,7 @@ test('ordinary markets stay eligible for tickets', () => {
   );
   assert.equal(
     isTicketAllowed(selection('f-ou-u45', 'Under 4.5 Goals')),
-    true
+    false
   );
   assert.equal(isTicketAllowed(selection('f-btts-yes', 'BTTS Yes', 'BTTS')), true);
 });
@@ -47,6 +47,44 @@ test('the label fallback bars the same two selections in older archives', () => 
   assert.equal(
     isTicketAllowed(selection('f-unknown', 'Under 3.5 Goals')),
     false
+  );
+});
+
+test('longshot goal lines are barred, including quarter lines and both sides', () => {
+  for (const [id, label] of [
+    ['f-ou-45', 'Over 4.5 Goals'],
+    ['f-ou-u45', 'Under 4.5 Goals'],
+    ['f-ou-55', 'Over 5.5 Goals'],
+    ['f-ou-u55', 'Under 5.5 Goals'],
+    ['f-ou-65', 'Over 6.5 Goals'],
+    ['f-ou-u65', 'Under 6.5 Goals'],
+    ['f-ou-u05', 'Under 0.5 Goals'],
+    ['f-ou-475', 'Over 4.75 Goals'],
+    ['f-ou-u525', 'Under 5.25 Goals'],
+  ] as const) {
+    assert.equal(isTicketAllowed(selection(id, label)), false, label);
+  }
+  assert.equal(isTicketAllowed(selection('f-ou-05', 'Over 0.5 Goals')), true);
+});
+
+test('ticket admission requires a finite fair probability of at least 70%', async () => {
+  const { isTicketMarketAllowed } = await import('./marketPolicy.ts');
+  const market = makeMarket('f-1x2-h', 1.4, '1X2', 'Home Win');
+  assert.equal(isTicketMarketAllowed(market), false, 'missing fair probability');
+  assert.equal(
+    isTicketMarketAllowed({ ...market, fairProbability: 69.9 }),
+    false,
+    'below the floor'
+  );
+  assert.equal(
+    isTicketMarketAllowed({ ...market, fairProbability: 70 }),
+    true,
+    'at the floor'
+  );
+  assert.equal(
+    isTicketMarketAllowed({ ...market, fairProbability: 85 }),
+    true,
+    'above the floor'
   );
 });
 
@@ -85,8 +123,19 @@ test('leg filtering removes only the barred selections', () => {
 test('every barred key is a goals selection we can explain', () => {
   assert.deepEqual(barredTicketSelectionKeys().sort(), [
     'GOALS-O1.5',
+    'GOALS-O4.5',
+    'GOALS-O5',
+    'GOALS-O5.5',
+    'GOALS-O6',
+    'GOALS-O6.5',
+    'GOALS-U0.5',
     'GOALS-U3.5',
-  ]);
+    'GOALS-U4.5',
+    'GOALS-U5',
+    'GOALS-U5.5',
+    'GOALS-U6',
+    'GOALS-U6.5',
+  ].sort());
   for (const key of barredTicketSelectionKeys()) {
     assert.match(key, /^GOALS-/);
   }

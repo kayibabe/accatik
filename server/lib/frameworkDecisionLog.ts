@@ -52,6 +52,11 @@ export interface FrameworkDecisionRecord {
   confidenceDowngrades: string[];
   flags: SuitabilityFlag[];
   pModel: number | null;
+  /** Calibrated model and fit provenance, when a validated fit was supplied. */
+  pModelCalibrated?: number | null;
+  calibrationAlgorithm?: string | null;
+  calibrationTrainingCutoff?: string | null;
+  calibrationTrainingRows?: number | null;
   pFair: number | null;
   /** Blend probability the value gates ran on; null on pre-blend records. */
   pUsed?: number | null;
@@ -120,6 +125,10 @@ export function buildDecisionRecords(
         confidenceDowngrades: [...decision.confidenceDowngrades],
         flags: [...decision.flags],
         pModel: decision.pModel,
+        pModelCalibrated: decision.pModelCalibrated ?? null,
+        calibrationAlgorithm: decision.calibrator?.algorithm ?? null,
+        calibrationTrainingCutoff: decision.calibrator?.trainingCutoff ?? null,
+        calibrationTrainingRows: decision.calibrator?.trainingRows ?? null,
         pFair: decision.pFair,
         pUsed: decision.pUsed ?? null,
         edge: decision.edge,

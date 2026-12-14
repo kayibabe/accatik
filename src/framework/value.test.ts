@@ -128,6 +128,29 @@ test('the blend credits the model only by lambda', () => {
   assert.deepEqual(value.hardFail, []);
 });
 
+test('the blend uses calibrated probability without rewriting raw model diagnostics', () => {
+  const value = evaluateValue({
+    pModel: 0.9,
+    pModelCalibrated: 0.65,
+    pFair: 0.6,
+    odds: 1.6,
+    config: { modelBlendLambda: 0.5 },
+  });
+  assert.ok(close(value.pUsed, 0.625));
+  assert.equal(value.pModel, 0.9);
+  assert.equal(value.pModelCalibrated, 0.65);
+  assert.ok(close(value.edge, 0.3), 'raw model-market disagreement stays visible');
+  assert.equal(value.outlier, true, 'outlier detection still uses the raw model');
+
+  const bookOnly = evaluateValue({
+    pModel: 0.9,
+    pModelCalibrated: 0.65,
+    pFair: 0.6,
+    odds: 1.6,
+  });
+  assert.ok(close(bookOnly.pUsed, 0.6), 'λ=0 remains book-only');
+});
+
 test('relative edge and fair odds are reported alongside the point edge', () => {
   const value = evaluateValue({ pModel: 0.6, pFair: 0.4, odds: 1.8 });
   assert.ok(close(value.relativeEdge, 0.5));

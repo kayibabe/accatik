@@ -1,4 +1,4 @@
-import type { AccaLeg, MarketType } from '../types/fixtures.ts';
+import type { AccaLeg, MarketOption, MarketType } from '../types/fixtures.ts';
 import { resolveMarketSelection } from './marketSelection.ts';
 
 /**
@@ -9,7 +9,26 @@ import { resolveMarketSelection } from './marketSelection.ts';
  * The goals lab (scripts/goals-lab.ts) found no tradeable Over 1.5 or Under 3.5
  * edge after calibration, so those two selections stay analytics-only until a
  * narrower rule survives fresh out-of-sample evidence.
+ *
+ * Longshot totals are analytics-only too. The inception loss review found Over
+ * 4.5+ and Under 0.5 among the largest loss concentrations, with hit rates of
+ * roughly 3–18%. Every goal line at 4.5 or above is barred on both sides; the
+ * raw ladder remains visible for research and settlement.
  */
+
+/** Every auto/recommended ticket leg needs this de-vigged probability. */
+export const MIN_TICKET_FAIR_PROBABILITY = 70;
+
+export function hasTicketFairProbability(
+  fairProbability: number | undefined
+): fairProbability is number {
+  return (
+    typeof fairProbability === 'number' &&
+    Number.isFinite(fairProbability) &&
+    fairProbability >= MIN_TICKET_FAIR_PROBABILITY &&
+    fairProbability <= 100
+  );
+}
 
 export interface MarketTicketPolicy {
   allowInTicket: boolean;
@@ -40,12 +59,64 @@ const TICKET_POLICY: Record<string, MarketTicketPolicy> = {
   },
 };
 
+/**
+ * The loss-review rule: every goal line at 4.5+ on both sides, plus the
+ * near-certain Under 0.5. Extracted because it bars *every* pick surface,
+ * while the static `TICKET_POLICY` entries below are ticket-only rules.
+ */
+function longshotGoalPolicy(key: string): MarketTicketPolicy | null {
+  const goal = /^GOALS-([OU])(\d+(?:\.\d+)?)$/.exec(key);
+  if (!goal) return null;
+  const line = Number(goal[2]);
+  if (line >= 4.5 || (goal[1] === 'U' && line <= 0.5)) {
+    return {
+      allowInTicket: false,
+      reason: `${goal[1] === 'O' ? 'Over' : 'Under'} ${goal[2]} is excluded from picks and tickets: longshot goal lines dominated the loss review; analytics only.`,
+    };
+  }
+  return null;
+}
+
+function policyForKey(key: string): MarketTicketPolicy {
+  return longshotGoalPolicy(key) ?? TICKET_POLICY[key] ?? ALLOWED;
+}
+
+/**
+ * Selection policy for any surface that presents a pick — tickets, covers,
+ * and the research note alike. Only the longshot rule applies here: the
+ * older Over 1.5 / Under 3.5 bars came from the goals lab and are scoped to
+ * tickets, so a note may still name a market it can settle against.
+ */
+export function isPickSurfaceAllowed(
+  selection: SelectionIdentity,
+  fixture?: Parameters<typeof resolveMarketSelection>[1]
+): boolean {
+  const key = resolveMarketSelection(selection, fixture).key;
+  return longshotGoalPolicy(key) === null;
+}
+
+/** Canonical-key form used by AI/research picks that no longer hold a market. */
+export function isTicketSelectionKeyAllowed(key: string): boolean {
+  return policyForKey(key).allowInTicket;
+}
+
 export function ticketPolicyFor(
   selection: SelectionIdentity,
   fixture?: Parameters<typeof resolveMarketSelection>[1]
 ): MarketTicketPolicy {
   const key = resolveMarketSelection(selection, fixture).key;
-  return TICKET_POLICY[key] ?? ALLOWED;
+  return policyForKey(key);
+}
+
+/** Selection policy plus the mandatory fair-probability floor for a ticket. */
+export function isTicketMarketAllowed(
+  market: MarketOption,
+  fixture?: Parameters<typeof resolveMarketSelection>[1]
+): boolean {
+  return (
+    isTicketAllowed(market, fixture) &&
+    hasTicketFairProbability(market.fairProbability)
+  );
 }
 
 /** True when a market may be added to an accumulator. */
@@ -70,9 +141,19 @@ export function filterTicketLegs(legs: AccaLeg[]): AccaLeg[] {
   return legs.filter(isTicketAllowedLeg);
 }
 
-/** The canonical keys currently barred from tickets (for tests and copy). */
+/** The canonical keys explicitly covered by policy tests and UI copy. */
 export function barredTicketSelectionKeys(): string[] {
-  return Object.entries(TICKET_POLICY)
-    .filter(([, policy]) => !policy.allowInTicket)
-    .map(([key]) => key);
+  const dynamic = [
+    'GOALS-U0.5',
+    ...[4.5, 5, 5.5, 6, 6.5].flatMap((line) => [
+      `GOALS-O${line}`,
+      `GOALS-U${line}`,
+    ]),
+  ];
+  return [
+    ...Object.entries(TICKET_POLICY)
+      .filter(([, policy]) => !policy.allowInTicket)
+      .map(([key]) => key),
+    ...dynamic,
+  ];
 }

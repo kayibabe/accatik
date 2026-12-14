@@ -31,7 +31,7 @@ function winningFixture(id: string, dateIso: string): Fixture {
     recommendedPickId: `${id}-1x2-h`,
     priceQuality: 'prematch',
     score: { home: 2, away: 0 },
-    markets: [makeMarket(`${id}-1x2-h`, 2, '1X2', 'Home Win')],
+    markets: [{ ...makeMarket(`${id}-1x2-h`, 2, '1X2', 'Home Win'), fairProbability: 75 }],
   });
 }
 

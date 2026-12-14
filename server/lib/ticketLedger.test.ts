@@ -6,10 +6,12 @@ import path from 'node:path';
 import type { Fixture } from '../../src/types/fixtures.ts';
 import type { LedgerFile, LedgerTicket } from '../../src/types/ledger.ts';
 import type { MarketFrameworkAssessment } from '../../src/framework/assessment.ts';
-import { makeFixture, makeMarket } from '../../src/utils/testFactories.ts';
+import { makeFixture, makeLeg, makeMarket } from '../../src/utils/testFactories.ts';
 import {
+  backfillTicketGateVerdicts,
   closingQuotesBySelection,
   readLedger,
+  recordRoiShadowTickets,
   recordShadowTickets,
   settleTicketsWithFixtures,
   summariseLedger,
@@ -20,6 +22,46 @@ const ledgerDir = mkdtempSync(path.join(os.tmpdir(), 'matchslip-ledger-'));
 process.env.MATCHSLIP_LEDGER_DIR = ledgerDir;
 
 const NOW = Date.UTC(2026, 10, 19, 12, 0);
+
+function qualifiedAssessment(marketId: string): MarketFrameworkAssessment {
+  return {
+    marketId,
+    selectionKey: '1X2-H',
+    status: 'QUALIFIED',
+    reasonCodes: [],
+    confidence: 'Low',
+    confidenceDowngrades: [],
+    flags: [],
+    pModel: 0.75,
+    pFair: 0.75,
+    pUsed: 0.75,
+    edge: 0,
+    relativeEdge: 0,
+    ev: 0.125,
+    evStress: 0.125,
+    pStress: 0.75,
+    fairOdds: 1 / 0.75,
+    oddsAgeSeconds: 60,
+    marketComplete: true,
+    benchmarkBook: 'Bet365',
+    executionBook: 'Bet365',
+    marketContext: null,
+    value: {
+      pModel: 0.75,
+      pFair: 0.75,
+      pUsed: 0.75,
+      edge: 0,
+      edgeUsed: 0,
+      relativeEdge: 0,
+      ev: 0.125,
+      pStress: 0.75,
+      evStress: 0.125,
+      fairOdds: 1 / 0.75,
+      hardFail: [],
+      outlier: false,
+    },
+  };
+}
 
 after(() => {
   rmSync(ledgerDir, { recursive: true, force: true });
@@ -38,7 +80,13 @@ function pricedFixture(
     kickoffTimestamp: NOW + 60 * 60 * 1000,
     pricedAt: new Date(NOW - 60_000).toISOString(),
     priceQuality: 'prematch',
-    markets: [makeMarket(`${id}-1x2-h`, 1.5, '1X2', `${id} Win`)],
+    markets: [
+      {
+        ...makeMarket(`${id}-1x2-h`, 1.5, '1X2', `${id} Win`),
+        fairProbability: 75,
+        framework: qualifiedAssessment(`${id}-1x2-h`),
+      },
+    ],
     recommendedPickId: `${id}-1x2-h`,
     ...overrides,
   });
@@ -92,32 +140,47 @@ test('records every engine variant once and rejects post-kickoff prices', async 
       (ticket) =>
         ticket.gates !== undefined &&
         typeof ticket.gates.assessed === 'boolean' &&
+        typeof ticket.gates.qualified === 'boolean' &&
+        typeof ticket.gates.fairProbability === 'boolean' &&
         typeof ticket.gates.legCap === 'boolean' &&
         typeof ticket.gates.value === 'boolean' &&
         typeof ticket.gates.stressEv === 'boolean' &&
         typeof ticket.gates.confidence === 'boolean' &&
         typeof ticket.gates.pass === 'boolean' &&
-        ticket.gates.pass === ticket.gates.assessed &&
-        ticket.gates.pass === (ticket.gates.legCap &&
+        ticket.gates.pass === (ticket.gates.assessed &&
+          ticket.gates.qualified &&
+          ticket.gates.fairProbability &&
+          ticket.gates.legCap &&
           ticket.gates.value &&
           ticket.gates.stressEv &&
           ticket.gates.confidence)
     ),
     'every recorded ticket carries a consistent framework gate verdict'
   );
-  // These fixtures have no framework assessments, so the tickets cannot pass.
+  // Default fixtures are assessed and qualified with fair probability 75%.
   assert.ok(
-    ledger.tickets.every((ticket) => ticket.gates?.assessed === false),
-    'unassessed fixtures must be marked as not assessed'
+    ledger.tickets.every((ticket) => ticket.gates?.assessed === true),
+    'new ticket legs carry their framework assessments'
+  );
+  assert.ok(
+    ledger.tickets.every((ticket) => ticket.gates?.fairProbability === true),
+    'new ticket legs clear the fair-probability floor'
+  );
+  assert.ok(
+    ledger.tickets.every((ticket) =>
+      ticket.legs.every((leg) => leg.placedPricedAt === fixtures[0].pricedAt)
+    ),
+    'new legs keep the exact placed-price capture timestamp'
   );
 });
 
 test('tracks closing-line value and settles every shadow ticket', async () => {
   const repriced = fixtures.map((fixture) => ({
     ...fixture,
+    pricedAt: new Date(NOW + 60_000).toISOString(),
     markets: fixture.markets.map((market) => ({ ...market, odds: 1.4 })),
   }));
-  await updateClosingPrices(repriced, NOW);
+  await updateClosingPrices(repriced, NOW + 60_000);
 
   const finished = fixtures.map((fixture) => ({
     ...fixture,
@@ -141,6 +204,59 @@ test('tracks closing-line value and settles every shadow ticket', async () => {
   const quotes = await closingQuotesBySelection();
   assert.ok(quotes.size > 0, 'expected closing quotes for the repriced legs');
   assert.equal(quotes.get('a:a-1x2-h')?.closingOdds, 1.4);
+});
+
+test('closing capture finds selections that exist only in the full ladder', async () => {
+  const fixturesFull = ['full-a', 'full-b'].map((id) => {
+    const fixture = pricedFixture(id);
+    const extended = {
+      ...makeMarket(`${id}-ou-25`, 2, 'Goals', 'Over 2.5 Goals'),
+      fairProbability: 75,
+      framework: qualifiedAssessment(`${id}-ou-25`),
+    };
+    return { ...fixture, allMarkets: [...fixture.markets, extended] };
+  });
+  const legs = fixturesFull.map((fixture) =>
+    makeLeg(fixture.id, `${fixture.id}-ou-25`, 2, {
+      marketLabel: 'Over 2.5 Goals',
+      marketType: 'Goals',
+      fairProbability: 75,
+      framework: qualifiedAssessment(`${fixture.id}-ou-25`),
+    })
+  );
+  await recordRoiShadowTickets(
+    '2026-11-23',
+    fixturesFull,
+    [
+      {
+        strategy: 'goals',
+        label: 'Full ladder test',
+        targetOdds: 4,
+        maxLegs: 2,
+        legs,
+      },
+    ],
+    NOW
+  );
+
+  const repriced = fixturesFull.map((fixture) => ({
+    ...fixture,
+    pricedAt: new Date(NOW + 60_000).toISOString(),
+    allMarkets: fixture.allMarkets?.map((market) =>
+      market.id.endsWith('ou-25') ? { ...market, odds: 1.8 } : market
+    ),
+  }));
+  await updateClosingPrices(repriced, NOW + 60_000);
+
+  const ticket = (await readLedger()).tickets.find(
+    (candidate) => candidate.dateIso === '2026-11-23' && candidate.kind === 'roi'
+  );
+  assert.ok(ticket);
+  for (const leg of ticket.legs) {
+    assert.equal(leg.closingOdds, 1.8);
+    assert.equal(leg.closingPricedAt, new Date(NOW + 60_000).toISOString());
+    assert.equal(leg.placedPricedAt, fixturesFull[0].pricedAt);
+  }
 });
 
 test('leaves CLV unknown when no later pre-match quote was observed', async () => {
@@ -192,10 +308,9 @@ test('ignores quotes captured after kickoff when closing the line', async () => 
   );
 });
 
-test('shadow recording continues when the framework qualifies nothing', async () => {
-  // The λ=0 world: every selection fails the value gates, so the product
-  // path builds nothing — but the measurement ledger must keep accruing,
-  // with each recorded ticket carrying the framework's refusal.
+test('shadow recording rejects tickets when the framework qualifies nothing', async () => {
+  // The λ=0 world: every selection fails the value gates, so neither the
+  // product nor the measurement ledger may record a ticket built from them.
   const rejected = (marketId: string): MarketFrameworkAssessment => ({
     marketId,
     selectionKey: '1X2-H',
@@ -246,21 +361,12 @@ test('shadow recording continues when the framework qualifies nothing', async ()
   });
 
   const result = await recordShadowTickets('2026-11-25', assessed, NOW);
-  assert.ok(result.added > 0, 'measurement recording must continue under λ=0');
+  assert.equal(result.added, 0, 'unqualified legs must not enter new tickets');
 
   const tickets = (await readLedger()).tickets.filter(
     (ticket) => ticket.dateIso === '2026-11-25'
   );
-  assert.ok(tickets.length > 0);
-  for (const ticket of tickets) {
-    assert.ok(
-      ticket.legs.every((leg) => leg.framework?.status === 'REJECTED'),
-      'legs carry the framework refusal'
-    );
-    assert.equal(ticket.gates?.assessed, true);
-    assert.equal(ticket.gates?.value, false, 'value-gate refusal stays visible');
-    assert.equal(ticket.gates?.pass, false, 'recorded, but never as eligible');
-  }
+  assert.equal(tickets.length, 0);
 });
 
 function shadowTicket(id: string, status: LedgerTicket['status'] = 'Pending'): LedgerTicket {
@@ -282,6 +388,21 @@ function shadowTicket(id: string, status: LedgerTicket['status'] = 'Pending'): L
     legs: [],
   };
 }
+
+test('legacy tickets receive gate verdicts exactly once', () => {
+  const ledger: LedgerFile = {
+    version: 1,
+    updatedAt: new Date(NOW).toISOString(),
+    tickets: [shadowTicket('legacy-without-gates')],
+  };
+
+  assert.equal(backfillTicketGateVerdicts(ledger), 1);
+  assert.equal(ledger.tickets[0].gates?.assessed, false);
+  assert.equal(ledger.tickets[0].gates?.qualified, false);
+  assert.equal(ledger.tickets[0].gates?.fairProbability, false);
+  assert.equal(ledger.tickets[0].gates?.pass, false);
+  assert.equal(backfillTicketGateVerdicts(ledger), 0);
+});
 
 test('a ledger summary can be scoped to one day without losing the day list', () => {
   const ledger: LedgerFile = {

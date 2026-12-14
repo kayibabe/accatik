@@ -35,7 +35,9 @@ async function main(): Promise<void> {
 
   const fixtures = slate.fixtures.map((fixture) => ({ ...fixture }));
   const picked = new Set(
-    buildRecommendedAcca(fixtures, 2.8, 'balanced', 3).map(
+    buildRecommendedAcca(fixtures, 2.8, 'balanced', 3, {
+      allowUnassessedReplay: true,
+    }).map(
       (leg) => leg.fixtureId
     )
   );

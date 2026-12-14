@@ -68,7 +68,8 @@ function replaySlate(
     slate.builderFixtures,
     variant.targetOdds,
     variant.strategy,
-    variant.maxLegs
+    variant.maxLegs,
+    { allowUnassessedReplay: true }
   );
   if (legs.length === 0) return null;
 

@@ -10,7 +10,7 @@ import type {
   RoiRegistryEntry,
 } from '../types/analytics.ts';
 import { legFromMarket } from './accaEngine.ts';
-import { isTicketAllowed } from './marketPolicy.ts';
+import { isTicketMarketAllowed } from './marketPolicy.ts';
 import { isPriced } from './pickResolver.ts';
 import { resolveMarketSelection } from './marketSelection.ts';
 import { resolveFeaturedPick } from './featuredPickSnapshot.ts';
@@ -26,7 +26,7 @@ import {
  *
  * No leg is added to chase the headline price: every candidate has already
  * passed the promotion gate and the framework's QUALIFIED status. The 5.00+
- * target simply decides how many promoted legs are needed; if five short legs
+ * target simply decides how many promoted legs are needed; if three short legs
  * still fall short, the ticket stays short and `targetReached` is false. The
  * guard runs in research mode so the short-price bypass is documented rather
  * than silently applied.
@@ -62,7 +62,7 @@ function candidatesFor(
   const result: Candidate[] = [];
   for (const card of cards) {
     if (!card.market || !isPriced(card.market)) continue;
-    if (!isTicketAllowed(card.market, fixture)) continue;
+    if (!isTicketMarketAllowed(card.market, fixture)) continue;
     const selection = resolveMarketSelection(card.market, fixture);
     const entry = promoted.get(`${card.source}:${selection.key}`);
     if (!entry) continue;
@@ -89,6 +89,10 @@ export function buildRoiAcca(
   'economics' | 'recommended' | 'mode' | 'stake' | 'reason' | 'riskWarning'
 > {
   const nowMs = options.nowMs ?? Date.now();
+  const maxLegs = Math.min(
+    Math.max(1, Math.round(options.maxLegs)),
+    MAX_RECOMMENDED_LEGS
+  );
   const promoted = new Map(
     registry
       .filter((entry) => entry.strategy === strategy && entry.status === 'promoted')
@@ -125,13 +129,15 @@ export function buildRoiAcca(
 
   for (const candidate of candidates) {
     const framework = candidate.market.framework;
-    if (framework && framework.status !== 'QUALIFIED') {
+    if (!framework || framework.status !== 'QUALIFIED') {
       rejected.push({
         fixtureId: candidate.fixture.id,
         marketId: candidate.market.id,
-        reason: `Framework ${framework.status}: ${
-          framework.reasonCodes.join(', ') || 'not qualified'
-        }.`,
+        reason: framework
+          ? `Framework ${framework.status}: ${
+              framework.reasonCodes.join(', ') || 'not qualified'
+            }.`
+          : 'No framework assessment: promoted research is not a ticket-eligible pick.',
       });
       continue;
     }
@@ -143,11 +149,11 @@ export function buildRoiAcca(
       });
       continue;
     }
-    if (legs.length >= options.maxLegs) {
+    if (legs.length >= maxLegs) {
       rejected.push({
         fixtureId: candidate.fixture.id,
         marketId: candidate.market.id,
-        reason: `Maximum ${options.maxLegs} legs reached.`,
+        reason: `Maximum ${maxLegs} legs reached.`,
       });
       continue;
     }
@@ -168,7 +174,7 @@ export function buildRoiAcca(
     dateIso: new Date(nowMs).toISOString().slice(0, 10),
     strategy,
     targetOdds: options.targetOdds,
-    maxLegs: options.maxLegs,
+    maxLegs,
     legs,
     totalOdds: legs.reduce((acc, leg) => acc * leg.odds, 1),
     targetReached: product >= options.targetOdds,

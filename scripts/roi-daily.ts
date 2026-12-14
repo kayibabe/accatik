@@ -17,7 +17,6 @@ const STRATEGIES: AccaStrategy[] = [
   'balanced',
   'favorites',
   'goals',
-  'high-yield',
   'probability',
 ];
 
@@ -52,7 +51,7 @@ async function main(): Promise<void> {
       if (archive) {
         const draft = buildRoiAcca(archive.fixtures, result.entries, strategy, {
           targetOdds: 5,
-          maxLegs: 8,
+          maxLegs: 3,
         });
         if (draft.legs.length > 0) {
           const recorded = await recordRoiShadowTickets(today, archive.fixtures, [
@@ -60,7 +59,7 @@ async function main(): Promise<void> {
               strategy,
               label: `ROI research · ${draft.legs.length} legs`,
               targetOdds: draft.targetOdds,
-              maxLegs: 8,
+              maxLegs: 3,
               legs: draft.legs,
             },
           ]);

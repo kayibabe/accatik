@@ -115,6 +115,141 @@ export function calibrateProbability(
   return clipProbability(fit.intercept + fit.slope * probability);
 }
 
+export interface PlattCalibrationFit {
+  n: number;
+  baseRate: number;
+  /** Logistic slope on logit(pModel). Below 1 usually means overconfidence. */
+  slope: number;
+  /** Logistic intercept. */
+  intercept: number;
+}
+
+/** Versioned fit provenance stored beside a calibrated decision probability. */
+export interface ProbabilityCalibrator {
+  algorithm: 'platt-logit-v1';
+  fit: PlattCalibrationFit;
+  /** No outcome observed at or after this instant may enter the fit. */
+  trainingCutoff: string;
+  trainingRows: number;
+  /** Optional held-out metrics; never use in-sample Brier as validation. */
+  validationBrier?: number;
+  validationFairBrier?: number;
+}
+
+const logit = (probability: number): number => {
+  const p = clipProbability(probability);
+  return Math.log(p / (1 - p));
+};
+
+const sigmoid = (value: number): number => {
+  if (value >= 0) {
+    const exp = Math.exp(-value);
+    return 1 / (1 + exp);
+  }
+  const exp = Math.exp(value);
+  return exp / (1 + exp);
+};
+
+/**
+ * Fits Platt scaling on the model's log-odds: sigmoid(a·logit(p) + b).
+ *
+ * A small L2 penalty on the slope keeps separated or thin samples finite.
+ * The optimiser is deterministic Newton/IRLS with backtracking, so a fit is
+ * reproducible in walk-forward folds and in the live assessment cache.
+ */
+export function fitPlattCalibration(
+  points: readonly CalibrationPoint[],
+  options: { regularization?: number; maxIterations?: number } = {}
+): PlattCalibrationFit | null {
+  const sample = points.filter(
+    (point) =>
+      Number.isFinite(point.probability) &&
+      point.probability >= 0 &&
+      point.probability <= 1 &&
+      (point.outcome === 0 || point.outcome === 1)
+  );
+  if (sample.length < 2) return null;
+
+  const n = sample.length;
+  const baseRate = sample.reduce((sum, point) => sum + point.outcome, 0) / n;
+  const xs = sample.map((point) => logit(point.probability));
+  const variance = xs.reduce((sum, x) => {
+    const mean = xs.reduce((acc, value) => acc + value, 0) / n;
+    return sum + (x - mean) ** 2;
+  }, 0);
+  if (baseRate <= 0 || baseRate >= 1 || variance < 1e-12) {
+    return { n, baseRate, slope: 0, intercept: logit(baseRate) };
+  }
+
+  const regularization = Math.max(0, options.regularization ?? 1e-3);
+  const maxIterations = Math.max(1, options.maxIterations ?? 50);
+  let slope = 0;
+  let intercept = logit(baseRate);
+
+  const objective = (a: number, b: number): number => {
+    let loss = 0;
+    for (let index = 0; index < n; index += 1) {
+      const probability = sigmoid(a * xs[index] + b);
+      const outcome = sample[index].outcome;
+      loss -= outcome === 1
+        ? Math.log(clipProbability(probability))
+        : Math.log(clipProbability(1 - probability));
+    }
+    return loss + 0.5 * regularization * a * a;
+  };
+
+  for (let iteration = 0; iteration < maxIterations; iteration += 1) {
+    let gradientA = regularization * slope;
+    let gradientB = 0;
+    let hessianAA = regularization;
+    let hessianAB = 0;
+    let hessianBB = 1e-9;
+    for (let index = 0; index < n; index += 1) {
+      const x = xs[index];
+      const probability = sigmoid(slope * x + intercept);
+      const residual = probability - sample[index].outcome;
+      const weight = Math.max(1e-9, probability * (1 - probability));
+      gradientA += residual * x;
+      gradientB += residual;
+      hessianAA += weight * x * x;
+      hessianAB += weight * x;
+      hessianBB += weight;
+    }
+
+    const determinant = hessianAA * hessianBB - hessianAB * hessianAB;
+    if (!Number.isFinite(determinant) || determinant <= 1e-12) break;
+    const stepA = (hessianBB * gradientA - hessianAB * gradientB) / determinant;
+    const stepB = (hessianAA * gradientB - hessianAB * gradientA) / determinant;
+    if (Math.abs(stepA) + Math.abs(stepB) < 1e-8) break;
+
+    const before = objective(slope, intercept);
+    let stepScale = 1;
+    let accepted = false;
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const nextA = Math.max(-12, Math.min(12, slope - stepScale * stepA));
+      const nextB = Math.max(-40, Math.min(40, intercept - stepScale * stepB));
+      if (objective(nextA, nextB) <= before + 1e-12) {
+        slope = nextA;
+        intercept = nextB;
+        accepted = true;
+        break;
+      }
+      stepScale *= 0.5;
+    }
+    if (!accepted) break;
+  }
+
+  return { n, baseRate, slope, intercept };
+}
+
+/** Applies a Platt fit without exposing exact 0 or 1 probabilities. */
+export function calibratePlattProbability(
+  probability: number,
+  fit: PlattCalibrationFit
+): number {
+  return clipProbability(sigmoid(fit.slope * logit(probability) + fit.intercept));
+}
+
 /** Expected value of a 1-unit win-only bet at decimal odds. */
 export function expectedValue(probability: number, odds: number): number {
   return probability * odds - 1;

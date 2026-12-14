@@ -12,6 +12,38 @@ import {
   marketSettlementMetrics,
 } from './accaMath.ts';
 import { makeFixture, makeLeg, makeMarket } from './testFactories.ts';
+import type { MarketOption } from '../types/fixtures.ts';
+
+function qualified(market: MarketOption): MarketOption {
+  return {
+    ...market,
+    fairProbability: 75,
+    framework: {
+      marketId: market.id,
+      selectionKey: '1X2-H',
+      status: 'QUALIFIED',
+      reasonCodes: [],
+      pModel: 0.75,
+      pFair: 0.75,
+      pUsed: 0.75,
+      edge: 0,
+      relativeEdge: 0,
+      ev: 0.125,
+      evStress: 0.125,
+      pStress: 0.75,
+      fairOdds: 1 / 0.75,
+      confidence: 'Low',
+      confidenceDowngrades: [],
+      flags: [],
+      marketContext: null,
+      oddsAgeSeconds: 60,
+      marketComplete: true,
+      benchmarkBook: market.bookmaker ?? null,
+      executionBook: market.bookmaker ?? null,
+      value: null,
+    },
+  };
+}
 
 test('1X2 settles on the full-time score', () => {
   const fixture = makeFixture({ id: 'f1', score: { home: 2, away: 1 } });
@@ -296,8 +328,8 @@ test('legs are built from refs without duplicating a fixture', () => {
     id: 'f1',
     recommendedPickId: 'f1-1x2-h',
     markets: [
-      makeMarket('f1-1x2-h', 1.5, '1X2', 'Home FC Win', 'Bet365'),
-      makeMarket('f1-1x2-a', 4.2, '1X2', 'Away FC Win', 'Bet365'),
+      qualified(makeMarket('f1-1x2-h', 1.5, '1X2', 'Home FC Win', 'Bet365')),
+      qualified(makeMarket('f1-1x2-a', 4.2, '1X2', 'Away FC Win', 'Bet365')),
     ],
   });
 

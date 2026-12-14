@@ -23,6 +23,8 @@ export interface LedgerLeg extends AccaLeg {
   /** Latest pre-kickoff price seen for this selection, used for CLV. */
   closingOdds?: number;
   closingPricedAt?: string;
+  /** Exact capture timestamp of the placed price, when the fixture supplied it. */
+  placedPricedAt?: string;
 }
 
 export interface LedgerTicket {
@@ -69,6 +71,10 @@ export interface LedgerTicket {
 export interface LedgerTicketGates {
   /** Every leg carries a framework assessment. */
   assessed: boolean;
+  /** Every leg is framework-qualified, not merely assessed or value-positive. */
+  qualified: boolean;
+  /** Every leg clears the de-vigged probability floor at decision time. */
+  fairProbability: boolean;
   /** Leg count is inside the product cap. */
   legCap: boolean;
   /** Every leg carries a value assessment with no gate hard-failure. */

@@ -158,7 +158,7 @@ function aiPick(overrides: Partial<AiPick> = {}): AiPick {
     bookmaker: 'Book A',
     pModel: 0.55,
     pStress: 0.55,
-    pFair: 0.4,
+    pFair: 0.75,
     edge: 0.15,
     ev: 0.21,
     evStress: 0.21,
@@ -174,7 +174,7 @@ function aiPick(overrides: Partial<AiPick> = {}): AiPick {
       framework: 0.55,
       poisson: 0.5,
       provider: 0.52,
-      bookFair: 0.4,
+      bookFair: 0.75,
       historyRoi: null,
       historySample: 0,
       promoted: false,
@@ -596,9 +596,9 @@ test('the model-score bar keeps accumulator legs inside the visible shortlist', 
   assert.match(empty.reason, /model-score bar of 90/);
 });
 
-test('AI accumulator can use five legs when the target needs them', () => {
+test('AI accumulator can use three legs when the target needs them', () => {
   // Strong per-leg confidence keeps the combined chance above the conservative
-  // hit-probability floor, so the raised ceiling is genuinely reachable.
+  // hit-probability floor, so the three-leg ceiling is genuinely reachable.
   const picks = Array.from({ length: 6 }, (_, index) =>
     aiPick({
       fixtureId: `five-${index}`,
@@ -612,7 +612,7 @@ test('AI accumulator can use five legs when the target needs them', () => {
   const ticket = buildAiAccumulator({
     dateIso: '2026-11-22',
     picks,
-    targetOdds: 20,
+    targetOdds: 8,
     maxLegs: MAX_AI_ACCUMULATOR_LEGS,
     riskMode: 'conservative',
   });
@@ -620,14 +620,14 @@ test('AI accumulator can use five legs when the target needs them', () => {
   assert.equal(ticket.maxLegs, MAX_AI_ACCUMULATOR_LEGS);
   assert.equal(ticket.legs.length, MAX_AI_ACCUMULATOR_LEGS);
   assert.equal(new Set(ticket.legs.map((leg) => leg.fixtureId)).size, MAX_AI_ACCUMULATOR_LEGS);
-  assert.ok(ticket.totalOdds >= 20);
+  assert.ok(ticket.totalOdds >= 8);
   assert.ok(ticket.hitProbability >= 0.12);
   assert.equal(ticket.targetReached, true);
 
   const overBudget = buildAiAccumulator({
     dateIso: '2026-11-22',
     picks,
-    targetOdds: 20,
+    targetOdds: 8,
     maxLegs: 8,
     riskMode: 'conservative',
   });
@@ -641,7 +641,7 @@ test('aggressive risk mode admits speculative picks that conservative mode rejec
     odds: 1.8,
     pStress: 0.62,
     pModel: 0.62,
-    pFair: 0.55,
+    pFair: 0.75,
     ev: 0.116,
     evStress: 0.116,
     aiScore: 90,
@@ -652,7 +652,7 @@ test('aggressive risk mode admits speculative picks that conservative mode rejec
     odds: 4,
     pStress: 0.3,
     pModel: 0.3,
-    pFair: 0.24,
+    pFair: 0.75,
     ev: 0.2,
     evStress: 0.2,
     aiScore: 42,

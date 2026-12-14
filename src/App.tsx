@@ -53,7 +53,7 @@ import {
   calculateTotalOdds,
 } from './utils/accaMath.ts';
 import { completeAccaToTargetOdds } from './utils/accaEngine.ts';
-import { isTicketAllowed } from './utils/marketPolicy.ts';
+import { isTicketMarketAllowed } from './utils/marketPolicy.ts';
 import {
   eligiblePositiveReadPicks,
   mergePositiveReadPicks,
@@ -776,13 +776,18 @@ export default function App() {
   const handleToggleMarket = (fixture: Fixture, market: MarketOption) => {
     // A price on a live or finished match is not a bet that can be placed.
     if (!isPreMatchFixture(fixture)) return;
-    // Analytics-only selections cannot enter a new ticket, even by a click.
-    if (!isTicketAllowed(market, fixture)) return;
+    // Analytics-only and below-floor selections cannot enter a new ticket.
+    if (!isTicketMarketAllowed(market, fixture)) return;
+    // A manual click follows the same assessment contract as the auto-builder.
+    if (market.framework?.status !== 'QUALIFIED') return;
 
     setSelectedLegs((prev) => {
       const existing = prev.find((l) => l.fixtureId === fixture.id);
       if (existing && existing.marketId === market.id) {
         return prev.filter((l) => l.fixtureId !== fixture.id);
+      }
+      if (!existing && prev.length >= Math.min(maxLegs, MAX_RECOMMENDED_LEGS)) {
+        return prev;
       }
 
       const nextLeg: AccaLeg = {
@@ -799,6 +804,7 @@ export default function App() {
         impliedProbability: market.impliedProbability,
         fairProbability: market.fairProbability,
         rationale: market.rationale,
+        framework: market.framework,
         locked: existing?.locked ?? false,
       };
 

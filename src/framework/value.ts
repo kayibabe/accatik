@@ -49,6 +49,8 @@ export function clipProbability(
 
 export interface ValueInput {
   pModel: number;
+  /** Optional Platt-calibrated model used only for the pUsed blend. */
+  pModelCalibrated?: number | null;
   pFair: number;
   odds: number;
   config?: Partial<FrameworkConfig>;
@@ -56,16 +58,19 @@ export interface ValueInput {
 
 export interface ValueAssessment {
   pModel: number;
+  /** Calibrated model supplied for this decision, if a validated fit existed. */
+  pModelCalibrated?: number | null;
   pFair: number;
   /**
    * The probability the gates actually use:
-   * pUsed = (1 − λ)·pFair + λ·pModel. With λ = 0 the de-vigged market is the
-   * base rate and the model only earns credit for validated residual skill.
+   * pUsed = (1 − λ)·pFair + λ·pCalibrated (or raw pModel when no validated
+   * calibrator was supplied). With λ = 0 the de-vigged market is the base rate
+   * and the model only earns credit for validated residual skill.
    */
   pUsed: number;
   /** Model-versus-market disagreement (display; unaffected by the blend). */
   edge: number;
-  /** Blended edge the gate applies: λ · (pModel − pFair). */
+  /** Blended edge the gate applies: pUsed − pFair. */
   edgeUsed: number;
   relativeEdge: number;
   /** Expected value of the offered price on pUsed. */
@@ -91,19 +96,24 @@ export interface ValueAssessment {
  */
 export function evaluateValue({
   pModel,
+  pModelCalibrated,
   pFair,
   odds,
   config = {},
 }: ValueInput): ValueAssessment {
   const cfg = { ...DEFAULT_FRAMEWORK_CONFIG, ...config };
   const model = clipProbability(pModel, cfg.epsilon);
+  const calibrated =
+    typeof pModelCalibrated === 'number' && Number.isFinite(pModelCalibrated)
+      ? clipProbability(pModelCalibrated, cfg.epsilon)
+      : null;
   const fair = clipProbability(pFair, cfg.epsilon);
   if (!Number.isFinite(odds) || odds <= 1) {
     throw new Error('invalid execution odds');
   }
 
   const lambda = Math.min(Math.max(cfg.modelBlendLambda, 0), 1);
-  const pUsed = (1 - lambda) * fair + lambda * model;
+  const pUsed = (1 - lambda) * fair + lambda * (calibrated ?? model);
 
   const edge = model - fair;
   const edgeUsed = pUsed - fair;
@@ -119,6 +129,7 @@ export function evaluateValue({
 
   return {
     pModel: model,
+    pModelCalibrated: calibrated,
     pFair: fair,
     pUsed,
     edge,

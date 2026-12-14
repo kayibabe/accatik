@@ -24,6 +24,11 @@ import type {
   AiTicketLeg,
 } from '../../src/types/ai.ts';
 import { resolveMarketSelection } from '../../src/utils/marketSelection.ts';
+import {
+  isTicketAllowed,
+  isTicketSelectionKeyAllowed,
+  MIN_TICKET_FAIR_PROBABILITY,
+} from '../../src/utils/marketPolicy.ts';
 
 /**
  * Free, deterministic football analytics ensemble.
@@ -195,8 +200,8 @@ export function providerSelectionProbability(
 
 function fairProbability(market: MarketOption): number | null {
   const fromMarket = percentToFraction(market.fairProbability);
-  if (fromMarket !== null && fromMarket > 0) return fromMarket;
-  return market.odds > 1 ? clamp(1 / market.odds, 0, 1) : null;
+  // Raw 1/odds still contains the bookmaker margin; it is not a fair price.
+  return fromMarket !== null && fromMarket > 0 ? fromMarket : null;
 }
 
 function confidenceNumber(value: string | null | undefined): number {
@@ -327,6 +332,8 @@ export function buildBriefing(input: BriefingInput): AiBriefingResponse {
       diagnostics.marketsScanned += 1;
 
       const selection = resolveMarketSelection(market, fixture);
+      // Longshot totals stay visible as analytics, never as AI picks.
+      if (!isTicketAllowed(market, fixture)) continue;
       if (
         marketFilter !== 'all' &&
         marketFilter !== market.marketType &&
@@ -346,8 +353,10 @@ export function buildBriefing(input: BriefingInput): AiBriefingResponse {
         continue;
       }
 
-      const frameworkP = finite(assessment?.pModel)
-        ? clamp(assessment!.pModel as number, 0.001, 0.999)
+      // Use the evidence-gated probability (book-only while λ=0), not the
+      // raw model whose walk-forward calibration was worse than the book.
+      const frameworkP = finite(assessment?.pUsed ?? assessment?.pModel)
+        ? clamp((assessment!.pUsed ?? assessment!.pModel) as number, 0.001, 0.999)
         : null;
       const poissonP = poissonSelectionProbability(selection.key, lambdaHome, lambdaAway);
       const providerP = providerSelectionProbability(fixture, selection.key);
@@ -639,8 +648,8 @@ interface CandidateSet {
   sharedCompetitions: number;
 }
 
-/** Hard ceiling for AI desk accumulators, matching the framework's five-leg cap. */
-export const MAX_AI_ACCUMULATOR_LEGS = 5;
+/** Hard ceiling for AI desk accumulators, matching the framework's three-leg cap. */
+export const MAX_AI_ACCUMULATOR_LEGS = 3;
 
 /** Enumerate small leg sets, then pick the best risk-adjusted combination. */
 export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorResponse {
@@ -668,9 +677,32 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
   const pool = picks
     .filter(
       (pick) =>
-        pick.aiScore >= minScore && pick.evStress > 0 && minBand.includes(pick.band)
+        pick.aiScore >= minScore &&
+        pick.evStress > 0 &&
+        minBand.includes(pick.band) &&
+        pick.frameworkStatus === 'QUALIFIED' &&
+        pick.pFair * 100 >= MIN_TICKET_FAIR_PROBABILITY &&
+        isTicketSelectionKeyAllowed(pick.selectionKey)
     )
     .slice(0, 22);
+  const policyRejected = picks
+    .filter(
+      (pick) =>
+        pick.frameworkStatus !== 'QUALIFIED' ||
+        pick.pFair * 100 < MIN_TICKET_FAIR_PROBABILITY ||
+        !isTicketSelectionKeyAllowed(pick.selectionKey)
+    )
+    .slice(0, 8)
+    .map((pick) => ({
+      fixtureId: pick.fixtureId,
+      marketId: pick.marketId,
+      reason:
+        pick.frameworkStatus !== 'QUALIFIED'
+          ? `Framework ${pick.frameworkStatus ?? 'unassessed'} is not ticket-eligible`
+          : pick.pFair * 100 < MIN_TICKET_FAIR_PROBABILITY
+            ? `Fair probability ${(pick.pFair * 100).toFixed(1)}% is below the ${MIN_TICKET_FAIR_PROBABILITY}% floor`
+            : 'Selection is analytics-only under the goal-line policy',
+    }));
 
   const maxPerCompetition = riskMode === 'conservative' ? 1 : 2;
   const candidates: CandidateSet[] = [];
@@ -725,17 +757,20 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
   );
   const best = ranked[0];
 
-  const rejected = pool
-    .filter((pick) => !best?.legs.some((leg) => leg.fixtureId === pick.fixtureId))
-    .slice(0, 8)
-    .map((pick) => ({
-      fixtureId: pick.fixtureId,
-      marketId: pick.marketId,
-      reason:
-        pick.band === 'Speculative'
-          ? 'Low-confidence estimate excluded by this risk mode'
-          : 'Lower risk-adjusted contribution than the selected legs',
-    }));
+  const rejected = [
+    ...policyRejected,
+    ...pool
+      .filter((pick) => !best?.legs.some((leg) => leg.fixtureId === pick.fixtureId))
+      .slice(0, 8)
+      .map((pick) => ({
+        fixtureId: pick.fixtureId,
+        marketId: pick.marketId,
+        reason:
+          pick.band === 'Speculative'
+            ? 'Low-confidence estimate excluded by this risk mode'
+            : 'Lower risk-adjusted contribution than the selected legs',
+      })),
+  ].slice(0, 8);
 
   if (!best) {
     return {

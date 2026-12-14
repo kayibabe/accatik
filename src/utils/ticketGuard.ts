@@ -8,6 +8,10 @@ import {
   calculateTotalOdds,
 } from './accaMath.ts';
 import { combinedFairProbability } from './probability.ts';
+import {
+  hasTicketFairProbability,
+  MIN_TICKET_FAIR_PROBABILITY,
+} from './marketPolicy.ts';
 
 /**
  * Structural guard for accumulator recommendations.
@@ -215,6 +219,9 @@ export function guardTicket(
   const kept = legs.filter((leg) => keptSet.has(leg));
 
   const economics = ticketEconomics(kept);
+  const fairFloor =
+    kept.length > 0 &&
+    kept.every((leg) => hasTicketFairProbability(leg.fairProbability));
   const trimmedCount = legs.length - kept.length;
   // A ticket priced from implied probabilities can never clear the gate: the
   // margin is already baked into those numbers, so an "edge" there is just a
@@ -222,6 +229,7 @@ export function guardTicket(
   const recommended =
     !research &&
     kept.length >= 2 &&
+    fairFloor &&
     economics.basis === 'fair' &&
     economics.edgePts > minEdge;
 
@@ -238,22 +246,30 @@ export function guardTicket(
   }
   if (kept.length < 2) {
     reasons.push('A single selection is not an accumulator.');
-  } else if (economics.basis === 'implied') {
-    reasons.push(
-      'No de-vigged price is available for every leg, so the chance shown still includes the bookmaker margin.'
-    );
-  } else if (economics.edgePts <= minEdge) {
-    reasons.push(
-      `Fair chance ${economics.fairChance.toFixed(1)}% is ${Math.abs(
-        economics.edgePts
-      ).toFixed(1)} points below the ${economics.breakEvenChance.toFixed(
-        1
-      )}% this price needs, so the ticket is negative-EV.`
-    );
   } else {
-    reasons.push(
-      `Price beats fair by ${economics.edgePts.toFixed(1)} points.`
-    );
+    if (economics.basis === 'implied') {
+      reasons.push(
+        'No de-vigged price is available for every leg, so the chance shown still includes the bookmaker margin.'
+      );
+    }
+    if (!fairFloor) {
+      reasons.push(
+        `Every leg needs a de-vigged probability of at least ${MIN_TICKET_FAIR_PROBABILITY}%; remove or replace below-floor legs before this can be recommended.`
+      );
+    }
+    if (economics.edgePts <= minEdge) {
+      reasons.push(
+        `Fair chance ${economics.fairChance.toFixed(1)}% is ${Math.abs(
+          economics.edgePts
+        ).toFixed(1)} points below the ${economics.breakEvenChance.toFixed(
+          1
+        )}% this price needs, so the ticket is negative-EV.`
+      );
+    } else if (economics.basis === 'fair' && fairFloor) {
+      reasons.push(
+        `Price beats fair by ${economics.edgePts.toFixed(1)} points.`
+      );
+    }
   }
 
   return {

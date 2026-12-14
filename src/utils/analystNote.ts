@@ -1,5 +1,6 @@
 import type { Fixture, MarketOption } from '../types/fixtures.ts';
 import { isPriced } from './pickResolver.ts';
+import { isPickSurfaceAllowed } from './marketPolicy.ts';
 import { marketProbability, mostLikelyMarket } from './probability.ts';
 
 /**
@@ -25,18 +26,24 @@ export function resolveAnalystNoteMarket(
   const note = advice?.trim();
   if (!note) return null;
 
-  // Captured when the note was stored; always the most reliable link.
-  const recorded = fixture.markets.find(
+  const pool = fixture.allMarkets ?? fixture.markets;
+  // Captured when the note was stored; always the most reliable link, but a
+  // barred longshot must not reappear as a featured research pick. The
+  // ticket-only Over 1.5 / Under 3.5 bars do not apply to a note: the note
+  // is research text, not a ticket leg.
+  const recorded = pool.find(
     (market) => market.id === fixture.analystNoteMarketId
   );
-  if (recorded) return recorded;
+  if (recorded) return isPickSurfaceAllowed(recorded, fixture) ? recorded : null;
 
   // The server's generic fallback is guidance, never a pick.
   if (GENERIC_ADVICE.test(note)) return null;
 
   const lower = note.toLowerCase();
   const find = (predicate: (market: MarketOption) => boolean) =>
-    fixture.markets.find(predicate) ?? null;
+    pool.find(
+      (market) => predicate(market) && isPickSurfaceAllowed(market, fixture)
+    ) ?? null;
 
   const over = lower.match(/over\s+(\d+(?:\.\d+)?)/);
   if (over) {

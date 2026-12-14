@@ -23,6 +23,10 @@ import { buildMatrixFromConfig, deriveMarketProbabilities, matrixConsistencyFail
 import { buildBenchmark, type BookPrice } from './benchmark.ts';
 import { assessIndexFlags, drawRiskFlag, type ThreeWayProbabilities } from './suitability.ts';
 import { evaluateValue, type ValueAssessment } from './value.ts';
+import {
+  calibratePlattProbability,
+  type ProbabilityCalibrator,
+} from './calibration.ts';
 import { confidencePasses, qualifyCandidate } from './qualification.ts';
 import {
   assessMarketConfidence,
@@ -75,6 +79,13 @@ export interface MarketFrameworkAssessment {
   status: FrameworkStatus;
   reasonCodes: ReasonCode[];
   pModel: number | null;
+  /** Platt-calibrated model probability, when a validated fit was injected. */
+  pModelCalibrated?: number | null;
+  /** Fit provenance; raw pModel remains the training input on later passes. */
+  calibrator?: Pick<
+    ProbabilityCalibrator,
+    'algorithm' | 'trainingCutoff' | 'trainingRows'
+  > | null;
   pFair: number | null;
   /** Blend probability the value gates ran on (absent on pre-blend records). */
   pUsed?: number | null;
@@ -144,6 +155,8 @@ export interface AssessFixtureOptions {
   modelInput?: FrameworkModelInput;
   /** Market-level Brier evidence from settled ledger legs, keyed by selection. */
   calibration?: Record<MarketKey, MarketCalibrationRecord> | null;
+  /** Optional per-family Platt fits, trained only on outcomes before nowMs. */
+  probabilityCalibration?: Record<string, ProbabilityCalibrator> | null;
 }
 
 function oddsAge(
@@ -334,6 +347,12 @@ export function assessFixtureFramework(
 
   const markets: MarketFrameworkAssessment[] = priced.map((market) => {
     const pModel = probabilities[market.selectionKey] ?? null;
+    const calibrator =
+      options.probabilityCalibration?.[market.selectionKey.split('-')[0]] ?? null;
+    const pModelCalibrated =
+      pModel !== null && calibrator
+        ? calibratePlattProbability(pModel, calibrator.fit)
+        : null;
     const calibration = options.calibration?.[market.selectionKey] ?? null;
     const marketConfidence = assessMarketConfidence(
       {
@@ -353,7 +372,7 @@ export function assessFixtureFramework(
 
     const value =
       pModel !== null && pFair !== null
-        ? evaluateValue({ pModel, pFair, odds: market.odds, config: cfg })
+        ? evaluateValue({ pModel, pModelCalibrated, pFair, odds: market.odds, config: cfg })
         : null;
 
     const result = qualifyCandidate({
@@ -382,6 +401,14 @@ export function assessFixtureFramework(
       status: result.status,
       reasonCodes: result.reasonCodes,
       pModel,
+      pModelCalibrated,
+      calibrator: calibrator
+        ? {
+            algorithm: calibrator.algorithm,
+            trainingCutoff: calibrator.trainingCutoff,
+            trainingRows: calibrator.trainingRows,
+          }
+        : null,
       pFair,
       edge: value?.edge ?? null,
       relativeEdge: value?.relativeEdge ?? null,

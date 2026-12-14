@@ -28,7 +28,10 @@ test('pick records settle archived picks from their frozen prices and final scor
       makeMarket('m1-1x2-h', 2.0, '1X2', 'Alpha Win'),
       makeMarket('m1-1x2-a', 4.0, '1X2', 'Beta Win'),
       makeMarket('m1-ou-15', 1.5, 'Goals', 'Over 1.5 Goals'),
-      makeMarket('m1-ou-u45', 1.2, 'Goals', 'Under 4.5 Goals'),
+      // Under 4.5 is barred as a cover by the longshot policy; Over 2.5 is
+      // the safer Goals cover this board would still recommend — and it
+      // wins on both final scores used below.
+      makeMarket('m1-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
     ],
   });
   const lost = makeFixture({
@@ -43,7 +46,7 @@ test('pick records settle archived picks from their frozen prices and final scor
       makeMarket('m2-1x2-h', 2.0, '1X2', 'Gamma Win'),
       makeMarket('m2-1x2-a', 4.0, '1X2', 'Delta Win'),
       makeMarket('m2-ou-15', 1.5, 'Goals', 'Over 1.5 Goals'),
-      makeMarket('m2-ou-u45', 1.2, 'Goals', 'Under 4.5 Goals'),
+      makeMarket('m2-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
     ],
   });
 

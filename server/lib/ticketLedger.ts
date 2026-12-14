@@ -31,6 +31,7 @@ import {
 import { STRATEGY_LABELS } from '../../src/utils/strategy.ts';
 import { confidencePasses } from '../../src/framework/qualification.ts';
 import { guardTicket, MAX_RECOMMENDED_LEGS } from '../../src/utils/ticketGuard.ts';
+import { hasTicketFairProbability } from '../../src/utils/marketPolicy.ts';
 import { TICKET_SHAPES } from '../../src/utils/ticketShapes.ts';
 import { readArchivedSlate } from './slateArchive.ts';
 
@@ -193,6 +194,7 @@ function asLedgerLegs(
     priceQuality: fixturesById.has(leg.fixtureId)
       ? inferPriceQuality(fixturesById.get(leg.fixtureId) as Fixture)
       : 'unknown',
+    placedPricedAt: fixturesById.get(leg.fixtureId)?.pricedAt,
   }));
 }
 
@@ -201,8 +203,10 @@ function asLedgerLegs(
  * attached at build time. Recorded so the unfiltered ledger can later be
  * filtered to "what the gates would have allowed" without re-running them.
  */
-function ticketGates(legs: LedgerLeg[]): LedgerTicketGates {
+export function ticketGates(legs: LedgerLeg[]): LedgerTicketGates {
   const assessed = legs.length > 0 && legs.every((leg) => leg.framework != null);
+  const qualified =
+    legs.length > 0 && legs.every((leg) => leg.framework?.status === 'QUALIFIED');
   const legCap = legs.length <= MAX_RECOMMENDED_LEGS;
   // Unknown never counts as passing: a leg without a value assessment (or
   // without an assessment at all) makes the value gate false, not vacuously
@@ -215,14 +219,56 @@ function ticketGates(legs: LedgerLeg[]): LedgerTicketGates {
   const confidence = legs.every((leg) =>
     confidencePasses(leg.framework?.confidence ?? 'Insufficient evidence')
   );
+  const fairProbability =
+    legs.length > 0 &&
+    legs.every((leg) => hasTicketFairProbability(leg.fairProbability));
   return {
     assessed,
+    qualified,
+    fairProbability,
     legCap,
     value,
     stressEv,
     confidence,
-    pass: assessed && legCap && value && stressEv && confidence,
+    pass:
+      assessed &&
+      qualified &&
+      fairProbability &&
+      legCap &&
+      value &&
+      stressEv &&
+      confidence,
   };
+}
+
+/**
+ * Adds current gate verdicts to legacy tickets without changing their bets,
+ * prices or outcomes. Existing current-version verdicts are left untouched.
+ */
+export function backfillTicketGateVerdicts(ledger: LedgerFile): number {
+  let updated = 0;
+  for (const ticket of ledger.tickets) {
+    if (ticket.gates?.qualified !== undefined && ticket.gates.fairProbability !== undefined) {
+      continue;
+    }
+    ticket.gates = ticketGates(ticket.legs);
+    updated += 1;
+  }
+  return updated;
+}
+
+/** Durable backfill entry point; skips the write when every ticket is current. */
+export async function backfillLedgerGateVerdicts(): Promise<{
+  updated: number;
+  total: number;
+}> {
+  return withLedgerIfChanged((ledger) => {
+    const updated = backfillTicketGateVerdicts(ledger);
+    return {
+      changed: updated > 0,
+      result: { updated, total: ledger.tickets.length },
+    };
+  });
 }
 
 function makeTicket(
@@ -320,10 +366,7 @@ function addShadowTickets(
         eligible,
         Number.POSITIVE_INFINITY,
         strategy,
-        budget,
-        // Measurement continues even when the framework qualifies nothing
-        // (λ=0): the recorded ticket's `gates` field documents the refusal.
-        { shadowMeasurement: true }
+        budget
       );
       // A partial ticket would duplicate the next-smaller budget and muddy
       // the leg-count comparison, so only exact budgets are recorded.
@@ -344,8 +387,7 @@ function addShadowTickets(
       eligible,
       shape.targetOdds,
       shape.strategy,
-      shape.maxLegs,
-      { shadowMeasurement: true }
+      shape.maxLegs
     );
     if (legs.length === 0) continue;
     drafts.push({
@@ -510,7 +552,6 @@ function applyClosingPrices(
   nowMs: number
 ): number {
   const byId = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
-  const nowIso = new Date(nowMs).toISOString();
   let updated = 0;
 
   for (const ticket of ledger.tickets) {
@@ -531,15 +572,30 @@ function applyClosingPrices(
         continue;
       }
       if (inferPriceQuality(fixture) !== 'prematch') continue;
+      const quoteMs = fixture.pricedAt ? Date.parse(fixture.pricedAt) : Number.NaN;
+      if (!Number.isFinite(quoteMs)) continue;
+      if (fixture.kickoffTimestamp !== undefined && quoteMs >= fixture.kickoffTimestamp) {
+        continue;
+      }
+      // The quote must be newer than the placed capture. Legacy legs have no
+      // placedPricedAt, so ticket.createdAt is their conservative observation
+      // cutoff; it is never written back as a fabricated placed-price time.
+      const placedMs = leg.placedPricedAt
+        ? Date.parse(leg.placedPricedAt)
+        : Number.NaN;
+      const referenceMs = Number.isFinite(placedMs)
+        ? placedMs
+        : Date.parse(ticket.createdAt);
+      if (Number.isFinite(referenceMs) && quoteMs <= referenceMs) continue;
 
-      const market = fixture.markets.find(
+      const market = (fixture.allMarkets ?? fixture.markets).find(
         (candidate) => candidate.id === leg.marketId
       );
       if (!market) continue;
 
-      if (leg.closingOdds !== market.odds) {
+      if (leg.closingOdds !== market.odds || leg.closingPricedAt !== fixture.pricedAt) {
         leg.closingOdds = market.odds;
-        leg.closingPricedAt = nowIso;
+        leg.closingPricedAt = fixture.pricedAt;
         changed = true;
       }
     }

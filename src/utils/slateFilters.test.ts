@@ -249,7 +249,7 @@ const coveredFixture = (id: string) =>
         fairProbability: 45,
       },
       {
-        ...makeMarket(`${id}-ou-u45`, 1.2, 'Goals', 'Under 4.5 Goals'),
+        ...makeMarket(`${id}-ou-u25`, 1.2, 'Goals', 'Under 2.5 Goals'),
         fairProbability: 75,
       },
     ],

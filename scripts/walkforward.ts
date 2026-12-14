@@ -32,6 +32,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_FRAMEWORK_CONFIG } from '../src/framework/config.ts';
+import {
+  calibratePlattProbability,
+  fitPlattCalibration,
+  type PlattCalibrationFit,
+} from '../src/framework/calibration.ts';
 import { clusterRoiCi } from '../server/lib/roiPromotion.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -124,6 +129,98 @@ function loadRows(): Row[] {
 const pUsed = (row: Row, lambda: number): number =>
   (1 - lambda) * row.pFair + lambda * row.pModel;
 
+const marketFamily = (selectionKey: string): string => selectionKey.split('-')[0];
+const MIN_CALIBRATION_ROWS = 100;
+
+type Calibrators = Map<string, PlattCalibrationFit>;
+
+/** Fits one Platt map per market family, using only the supplied past rows. */
+function fitCalibrators(rows: Row[]): Calibrators {
+  const fits: Calibrators = new Map();
+  const families = new Set(rows.map((row) => marketFamily(row.market)));
+  for (const family of families) {
+    const familyRows = rows.filter((row) => marketFamily(row.market) === family);
+    if (familyRows.length < MIN_CALIBRATION_ROWS) continue;
+    const fit = fitPlattCalibration(
+      familyRows.map((row) => ({ probability: row.pModel, outcome: row.outcome }))
+    );
+    if (fit && fit.slope >= 0) fits.set(family, fit);
+  }
+  return fits;
+}
+
+function pCalibrated(row: Row, fits: Calibrators): number {
+  const fit = fits.get(marketFamily(row.market));
+  return fit ? calibratePlattProbability(row.pModel, fit) : row.pFair;
+}
+
+function pUsedCalibrated(row: Row, lambda: number, fits: Calibrators): number {
+  return (1 - lambda) * row.pFair + lambda * pCalibrated(row, fits);
+}
+
+/**
+ * Tunes lambda on the latest quarter of the training matchdays, with the
+ * calibrator fitted only on the earlier three quarters. This inner temporal
+ * split prevents lambda from being chosen on the calibrator's own outcomes.
+ */
+function chooseCalibratedLambda(train: Row[]): number {
+  const dates = [...new Set(train.map((row) => row.dateIso))].sort();
+  if (dates.length < 4) return 0;
+  const split = Math.max(1, Math.floor(dates.length * 0.75));
+  const fitDates = new Set(dates.slice(0, split));
+  const tuneDates = new Set(dates.slice(split));
+  const fits = fitCalibrators(train.filter((row) => fitDates.has(row.dateIso)));
+  const tune = train.filter((row) => tuneDates.has(row.dateIso));
+  if (fits.size === 0 || tune.length === 0) return 0;
+
+  let best = 0;
+  let bestBrier = Number.POSITIVE_INFINITY;
+  for (const lambda of LAMBDA_GRID) {
+    const score = brier(tune, (row) => pUsedCalibrated(row, lambda, fits));
+    if (score < bestBrier - 1e-12) {
+      bestBrier = score;
+      best = lambda;
+    }
+  }
+  return best;
+}
+
+function gatedCalibrated(rows: Row[], lambda: number, fits: Calibrators): Row[] {
+  return rows.filter((row) => {
+    const used = pUsedCalibrated(row, lambda, fits);
+    const edgeUsed = used - row.pFair;
+    const ev = used * row.odds - 1;
+    const pStress = used - cfg.stressShrinkage * (used - row.pFair);
+    const evStress = pStress * row.odds - 1;
+    return (
+      row.odds >= cfg.minOdds &&
+      edgeUsed >= cfg.minEdge &&
+      ev > 0 &&
+      evStress > 0
+    );
+  });
+}
+
+function roiSummaryCalibrated(
+  rows: Row[],
+  lambda: number,
+  fits: Calibrators
+): RoiSummary {
+  if (rows.length === 0) {
+    return { n: 0, wins: 0, roi: null, ci: [0, 0], meanClaimedEv: null };
+  }
+  const wins = rows.reduce((sum, row) => sum + row.outcome, 0);
+  const roi = rows.reduce((sum, row) => sum + (row.outcome ? row.odds : 0), 0) / rows.length - 1;
+  const ci = clusterRoiCi(
+    rows.map((row) => ({ dateIso: row.dateIso, odds: row.odds, won: row.outcome === 1 })),
+    2000
+  );
+  const meanClaimedEv =
+    rows.reduce((sum, row) => sum + (pUsedCalibrated(row, lambda, fits) * row.odds - 1), 0) /
+    rows.length;
+  return { n: rows.length, wins, roi, ci, meanClaimedEv };
+}
+
 const brier = (rows: Row[], p: (row: Row) => number): number =>
   rows.length === 0
     ? Number.NaN
@@ -214,8 +311,16 @@ function main(): void {
     validBrierUsed: number;
     gatedStar: RoiSummary;
     gatedOne: RoiSummary;
+    calibratedLambdaStar: number;
+    validBrierCalibrated: number;
+    validBrierCalibratedUsed: number;
+    gatedCalibratedStar: RoiSummary;
   }
   const folds: Fold[] = [];
+  const calibratedArtifacts = new Map<
+    string,
+    { lambda: number; fits: Calibrators }
+  >();
 
   for (let k = MIN_TRAIN; k < dates.length; k++) {
     const trainDates = new Set(dates.slice(0, k));
@@ -225,6 +330,9 @@ function main(): void {
     if (train.length === 0 || valid.length === 0) continue;
 
     const lambdaStar = chooseLambda(train);
+    const calibratedLambdaStar = chooseCalibratedLambda(train);
+    const fits = fitCalibrators(train);
+    calibratedArtifacts.set(validDate, { lambda: calibratedLambdaStar, fits });
     folds.push({
       validDate,
       trainRows: train.length,
@@ -236,6 +344,16 @@ function main(): void {
       validBrierUsed: brier(valid, (row) => pUsed(row, lambdaStar)),
       gatedStar: roiSummary(gated(valid, lambdaStar), lambdaStar),
       gatedOne: roiSummary(gated(valid, 1), 1),
+      calibratedLambdaStar,
+      validBrierCalibrated: brier(valid, (row) => pCalibrated(row, fits)),
+      validBrierCalibratedUsed: brier(valid, (row) =>
+        pUsedCalibrated(row, calibratedLambdaStar, fits)
+      ),
+      gatedCalibratedStar: roiSummaryCalibrated(
+        gatedCalibrated(valid, calibratedLambdaStar, fits),
+        calibratedLambdaStar,
+        fits
+      ),
     });
   }
 
@@ -255,12 +373,28 @@ function main(): void {
     );
   }
 
+  console.log('\n---- Platt per market family, inner-fold λ (validation matchday) ----');
+  console.log('date        λcal*  Brier calibrated / calibrated used   gated n= ROI');
+  for (const fold of folds) {
+    const star = fold.gatedCalibratedStar;
+    console.log(
+      `${fold.validDate}  ${fold.calibratedLambdaStar.toFixed(2)}   ` +
+      `${fold.validBrierCalibrated.toFixed(4)} / ${fold.validBrierCalibratedUsed.toFixed(4)}` +
+      `${String(star.n).padStart(12)}  ${signed(star.roi).padStart(8)}`
+    );
+  }
+
   // Aggregate validation rows (each matchday validated exactly once).
   const validatedDates = new Set(folds.map((fold) => fold.validDate));
   const validRows = rows.filter((row) => validatedDates.has(row.dateIso));
   const lambdaWins = new Map<number, number>();
+  const calibratedLambdaWins = new Map<number, number>();
   for (const fold of folds) {
     lambdaWins.set(fold.lambdaStar, (lambdaWins.get(fold.lambdaStar) ?? 0) + 1);
+    calibratedLambdaWins.set(
+      fold.calibratedLambdaStar,
+      (calibratedLambdaWins.get(fold.calibratedLambdaStar) ?? 0) + 1
+    );
   }
 
   const starPicks = folds.flatMap((fold) => {
@@ -273,6 +407,41 @@ function main(): void {
     )
   );
   const onePicks = gated(validRows, 1);
+  const calibratedStarEntries = folds.flatMap((fold) => {
+    const artifact = calibratedArtifacts.get(fold.validDate);
+    if (!artifact) return [];
+    return gatedCalibrated(
+      validRows.filter((row) => row.dateIso === fold.validDate),
+      artifact.lambda,
+      artifact.fits
+    ).map((row) => ({ row, ...artifact }));
+  });
+  const calibratedStarSummary = (() => {
+    if (calibratedStarEntries.length === 0) {
+      return { n: 0, wins: 0, roi: null, ci: [0, 0] as [number, number], meanClaimedEv: null };
+    }
+    const wins = calibratedStarEntries.reduce((sum, entry) => sum + entry.row.outcome, 0);
+    const roi =
+      calibratedStarEntries.reduce(
+        (sum, entry) => sum + (entry.row.outcome ? entry.row.odds : 0),
+        0
+      ) / calibratedStarEntries.length - 1;
+    const ci = clusterRoiCi(
+      calibratedStarEntries.map((entry) => ({
+        dateIso: entry.row.dateIso,
+        odds: entry.row.odds,
+        won: entry.row.outcome === 1,
+      })),
+      2000
+    );
+    const meanClaimedEv =
+      calibratedStarEntries.reduce(
+        (sum, entry) =>
+          sum + (pUsedCalibrated(entry.row, entry.lambda, entry.fits) * entry.row.odds - 1),
+        0
+      ) / calibratedStarEntries.length;
+    return { n: calibratedStarEntries.length, wins, roi, ci, meanClaimedEv };
+  })();
 
   console.log('\n---- aggregate over all validated matchdays ----');
   console.log(`validation rows: ${validRows.length} across ${validatedDates.size} matchdays`);
@@ -284,9 +453,25 @@ function main(): void {
       return pUsed(row, fold?.lambdaStar ?? 0);
     }).toFixed(4)}`
   );
+  const calibratedBrier = brier(validRows, (row) => {
+    const artifact = calibratedArtifacts.get(row.dateIso);
+    return artifact ? pCalibrated(row, artifact.fits) : row.pFair;
+  });
+  const calibratedUsedBrier = brier(validRows, (row) => {
+    const artifact = calibratedArtifacts.get(row.dateIso);
+    return artifact
+      ? pUsedCalibrated(row, artifact.lambda, artifact.fits)
+      : row.pFair;
+  });
+  console.log(`Brier  pCalibrated (fold): ${calibratedBrier.toFixed(4)}`);
+  console.log(`Brier  pUsed (fold λcal*): ${calibratedUsedBrier.toFixed(4)}`);
 
   console.log('\nλ* chosen per fold:');
   for (const [lambda, count] of [...lambdaWins].sort((a, b) => a[0] - b[0])) {
+    console.log(`  λ=${lambda.toFixed(2)}: ${count}/${folds.length} folds`);
+  }
+  console.log('\nλcal* chosen per fold (Platt, inner temporal split):');
+  for (const [lambda, count] of [...calibratedLambdaWins].sort((a, b) => a[0] - b[0])) {
     console.log(`  λ=${lambda.toFixed(2)}: ${count}/${folds.length} folds`);
   }
 
@@ -320,6 +505,7 @@ function main(): void {
   }
   printPicks('gated picks under fold λ* ', starSummary);
   printPicks('gated picks under λ=1 (old)', roiSummary(onePicks, 1));
+  printPicks('gated picks under fold λcal*', calibratedStarSummary);
   console.log('gated picks under λ=0 (current default): by construction edgeUsed = 0, so none');
 
   console.log('\n---- verdict ----');
@@ -354,6 +540,29 @@ function main(): void {
       `Gated λ* picks: n=${starSummary.n}, clustered CI crosses zero — not enough evidence to raise λ.`
     );
   }
+  if (calibratedUsedBrier >= fairBrier) {
+    console.log(
+      `Platt calibration does not beat the book out of sample ` +
+      `(calibrated Brier ${calibratedBrier.toFixed(4)}, blended ${calibratedUsedBrier.toFixed(4)}, ` +
+      `book ${fairBrier.toFixed(4)}). Keep λ=0.`
+    );
+  } else if (calibratedStarSummary.n === 0) {
+    console.log(
+      `Platt + inner-fold blending improves Brier (${calibratedUsedBrier.toFixed(4)} vs ` +
+      `${fairBrier.toFixed(4)}) but produces no gated picks. Keep λ=0 pending more evidence.`
+    );
+  } else if (calibratedStarSummary.ci[0] > 0) {
+    console.log(
+      `Platt + inner-fold blending beats the book and its gated picks have a positive ` +
+      `clustered CI: candidate for an explicit, versioned λ promotion.`
+    );
+  } else {
+    console.log(
+      `Platt + inner-fold blending beats the book on Brier, but gated-pick ROI ` +
+      `(${signed(calibratedStarSummary.roi)}, CI ${calibratedStarSummary.ci[0].toFixed(1)}..` +
+      `${calibratedStarSummary.ci[1].toFixed(1)}) does not clear zero. Keep λ=0.`
+    );
+  }
 
   if (JSON_INDEX >= 0 && args[JSON_INDEX + 1]) {
     const out = {
@@ -366,9 +575,13 @@ function main(): void {
         validRows: validRows.length,
         brierFair: fairBrier,
         brierModel: modelBrier,
+        brierCalibrated: calibratedBrier,
+        brierCalibratedUsed: calibratedUsedBrier,
         lambdaWinCounts: Object.fromEntries(lambdaWins),
+        calibratedLambdaWinCounts: Object.fromEntries(calibratedLambdaWins),
         gatedStar: starSummary,
         gatedLambdaOne: roiSummary(onePicks, 1),
+        gatedCalibratedStar: calibratedStarSummary,
       },
     };
     fs.writeFileSync(args[JSON_INDEX + 1], JSON.stringify(out, null, 2));

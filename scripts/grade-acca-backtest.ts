@@ -316,7 +316,9 @@ for (const strategy of STRATEGIES) {
           status: 'Scheduled' as const,
           awaitingResult: false,
         }));
-        const built = buildRecommendedAcca(replay, 1000, strategy, legs);
+        const built = buildRecommendedAcca(replay, 1000, strategy, legs, {
+          allowUnassessedReplay: true,
+        });
         if (built.length === 0) continue;
         const settlement = evaluateTicketSettlement(
           built,

@@ -18,6 +18,7 @@ import {
 } from '../server/lib/slateArchive.ts';
 import { clusterRoiCi, fixtureClusterRoiCi } from '../server/lib/roiPromotion.ts';
 import { readLedger } from '../server/lib/ticketLedger.ts';
+import { computeSelectionClv } from '../server/lib/selectionClv.ts';
 
 /**
  * Strict performance report for the next major review.
@@ -279,6 +280,8 @@ interface SampleAccounting {
   archivedFixtures: number;
   finishedScored: number;
   duplicates: number;
+  /** Finished schedule/result-only rows: no book was returned, so no pricedAt exists. */
+  unpriced: number;
   strictPrematch: number;
   liveLabel: number;
   missingTimestamps: number;
@@ -291,6 +294,7 @@ async function scan(): Promise<{
   bySelection: Map<string, ReportRow>;
   cards: Map<string, ReportRow>;
   cells: Map<string, ReportRow>;
+  fixturesById: Map<string, Fixture>;
   clv: { covered: number; total: number; sum: number; positive: number };
 }> {
   const dates = (await listArchivedSlateDates()).sort();
@@ -299,6 +303,7 @@ async function scan(): Promise<{
     archivedFixtures: 0,
     finishedScored: 0,
     duplicates: 0,
+    unpriced: 0,
     strictPrematch: 0,
     liveLabel: 0,
     missingTimestamps: 0,
@@ -308,6 +313,7 @@ async function scan(): Promise<{
   const bySelection = new Map<string, ReportRow>();
   const cards = new Map<string, ReportRow>();
   const cells = new Map<string, ReportRow>();
+  const fixturesById = new Map<string, Fixture>();
   const clv = { covered: 0, total: 0, sum: 0, positive: 0 };
   const seenFixtureIds = new Set<string>();
 
@@ -325,6 +331,10 @@ async function scan(): Promise<{
     if (!slate) continue;
 
     for (const fixture of slate.fixtures) {
+      const previous = fixturesById.get(fixture.id);
+      if (!previous || (previous.status !== 'Finished' && fixture.status === 'Finished')) {
+        fixturesById.set(fixture.id, fixture);
+      }
       accounting.archivedFixtures += 1;
       const home = fixture.score?.home;
       const away = fixture.score?.away;
@@ -336,6 +346,13 @@ async function scan(): Promise<{
         continue;
       }
       accounting.finishedScored += 1;
+      // Schedule/result-only fixtures never had a price to timestamp. Skip
+      // them before deduplication so they neither inflate "missing timestamps"
+      // nor block a later genuinely priced copy of the same fixture.
+      if (!(fixture.allMarkets ?? fixture.markets).some(isPriced)) {
+        accounting.unpriced += 1;
+        continue;
+      }
       if (seenFixtureIds.has(fixture.id)) {
         accounting.duplicates += 1;
         continue;
@@ -414,7 +431,7 @@ async function scan(): Promise<{
     }
   }
 
-  return { accounting, byType, bySelection, cards, cells, clv };
+  return { accounting, byType, bySelection, cards, cells, fixturesById, clv };
 }
 
 function ticketSignature(ticket: LedgerTicket): string {
@@ -427,7 +444,7 @@ function ticketSignature(ticket: LedgerTicket): string {
   ].join('#');
 }
 
-async function ledgerSection(): Promise<void> {
+async function ledgerSection(fixturesById: Map<string, Fixture>): Promise<void> {
   const ledger = await readLedger();
   const tickets = [...ledger.tickets].sort((a, b) => a.dateIso.localeCompare(b.dateIso));
 
@@ -548,10 +565,28 @@ async function ledgerSection(): Promise<void> {
   };
   line('raw', raw, 0);
   line('deduplicated', clean, duplicates);
+
+  const selection = computeSelectionClv(ledger, fixturesById);
+  console.log('');
+  console.log('LEDGER-BACKED SELECTION CLV - exact placed and closing quote timestamps');
+  if (selection.covered === 0) {
+    console.log(
+      `  0/${selection.total} decided prematch legs have both exact quotes; legacy legs without placedPricedAt stay unknown`
+    );
+  } else {
+    console.log(
+      `  ${selection.covered}/${selection.total} legs covered, avg CLV ${(selection.sumPct / selection.covered).toFixed(2)}%, ${selection.positive}/${selection.covered} positive`
+    );
+    for (const row of selection.bySelection.filter((entry) => entry.covered > 0).slice(0, 15)) {
+      console.log(
+        `  ${row.label.padEnd(28)} ${String(row.covered).padStart(4)}/${String(row.total).padEnd(4)} avg ${(row.sumPct / row.covered).toFixed(2).padStart(7)}%  positive ${row.positive}/${row.covered}`
+      );
+    }
+  }
 }
 
 async function main(): Promise<void> {
-  const { accounting, byType, bySelection, cards, cells, clv } = await scan();
+  const { accounting, byType, bySelection, cards, cells, fixturesById, clv } = await scan();
 
   console.log('PERFORMANCE REPORT - exact prematch timestamps, deduplicated, fixture-clustered');
   console.log(`strategy             : ${STRATEGY}`);
@@ -565,6 +600,7 @@ async function main(): Promise<void> {
   console.log(`  archived fixture records : ${accounting.archivedFixtures}`);
   console.log(`  finished with a score    : ${accounting.finishedScored}`);
   console.log(`  duplicate records removed: ${accounting.duplicates}`);
+  console.log(`  unpriced fixtures skipped : ${accounting.unpriced}`);
   console.log(`  strict prematch fixtures : ${accounting.strictPrematch}`);
   console.log(
     `  excluded, not verifiable : live label ${accounting.liveLabel}, missing timestamps ${accounting.missingTimestamps}, captured at/after kickoff ${accounting.capturedAtOrAfterKickoff}`
@@ -624,7 +660,7 @@ async function main(): Promise<void> {
   }
 
   console.log('');
-  console.log('CLOSING-LINE VALUE');
+  console.log('ARCHIVE PRICE-BLOCK CLV (expected to be sparse; use ledger-backed CLV below)');
   console.log(
     `  selection level : ${clv.covered}/${clv.total} settled picks have an exact closing quote${
       clv.covered > 0
@@ -633,7 +669,7 @@ async function main(): Promise<void> {
     }`
   );
 
-  await ledgerSection();
+  await ledgerSection(fixturesById);
 }
 
 main().catch((error) => {

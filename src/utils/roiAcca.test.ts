@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { Fixture } from '../types/fixtures.ts';
+import type { Fixture, MarketOption } from '../types/fixtures.ts';
 import type { FeaturedPickSource, RoiRegistryEntry } from '../types/analytics.ts';
 import {
   buildRoiAcca,
@@ -42,6 +42,37 @@ function entry(
   };
 }
 
+function eligibleMarket(market: MarketOption): MarketOption {
+  return {
+    ...market,
+    fairProbability: 75,
+    framework: {
+      marketId: market.id,
+      selectionKey: market.id.includes('dnb') ? 'DNB-1' : '1X2-H',
+      status: 'QUALIFIED',
+      reasonCodes: [],
+      pModel: 0.75,
+      pFair: 0.75,
+      pUsed: 0.75,
+      edge: 0,
+      relativeEdge: 0,
+      ev: 0.1,
+      evStress: 0.1,
+      pStress: 0.75,
+      fairOdds: 1 / 0.75,
+      confidence: 'Low',
+      confidenceDowngrades: [],
+      flags: [],
+      marketContext: null,
+      oddsAgeSeconds: 60,
+      marketComplete: true,
+      benchmarkBook: 'Bet365',
+      executionBook: 'Bet365',
+      value: null,
+    },
+  };
+}
+
 function homeFixture(id: string, odds = 1.35): Fixture {
   return makeFixture({
     id,
@@ -51,14 +82,14 @@ function homeFixture(id: string, odds = 1.35): Fixture {
     score: { home: null, away: null },
     kickoffTimestamp: Date.UTC(2026, 10, 20, 16),
     recommendedPickId: `${id}-1x2-h`,
-    markets: [makeMarket(`${id}-1x2-h`, odds, '1X2', 'Home FC Win')],
+    markets: [eligibleMarket(makeMarket(`${id}-1x2-h`, odds, '1X2', 'Home FC Win'))],
   });
 }
 
 const later = Date.UTC(2026, 10, 20, 10);
 
-test('uses only promoted pairs and reaches a 5.00 target without padding', () => {
-  const fixtures = Array.from({ length: 6 }, (_, i) => homeFixture(`f${i}`));
+test('uses only promoted pairs and reaches a 5.00 target within the three-leg cap', () => {
+  const fixtures = Array.from({ length: 6 }, (_, i) => homeFixture(`f${i}`, 1.75));
   const registry = [entry('angle', '1X2-H')];
 
   const built = buildRoiAcca(fixtures, registry, 'balanced', {
@@ -67,10 +98,10 @@ test('uses only promoted pairs and reaches a 5.00 target without padding', () =>
     nowMs: later,
   });
 
-  assert.equal(built.legs.length, 6);
+  assert.equal(built.legs.length, 3);
   assert.equal(built.targetReached, true);
   assert.ok(built.totalOdds >= 5);
-  assert.equal(new Set(built.legs.map((leg) => leg.fixtureId)).size, 6);
+  assert.equal(new Set(built.legs.map((leg) => leg.fixtureId)).size, 3);
   assert.ok(built.legs.every((leg) => leg.marketId.endsWith('-1x2-h')));
 });
 
@@ -84,8 +115,11 @@ test('never combines two selections from one fixture', () => {
     kickoffTimestamp: Date.UTC(2026, 10, 20, 16),
     recommendedPickId: 'multi-1x2-h',
     markets: [
-      makeMarket('multi-1x2-h', 1.35, '1X2', 'Home FC Win'),
-      makeMarket('multi-ou-25', 1.25, 'Goals', 'Over 2.5 Goals'),
+      eligibleMarket(makeMarket('multi-1x2-h', 1.35, '1X2', 'Home FC Win')),
+      {
+        ...eligibleMarket(makeMarket('multi-ou-25', 1.25, 'Goals', 'Over 2.5 Goals')),
+        fairProbability: 80,
+      },
     ],
   });
   const registry = [entry('angle', '1X2-H'), entry('cover', 'GOALS-O2.5')];
@@ -114,8 +148,8 @@ test('rejects opposite DNB sides from the same match', () => {
     modelAdvice: 'Away Win',
     analystNoteMarketId: 'dnb-dnb-a',
     markets: [
-      makeMarket('dnb-dnb-h', 1.5, 'Draw No Bet', '1 (DNB)'),
-      makeMarket('dnb-dnb-a', 2.1, 'Draw No Bet', '2 (DNB)'),
+      eligibleMarket(makeMarket('dnb-dnb-h', 1.5, 'Draw No Bet', '1 (DNB)')),
+      eligibleMarket(makeMarket('dnb-dnb-a', 2.1, 'Draw No Bet', '2 (DNB)')),
     ],
   });
   const registry = [entry('angle', 'DNB-1'), entry('note', 'DNB-2')];

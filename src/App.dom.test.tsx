@@ -94,7 +94,38 @@ function boardFixture(id: string, homeTeam: string, awayTeam: string): Fixture {
     // Far enough out that the live-result sweep never picks these up.
     kickoffTimestamp: Date.now() + 6 * 60 * 60 * 1000,
     recommendedPickId: `${id}-1x2`,
-    markets: [makeMarket(`${id}-1x2`, 1.9, '1X2', `${homeTeam} to win`)],
+    // The live board ships de-vigged probabilities and framework decisions on
+    // every priced market; without them the ticket builder admits nothing and
+    // there is no saveable slip.
+    markets: [
+      {
+        ...makeMarket(`${id}-1x2`, 1.9, '1X2', `${homeTeam} to win`),
+        fairProbability: 75,
+        framework: {
+          marketId: `${id}-1x2`,
+          selectionKey: '1X2-H',
+          status: 'QUALIFIED',
+          reasonCodes: [],
+          pModel: 0.75,
+          pFair: 0.75,
+          edge: 0.05,
+          relativeEdge: 0.07,
+          ev: 0.1,
+          evStress: 0.08,
+          pStress: 0.72,
+          fairOdds: 1.33,
+          confidence: 'Medium',
+          confidenceDowngrades: [],
+          flags: [],
+          marketContext: null,
+          oddsAgeSeconds: 60,
+          marketComplete: true,
+          benchmarkBook: 'Test Feed',
+          executionBook: 'Test Feed',
+          value: null,
+        },
+      },
+    ],
   });
 }
 

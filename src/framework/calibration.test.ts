@@ -3,9 +3,11 @@ import { test } from 'node:test';
 
 import {
   brierScore,
+  calibratePlattProbability,
   calibrateProbability,
   expectedValue,
   fitCalibration,
+  fitPlattCalibration,
   logLoss,
   shrinkTowardBaseRate,
   type CalibrationPoint,
@@ -87,6 +89,57 @@ test('fitCalibration with constant probability collapses to the base rate', () =
   assert.equal(fit.slope, 0);
   assert.equal(fit.baseRate, 0.5);
   assert.equal(calibrateProbability(0.99, fit), 0.5);
+});
+
+test('Platt calibration shrinks an overconfident model and stays monotonic', () => {
+  const sample = points([
+    ...Array.from({ length: 60 }, () => [0.9, 1] as [number, 0 | 1]),
+    ...Array.from({ length: 40 }, () => [0.9, 0] as [number, 0 | 1]),
+    ...Array.from({ length: 30 }, () => [0.7, 1] as [number, 0 | 1]),
+    ...Array.from({ length: 70 }, () => [0.7, 0] as [number, 0 | 1]),
+  ]);
+  const fit = fitPlattCalibration(sample);
+  assert.ok(fit);
+  assert.equal(fit.n, 200);
+  assert.ok(fit.slope >= 0 && fit.slope < 1, `unexpected slope ${fit.slope}`);
+  assert.ok(calibratePlattProbability(0.9, fit) < 0.9);
+  assert.ok(calibratePlattProbability(0.7, fit) < 0.7);
+  assert.ok(
+    calibratePlattProbability(0.9, fit) > calibratePlattProbability(0.7, fit)
+  );
+});
+
+test('Platt calibration handles constant and perfectly separated samples', () => {
+  const constant = fitPlattCalibration(
+    points([
+      [0.5, 1],
+      [0.5, 0],
+      [0.5, 1],
+      [0.5, 0],
+    ])
+  );
+  assert.ok(constant);
+  assert.equal(constant.slope, 0);
+  assert.ok(Math.abs(calibratePlattProbability(0.99, constant) - 0.5) < 1e-6);
+
+  const separated = fitPlattCalibration(
+    points([
+      [0.1, 0],
+      [0.2, 0],
+      [0.8, 1],
+      [0.9, 1],
+    ])
+  );
+  assert.ok(separated);
+  assert.ok(Number.isFinite(separated.slope));
+  assert.ok(Number.isFinite(separated.intercept));
+  assert.ok(calibratePlattProbability(0.1, separated) < 0.1);
+  assert.ok(calibratePlattProbability(0.9, separated) > 0.9);
+});
+
+test('Platt calibration rejects insufficient evidence', () => {
+  assert.equal(fitPlattCalibration([]), null);
+  assert.equal(fitPlattCalibration(points([[0.8, 1]])), null);
 });
 
 test('brierScore and logLoss report the expected values', () => {

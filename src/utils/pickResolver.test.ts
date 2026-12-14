@@ -97,12 +97,12 @@ test('the angle card and the ticket resolve to the same market', () => {
   }
 });
 
-test('high-yield prefers the 2.10–3.40 band and rejects longshots', () => {
+test('rebuilt high-yield prefers the qualified short-price band and rejects longshots', () => {
   const fixture = makeFixture({
     id: 'hy',
     markets: [
-      makeMarket('hy-short', 1.4, '1X2', 'Short Win'),
-      makeMarket('hy-band', 2.5, '1X2', 'Band Win'),
+      makeMarket('hy-short', 1.2, '1X2', 'Short Win'),
+      makeMarket('hy-band', 1.4, '1X2', 'Band Win'),
       makeMarket('hy-long', 6.0, '1X2', 'Longshot Win'),
     ],
     // Even with the recommendation bonus, a 6.00 shot must not win.

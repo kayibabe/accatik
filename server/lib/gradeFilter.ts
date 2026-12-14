@@ -197,7 +197,9 @@ export async function computeGradeFilter(
       status: 'Scheduled' as const,
       awaitingResult: false,
     }));
-    const built = buildRecommendedAcca(replayFixtures, 1000, strategy, legs);
+    const built = buildRecommendedAcca(replayFixtures, 1000, strategy, legs, {
+      allowUnassessedReplay: true,
+    });
     if (built.length < 2) continue;
 
     const settlement = evaluateTicketSettlement(

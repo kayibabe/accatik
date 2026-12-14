@@ -7,7 +7,7 @@ import type {
   SettlementStatus,
 } from '../types/fixtures.ts';
 import { fmtMwk } from './format.ts';
-import { isTicketAllowed } from './marketPolicy.ts';
+import { isTicketMarketAllowed } from './marketPolicy.ts';
 import { resolveMarketSelection } from './marketSelection.ts';
 
 export function calculateTotalOdds(legs: AccaLeg[]): number {
@@ -408,14 +408,18 @@ export function buildLegsFromRefs(
     if (seenFixtures.has(ref.fixtureId)) continue;
     const fixture = fixtures.find((f) => f.id === ref.fixtureId);
     if (!fixture) continue;
-    const market =
-      fixture.markets.find((m) => m.id === ref.marketId) ??
+    const pool = fixture.allMarkets ?? fixture.markets;
+    const requested = pool.find((m) => m.id === ref.marketId);
+    // An exact full-ladder ref must never fall back to a different board bet.
+    // Only a stale/unknown ref uses the legacy board recommendation fallback.
+    const market = requested ??
       fixture.markets.find((m) => m.id === fixture.recommendedPickId) ??
       fixture.markets[0];
     if (!market) continue;
-    // Cached slates and AI-desk legs can still name a barred selection; the
-    // policy is enforced here so every leg-building path shares one gate.
-    if (!isTicketAllowed(market, fixture)) continue;
+    // Cached slates and AI-desk legs follow the same fair, selection and
+    // framework-qualified admission policy as every other new ticket leg.
+    if (!isTicketMarketAllowed(market, fixture)) continue;
+    if (market.framework?.status !== 'QUALIFIED') continue;
 
     seenFixtures.add(fixture.id);
     legs.push({
@@ -434,6 +438,7 @@ export function buildLegsFromRefs(
       fairProbability: market.fairProbability,
       rationale: market.rationale,
       bookmaker: market.bookmaker,
+      framework: market.framework,
       locked: false,
     });
   }

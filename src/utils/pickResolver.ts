@@ -45,14 +45,13 @@ export function scoreMarket(
   }
 
   if (strategy === 'high-yield') {
-    // "High-yield" used to climb to the longest price on the board (3.00+ in
-    // practice, and frequently 6.00+), which is precisely where the
-    // bookmaker margin compounds fastest. Prefer the 2.10–3.40 band and
-    // actively downgrade true longshots.
-    const inBand = market.odds >= 2.1 && market.odds <= 3.4;
-    const bandWeight = inBand ? 1.45 : market.odds > 4 ? 0.45 : 0.85;
+    // Rebuilt after the longshot-accident review: yield now means the highest
+    // price that still clears the qualified, >=70% fair-probability admission
+    // policy. The old 2.10–3.40 band and monster accumulators are not eligible.
+    const inBand = market.odds >= 1.3 && market.odds <= 1.5;
+    const bandWeight = inBand ? 1.3 : market.odds > 1.8 ? 0.5 : 0.85;
     return (
-      (bandWeight / (1 + Math.abs(market.odds - 2.75) * 0.25)) *
+      (bandWeight / (1 + Math.abs(market.odds - 1.4) * 0.25)) *
       isRecommended
     );
   }

@@ -298,7 +298,8 @@ function replayTicket(
     slate.replay,
     targetOdds,
     strategy,
-    maxLegs
+    maxLegs,
+    { allowUnassessedReplay: true }
   );
   if (legs.length === 0) return null;
   const settlement = evaluateTicketSettlement(legs, slate.fixtures, 1);

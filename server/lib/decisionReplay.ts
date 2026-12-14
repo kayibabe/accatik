@@ -53,6 +53,7 @@ function valueFromDecision(
     record.ev ?? record.pModel * record.odds - 1;
   return {
     pModel: record.pModel,
+    pModelCalibrated: record.pModelCalibrated ?? null,
     pFair: record.pFair,
     pUsed,
     edge,
@@ -81,6 +82,14 @@ export function assessmentFromDecision(
     status: record.status,
     reasonCodes: [...record.reasonCodes],
     pModel: record.pModel,
+    pModelCalibrated: record.pModelCalibrated ?? null,
+    calibrator: record.calibrationAlgorithm
+      ? {
+          algorithm: 'platt-logit-v1',
+          trainingCutoff: record.calibrationTrainingCutoff ?? '',
+          trainingRows: record.calibrationTrainingRows ?? 0,
+        }
+      : null,
     pFair: record.pFair,
     pUsed: record.pUsed ?? record.pModel,
     edge: record.edge,
