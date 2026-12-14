@@ -32,6 +32,9 @@ function settle(selectionKey, score) {
     case 'DC-HW': return h > a ? 'Win' : 'Loss';
     case 'DNB-H': return h > a ? 'Win' : h === a ? 'Void' : 'Loss';
     case 'DNB-A': return a > h ? 'Win' : h === a ? 'Void' : 'Loss';
+    // Canonical DNB selection keys (DNB-1 = home, DNB-2 = away).
+    case 'DNB-1': return h > a ? 'Win' : h === a ? 'Void' : 'Loss';
+    case 'DNB-2': return a > h ? 'Win' : h === a ? 'Void' : 'Loss';
     case 'GOALS-O1.5': return total >= 2 ? 'Win' : 'Loss';
     case 'GOALS-U1.5': return total <= 1 ? 'Win' : 'Loss';
     case 'GOALS-O2.5': return total >= 3 ? 'Win' : 'Loss';

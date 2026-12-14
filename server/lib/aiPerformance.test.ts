@@ -191,17 +191,17 @@ test('grades archived picks by model-score band with one row per fixture/market'
 
   const overall = row(report, 'overall');
   assert.equal(overall.hitRate, 66.7);
-  assert.equal(overall.profitUnits, 6);
-  assert.equal(overall.roiPct, 200);
+  assert.equal(overall.profitUnits, 4);
+  assert.equal(overall.roiPct, 133.3);
 
   const top = row(report, 'score-90');
   assert.equal(top.settled, 1);
-  assert.equal(top.profitUnits, 4);
-  assert.equal(top.roiPct, 400);
+  assert.equal(top.profitUnits, 3);
+  assert.equal(top.roiPct, 300);
 
   const middle = row(report, 'score-70');
   assert.equal(middle.settled, 1);
-  assert.equal(middle.profitUnits, 3);
+  assert.equal(middle.profitUnits, 2);
 
   const low = row(report, 'score-60');
   assert.equal(low.settled, 1);
@@ -216,7 +216,7 @@ test('model-version and date filters narrow the archived sample', async (t) => {
 
   const older = await computeAiPerformance({ modelVersion: 'v1' });
   assert.equal(older.sample.snapshots, 1);
-  assert.equal(row(older, 'overall').profitUnits, 4);
+  assert.equal(row(older, 'overall').profitUnits, 2);
 
   const empty = await computeAiPerformance({ fromDateIso: '2026-11-25' });
   assert.equal(empty.sample.dedupedPicks, 0);

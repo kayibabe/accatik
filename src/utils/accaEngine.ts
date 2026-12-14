@@ -42,9 +42,22 @@ function hasFrameworkDecision(fixture: Fixture): boolean {
   );
 }
 
+export interface BuildOptions {
+  /**
+   * Shadow-ledger measurement build. When the framework qualifies nothing —
+   * the λ=0 world, where every selection fails the value gates — the
+   * resolver's pick is still recorded and the ticket's `gates` field shows
+   * what the framework would have said about it. This keeps the ledger
+   * accruing measurement data while the recommendation surface stays
+   * blocked. Product and recommendation builds never set this.
+   */
+  shadowMeasurement?: boolean;
+}
+
 function bestMarketFor(
   fixture: Fixture,
-  strategy: AccaStrategy
+  strategy: AccaStrategy,
+  options: BuildOptions = {}
 ): { market: MarketOption; score: number } | null {
   // One market per fixture, chosen by the same resolver the board renders.
   const resolved = resolvePick(fixture, strategy);
@@ -63,7 +76,14 @@ function bestMarketFor(
       market.framework?.status === 'QUALIFIED' &&
       isTicketAllowed(market, fixture)
   );
-  if (qualified.length === 0) return null;
+  if (qualified.length === 0) {
+    // Nothing qualifies. Product builds stop here; measurement builds fall
+    // back to the resolver pick so the shadow ledger keeps accruing, with
+    // `gates` on the recorded ticket documenting the framework's refusal.
+    if (!options.shadowMeasurement) return null;
+    if (!resolved || !isTicketAllowed(resolved, fixture)) return null;
+    return { market: resolved, score: scoreMarket(fixture, resolved, strategy) };
+  }
 
   if (resolved?.framework?.status === 'QUALIFIED') {
     return { market: resolved, score: scoreMarket(fixture, resolved, strategy) };
@@ -118,7 +138,8 @@ export function completeAccaToTargetOdds(
   existingLegs: AccaLeg[],
   targetOdds: number,
   strategy: AccaStrategy,
-  maxLegs = MAX_ACCA_LEGS
+  maxLegs = MAX_ACCA_LEGS,
+  options: BuildOptions = {}
 ): AccaLeg[] {
   // Existing legs can come from a cached slate, a saved slip or a manual click
   // that predates the policy. Re-check them so a barred market cannot ride into
@@ -139,7 +160,7 @@ export function completeAccaToTargetOdds(
     .flatMap((pool) =>
       pool
         .map((fixture) => {
-          const best = bestMarketFor(fixture, strategy);
+          const best = bestMarketFor(fixture, strategy, options);
           if (!best) return null;
           return {
             fixture,
@@ -184,7 +205,8 @@ export function buildRecommendedAcca(
   fixtures: Fixture[],
   targetOdds: number,
   strategy: AccaStrategy,
-  maxLegs = MAX_ACCA_LEGS
+  maxLegs = MAX_ACCA_LEGS,
+  options: BuildOptions = {}
 ): AccaLeg[] {
-  return completeAccaToTargetOdds(fixtures, [], targetOdds, strategy, maxLegs);
+  return completeAccaToTargetOdds(fixtures, [], targetOdds, strategy, maxLegs, options);
 }

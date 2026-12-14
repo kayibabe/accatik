@@ -5,7 +5,10 @@ import type {
   PickRecordsResponse,
   SettlementStatus,
 } from '../../src/types/fixtures.ts';
-import { evaluateMarketSettlement } from '../../src/utils/accaMath.ts';
+import {
+  evaluateMarketSettlement,
+  marketSettlementMetrics,
+} from '../../src/utils/accaMath.ts';
 import { resolveFeaturedPick } from '../../src/utils/featuredPickSnapshot.ts';
 import { createTtlCache } from './cache.ts';
 import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
@@ -25,10 +28,12 @@ type Tally = Pick<PickRecordEntry, 'settled' | 'wins' | 'losses' | 'voids'>;
 const emptyTally = (): Tally => ({ settled: 0, wins: 0, losses: 0, voids: 0 });
 
 function record(tally: Tally, status: SettlementStatus): void {
-  tally.settled += 1;
-  if (status === 'Win') tally.wins += 1;
-  else if (status === 'Lost') tally.losses += 1;
-  else if (status === 'Void') tally.voids += 1;
+  const metrics = marketSettlementMetrics(status, 1);
+  if (metrics.settled === 0) return;
+  tally.settled += metrics.settled;
+  tally.wins += metrics.wins;
+  tally.losses += metrics.losses;
+  tally.voids += metrics.voids;
 }
 
 function toEntry(

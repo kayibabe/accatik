@@ -78,9 +78,11 @@ const FRAMEWORK_SORT_RANK: Record<string, number> = {
 
 const SETTLEMENT_SORT_RANK: Record<SettlementStatus, number> = {
   Win: 5,
+  'Half Win': 4.5,
   Live: 4,
   Pending: 3,
   Void: 2,
+  'Half Loss': 1.5,
   Lost: 1,
 };
 

@@ -11,6 +11,7 @@ import {
   applyRoiPromotion,
   clusterRoiCi,
   DEFAULT_ROI_PROMOTION_CONFIG,
+  fixtureClusterRoiCi,
   promotedWhitelist,
   registryKey,
   wilson,
@@ -102,6 +103,37 @@ test('Wilson and clustered ROI intervals are computed in percentage points', () 
   // A single matchday cannot be clustered, and an empty sample proves nothing.
   assert.deepEqual(clusterRoiCi(alwaysWins.slice(0, 3).map((row) => ({ ...row, dateIso: '2026-11-20' }))), [0, 0]);
   assert.deepEqual(clusterRoiCi([], 10), [0, 0]);
+});
+
+test('fixture clustering and fractional stakes drive the interval', () => {
+  // Whole-unit picks: the interval is the same flat ROI under any clustering.
+  const flat = Array.from({ length: 6 }, (_, i) => ({
+    fixtureId: `f${i}`,
+    odds: 2,
+    won: true,
+  }));
+  assert.deepEqual(fixtureClusterRoiCi(flat), [100, 100]);
+  // One fixture cannot be clustered either.
+  assert.deepEqual(fixtureClusterRoiCi(flat.slice(0, 1)), [0, 0]);
+
+  // Quarter-line halves carry half the stake and their own cash return.
+  const halves = Array.from({ length: 6 }, (_, i) => ({
+    fixtureId: `f${i}`,
+    odds: 2,
+    won: true,
+    stake: 0.5,
+    returned: 1,
+  }));
+  assert.deepEqual(fixtureClusterRoiCi(halves), [100, 100]);
+
+  // Two fixtures, one half-loss and one full win: resampling whole fixtures
+  // can only produce -100% (both half-losses), +33.3% (one of each) or
+  // +100% (both wins), so the 95% interval spans the extremes.
+  const mixed = [
+    { fixtureId: 'a', odds: 2, won: false, stake: 0.5, returned: 0 },
+    { fixtureId: 'b', odds: 2, won: true },
+  ];
+  assert.deepEqual(fixtureClusterRoiCi(mixed, 500), [-100, 100]);
 });
 
 test('a one-pick positive row is never promoted', () => {

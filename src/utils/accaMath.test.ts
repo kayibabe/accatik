@@ -9,6 +9,7 @@ import {
   evaluateTicketSettlement,
   getFixtureMatchResultSummary,
   getFixtureResultLabel,
+  marketSettlementMetrics,
 } from './accaMath.ts';
 import { makeFixture, makeLeg, makeMarket } from './testFactories.ts';
 
@@ -89,6 +90,69 @@ test('goal lines read the line out of the label', () => {
     evaluateMarketSettlement(twoGoals, makeMarket('f7-ou-u25', 2.0, 'Goals', 'Under 2.5 Goals')),
     'Win'
   );
+});
+
+test('integer Asian totals push on equality', () => {
+  const twoGoals = makeFixture({ id: 'asian-int', score: { home: 1, away: 1 } });
+
+  assert.equal(
+    evaluateMarketSettlement(twoGoals, makeMarket('asian-int-ou-20', 1.9, 'Goals', 'Over 2 Goals')),
+    'Void'
+  );
+  assert.equal(
+    evaluateMarketSettlement(twoGoals, makeMarket('asian-int-ou-u20', 1.9, 'Goals', 'Under 2 Goals')),
+    'Void'
+  );
+  assert.equal(
+    evaluateMarketSettlement(twoGoals, makeMarket('asian-int-ou-15', 1.9, 'Goals', 'Over 1.5 Goals')),
+    'Win'
+  );
+});
+
+test('quarter Asian totals return half-wins and half-losses on the middle score', () => {
+  const twoGoals = makeFixture({ id: 'asian-two', score: { home: 2, away: 0 } });
+  const threeGoals = makeFixture({ id: 'asian-three', score: { home: 2, away: 1 } });
+
+  assert.equal(
+    evaluateMarketSettlement(twoGoals, makeMarket('asian-two-ou-225', 2, 'Goals', 'Over 2.25 Goals')),
+    'Half Loss'
+  );
+  assert.equal(
+    evaluateMarketSettlement(twoGoals, makeMarket('asian-two-ou-u225', 2, 'Goals', 'Under 2.25 Goals')),
+    'Half Win'
+  );
+  assert.equal(
+    evaluateMarketSettlement(threeGoals, makeMarket('asian-three-ou-275', 2, 'Goals', 'Over 2.75 Goals')),
+    'Half Win'
+  );
+  assert.equal(
+    evaluateMarketSettlement(threeGoals, makeMarket('asian-three-ou-u275', 2, 'Goals', 'Under 2.75 Goals')),
+    'Half Loss'
+  );
+});
+
+test('half-line accounting excludes the pushed half from stake and returns', () => {
+  const halfWin = marketSettlementMetrics('Half Win', 2, 1);
+  assert.equal(halfWin.stake, 0.5);
+  assert.equal(halfWin.returns, 1);
+  assert.equal(halfWin.settledReturn, 1.5);
+  assert.equal(halfWin.netPnl, 0.5);
+  assert.equal(halfWin.wins, 0.5);
+  assert.equal(halfWin.voids, 0.5);
+
+  const halfLoss = marketSettlementMetrics('Half Loss', 2, 1);
+  assert.equal(halfLoss.stake, 0.5);
+  assert.equal(halfLoss.returns, 0);
+  assert.equal(halfLoss.settledReturn, 0.5);
+  assert.equal(halfLoss.netPnl, -0.5);
+  assert.equal(halfLoss.losses, 0.5);
+  assert.equal(halfLoss.voids, 0.5);
+
+  const push = marketSettlementMetrics('Void', 2, 1);
+  assert.equal(push.stake, 0);
+  assert.equal(push.returns, 0);
+  assert.equal(push.settledReturn, 1);
+  assert.equal(push.netPnl, 0);
 });
 
 test('BTTS needs both teams to score', () => {
@@ -184,6 +248,34 @@ test('an all-void ticket returns the stake', () => {
   const summary = evaluateTicketSettlement(legs, fixtures, 250);
   assert.equal(summary.status, 'Void');
   assert.equal(summary.settledReturn, 250);
+});
+
+test('quarter-line legs split ticket returns instead of zeroing the whole ticket', () => {
+  const halfLossFixtures = [
+    makeFixture({ id: 'q1', score: { home: 1, away: 1 } }),
+    makeFixture({ id: 'q2', score: { home: 2, away: 0 } }),
+  ];
+  const halfLossLegs = [
+    makeLeg('q1', 'q1-ou-225', 2, { marketType: 'Goals', marketLabel: 'Over 2.25 Goals' }),
+    makeLeg('q2', 'q2-1x2-h', 3, { marketLabel: 'Home FC Win' }),
+  ];
+  const halfLoss = evaluateTicketSettlement(halfLossLegs, halfLossFixtures, 100);
+  assert.equal(halfLoss.status, 'Win');
+  assert.equal(halfLoss.effectiveOdds, 1.5);
+  assert.equal(halfLoss.settledReturn, 150);
+
+  const halfWinFixtures = [
+    makeFixture({ id: 'q3', score: { home: 2, away: 1 } }),
+    makeFixture({ id: 'q4', score: { home: 2, away: 0 } }),
+  ];
+  const halfWinLegs = [
+    makeLeg('q3', 'q3-ou-275', 2, { marketType: 'Goals', marketLabel: 'Over 2.75 Goals' }),
+    makeLeg('q4', 'q4-1x2-h', 3, { marketLabel: 'Home FC Win' }),
+  ];
+  const halfWin = evaluateTicketSettlement(halfWinLegs, halfWinFixtures, 100);
+  assert.equal(halfWin.status, 'Win');
+  assert.equal(halfWin.effectiveOdds, 4.5);
+  assert.equal(halfWin.settledReturn, 450);
 });
 
 test('a live leg keeps the ticket live', () => {

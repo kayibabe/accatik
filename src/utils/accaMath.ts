@@ -8,6 +8,7 @@ import type {
 } from '../types/fixtures.ts';
 import { fmtMwk } from './format.ts';
 import { isTicketAllowed } from './marketPolicy.ts';
+import { resolveMarketSelection } from './marketSelection.ts';
 
 export function calculateTotalOdds(legs: AccaLeg[]): number {
   if (legs.length === 0) return 0;
@@ -35,6 +36,127 @@ export function calculatePotentialReturn(stake: number, totalOdds: number): numb
 export function formatMwk(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   return fmtMwk(safe);
+}
+
+export function isDecidedSettlement(
+  status: SettlementStatus
+): status is 'Win' | 'Half Win' | 'Lost' | 'Half Loss' | 'Void' {
+  return (
+    status === 'Win' ||
+    status === 'Half Win' ||
+    status === 'Lost' ||
+    status === 'Half Loss' ||
+    status === 'Void'
+  );
+}
+
+export function isWinningSettlement(
+  status: SettlementStatus
+): status is 'Win' | 'Half Win' {
+  return status === 'Win' || status === 'Half Win';
+}
+
+export function isLosingSettlement(
+  status: SettlementStatus
+): status is 'Lost' | 'Half Loss' {
+  return status === 'Lost' || status === 'Half Loss';
+}
+
+export interface MarketSettlementMetrics {
+  /** 1 for every final market result, including a full push. */
+  settled: number;
+  /** Fractional counts split out the pushed half of quarter-line results. */
+  wins: number;
+  losses: number;
+  voids: number;
+  /** Stake at risk after excluding the returned/pushed portion. */
+  stake: number;
+  /** Return on the risked portion only; pushed stake is excluded here too. */
+  returns: number;
+  /** Total cash returned, including any pushed portion. */
+  settledReturn: number;
+  /** P&L per the original stake; identical to `returns - stake`. */
+  netPnl: number;
+}
+
+/**
+ * Converts a market result into consistent flat-stake accounting.
+ *
+ * A quarter-line half-win is half a winning bet and half a push. Excluding the
+ * pushed half from both stake and returns preserves the app's void convention
+ * while producing the correct cash P&L. The same rule applies to a half-loss.
+ */
+export function marketSettlementMetrics(
+  status: SettlementStatus,
+  odds: number,
+  stake = 1
+): MarketSettlementMetrics {
+  const zero = {
+    settled: 0,
+    wins: 0,
+    losses: 0,
+    voids: 0,
+    stake: 0,
+    returns: 0,
+    settledReturn: 0,
+    netPnl: 0,
+  };
+  if (!isDecidedSettlement(status)) return zero;
+
+  const riskFraction = status === 'Half Win' || status === 'Half Loss' ? 0.5 : status === 'Void' ? 0 : 1;
+  const riskedStake = stake * riskFraction;
+  const returns = isWinningSettlement(status) ? riskedStake * odds : 0;
+  const pushedStake = stake - riskedStake;
+  return {
+    settled: 1,
+    wins: status === 'Win' ? 1 : status === 'Half Win' ? 0.5 : 0,
+    losses: status === 'Lost' ? 1 : status === 'Half Loss' ? 0.5 : 0,
+    voids: status === 'Void' ? 1 : riskFraction === 0.5 ? 0.5 : 0,
+    stake: riskedStake,
+    returns,
+    settledReturn: returns + pushedStake,
+    netPnl: returns - riskedStake,
+  };
+}
+
+function settleSingleGoalLine(
+  totalGoals: number,
+  line: number,
+  over: boolean
+): 'Win' | 'Lost' | 'Void' {
+  if (totalGoals === line) return 'Void';
+  const won = over ? totalGoals > line : totalGoals < line;
+  return won ? 'Win' : 'Lost';
+}
+
+/** Full Asian-total settlement, including integer pushes and quarter splits. */
+function settleGoalLine(totalGoals: number, line: number, over: boolean): SettlementStatus {
+  const hundredths = Math.round(line * 100);
+  if (hundredths % 25 !== 0) {
+    return settleSingleGoalLine(totalGoals, line, over);
+  }
+
+  const quarter = hundredths % 50 !== 0;
+  if (!quarter) return settleSingleGoalLine(totalGoals, line, over);
+
+  const first = settleSingleGoalLine(totalGoals, line - 0.25, over);
+  const second = settleSingleGoalLine(totalGoals, line + 0.25, over);
+  if (first === 'Win' && second === 'Win') return 'Win';
+  if (first === 'Lost' && second === 'Lost') return 'Lost';
+  if (first === 'Void' && second === 'Void') return 'Void';
+  if (
+    (first === 'Win' && second === 'Void') ||
+    (first === 'Void' && second === 'Win')
+  ) {
+    return 'Half Win';
+  }
+  if (
+    (first === 'Lost' && second === 'Void') ||
+    (first === 'Void' && second === 'Lost')
+  ) {
+    return 'Half Loss';
+  }
+  return 'Pending';
 }
 
 export function evaluateMarketSettlement(
@@ -87,13 +209,10 @@ export function evaluateMarketSettlement(
   }
 
   if (type === 'Goals') {
-    const overMatch = label.match(/over\s+(\d+(?:\.\d+)?)/i);
-    if (overMatch) {
-      return totalGoals > Number(overMatch[1]) ? 'Win' : 'Lost';
-    }
-    const underMatch = label.match(/under\s+(\d+(?:\.\d+)?)/i);
-    if (underMatch) {
-      return totalGoals < Number(underMatch[1]) ? 'Win' : 'Lost';
+    const selection = resolveMarketSelection(market, fixture);
+    const match = /^GOALS-([OU])(\d+(?:\.\d+)?)$/.exec(selection.key);
+    if (match) {
+      return settleGoalLine(totalGoals, Number(match[2]), match[1] === 'O');
     }
   }
 
@@ -196,6 +315,7 @@ export function evaluateTicketSettlement(
   const fixtureMap = new Map(fixtures.map((f) => [f.id, f]));
   let winCount = 0;
   let lostCount = 0;
+  let fullLostCount = 0;
   let voidCount = 0;
   let pendingCount = 0;
   let liveCount = 0;
@@ -218,9 +338,18 @@ export function evaluateTicketSettlement(
     if (legStatus === 'Win') {
       winCount++;
       effectiveOdds *= leg.odds;
+    } else if (legStatus === 'Half Win') {
+      winCount++;
+      // Split the accumulator: half at the quoted odds, half at 1.00.
+      effectiveOdds *= (leg.odds + 1) / 2;
     } else if (legStatus === 'Lost') {
       lostCount++;
+      fullLostCount++;
       effectiveOdds *= leg.odds;
+    } else if (legStatus === 'Half Loss') {
+      lostCount++;
+      // Half the accumulator loses; the pushed half reprices to 1.00.
+      effectiveOdds *= 0.5;
     } else if (legStatus === 'Void') {
       voidCount++;
       // Void leg settles at 1.00 odds
@@ -238,7 +367,7 @@ export function evaluateTicketSettlement(
   let status: SettlementStatus = 'Pending';
   let settledReturn = calculatePotentialReturn(stake, roundedEffectiveOdds);
 
-  if (lostCount > 0) {
+  if (fullLostCount > 0) {
     status = 'Lost';
     settledReturn = 0;
   } else if (liveCount > 0) {
@@ -248,8 +377,12 @@ export function evaluateTicketSettlement(
   } else if (voidCount === legs.length) {
     status = 'Void';
     settledReturn = stake;
-  } else if (winCount > 0) {
+  } else if (settledReturn > stake) {
     status = 'Win';
+  } else if (settledReturn < stake) {
+    status = 'Lost';
+  } else {
+    status = 'Void';
   }
 
   return {
@@ -333,7 +466,7 @@ export function formatTicketForCopy(
               label: leg.marketLabel,
               marketType: leg.marketType,
             });
-            if (st === 'Win' || st === 'Lost' || st === 'Void') {
+            if (isDecidedSettlement(st)) {
               const sc =
                 fixture.score?.home !== null &&
                 fixture.score?.home !== undefined &&

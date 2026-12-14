@@ -8,10 +8,14 @@ import type {
   GradeFilterTicketSummary,
   TicketReplayStatus,
 } from '../../src/types/analytics.ts';
-import { evaluateTicketSettlement } from '../../src/utils/accaMath.ts';
+import {
+  evaluateTicketSettlement,
+  isDecidedSettlement,
+  marketSettlementMetrics,
+} from '../../src/utils/accaMath.ts';
 import { buildRecommendedAcca } from '../../src/utils/accaEngine.ts';
 import { isPriced } from '../../src/utils/pickResolver.ts';
-import { inferPriceQuality } from '../../src/utils/priceQuality.ts';
+import { isStrictPrematchPrice } from '../../src/utils/priceQuality.ts';
 import { mapWithConcurrency } from './concurrency.ts';
 import { createTtlCache, registerAnalyticsCache } from './cache.ts';
 import { studyPickForFixture } from './combinationRoi.ts';
@@ -33,13 +37,12 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const ARCHIVE_READ_CONCURRENCY = 4;
 const STAKE = 1;
 const GRADES: readonly GradeFilterGrade[] = ['High', 'Solid'];
-const REPLAY_STATUSES: readonly SettlementStatus[] = ['Win', 'Lost', 'Void'];
 
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 function isDecided(status: SettlementStatus): boolean {
-  return REPLAY_STATUSES.includes(status);
+  return isDecidedSettlement(status);
 }
 
 function usableFixture(fixture: Fixture): boolean {
@@ -52,7 +55,7 @@ function usableFixture(fixture: Fixture): boolean {
     away !== null &&
     away !== undefined &&
     (fixture.allMarkets ?? fixture.markets).some(isPriced) &&
-    inferPriceQuality(fixture) === 'prematch'
+    isStrictPrematchPrice(fixture)
   );
 }
 
@@ -64,15 +67,12 @@ function pickSummary(matches: GradeFilterMatch[]): GradeFilterPickSummary {
   let returns = 0;
 
   for (const match of matches) {
-    oddsSum += match.odds;
-    if (match.status === 'Win') {
-      wins += 1;
-      returns += match.odds;
-    } else if (match.status === 'Lost') {
-      losses += 1;
-    } else {
-      voids += 1;
-    }
+    const metrics = marketSettlementMetrics(match.status, match.odds, 1);
+    oddsSum += match.odds * metrics.stake;
+    wins += metrics.wins;
+    losses += metrics.losses;
+    voids += metrics.voids;
+    returns += metrics.returns;
   }
 
   const staked = wins + losses;
@@ -85,7 +85,7 @@ function pickSummary(matches: GradeFilterMatch[]): GradeFilterPickSummary {
     losses,
     voids,
     hitRate: staked > 0 ? round1((wins / staked) * 100) : null,
-    avgOdds: staked > 0 ? round2(oddsSum / matches.length) : null,
+    avgOdds: staked > 0 ? round2(oddsSum / staked) : null,
     netPnl,
     roi: staked > 0 ? round1((netPnl / staked) * 100) : null,
   };

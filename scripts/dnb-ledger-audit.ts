@@ -1,30 +1,32 @@
 /**
  * Targeted settlement audit: ledger tickets containing "Draw No Bet" legs.
  *
- * Context: until the feed fix landed on 2026-12-12 (commit 6c0d209), archived
- * "Draw No Bet" prices were First Half Winner prices (feed bet id 13). The
- * ledger settles DNB legs against the full-time score (draw -> Void), i.e.
- * every recorded DNB ticket outcome assumes FT-DNB rules at FH-winner prices.
+ * Context: until the feed fix landed (see src/utils/dnbPricing.ts, commit
+ * 6c0d209), archived "Draw No Bet" prices were First Half Winner prices (feed
+ * bet id 13). The ledger settles DNB legs against the full-time score
+ * (draw -> Void), i.e. every recorded DNB ticket outcome assumes FT-DNB rules
+ * at FH-winner prices.
  *
  * This audit re-settles each DNB ticket two ways and quantifies the gap:
  *   A "asRecorded": the ledger's own rules (FT-DNB settlement) — verifies the
  *     recorded status/settledReturn reproduces.
  *   B "faithful": DNB legs settled as what the prices actually were (First
  *     Half Winner: team leading at HT wins, HT draw loses, 3-way market).
- *     Non-DNB legs unchanged. Tickets dated >= 2026-12-12 keep FT-DNB rules.
+ *     Non-DNB legs unchanged. Tickets dated from the feed fix onward keep
+ *     FT-DNB rules.
  *
  * Read-only: writes nothing back to the ledger.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { dnbPriceKind } from '../src/utils/dnbPricing.ts';
 
 const DATA_DIR = join(process.cwd(), 'data');
 const SLATES_DIR = join(DATA_DIR, 'slates');
-const FEED_FIX_DATE = '2026-12-12';
 
 /* ---------- settlement rules (ported from src/utils/accaMath.ts) ---------- */
 
-function settleLeg(fixture, leg, mode) {
+function settleLeg(fixture: any, leg: any, mode: string): string {
   if (fixture.status === 'Void') return 'Void';
   if (fixture.status === 'Scheduled' || fixture.status === 'Pending') return 'Pending';
   if (fixture.status === 'Live') return 'Live';
@@ -66,7 +68,10 @@ function settleLeg(fixture, leg, mode) {
 
   if (type === 'Draw No Bet') {
     // Faithful mode: pre-fix tickets priced as First Half Winner -> settle on HT score.
-    if (mode === 'faithful' && String(fixture.matchDateIso || '') < FEED_FIX_DATE) {
+    if (
+      mode === 'faithful' &&
+      dnbPriceKind(String(fixture.matchDateIso || '')) === 'fh-winner'
+    ) {
       const htHome = fixture.score?.halftimeHome;
       const htAway = fixture.score?.halftimeAway;
       if (typeof htHome === 'number' && typeof htAway === 'number') {
@@ -91,10 +96,10 @@ function settleLeg(fixture, leg, mode) {
 }
 
 /** Mirrors evaluateTicketSettlement: void leg = odds 1.00, any Lost kills ticket. */
-function settleTicket(ticket, mode) {
+function settleTicket(ticket: any, mode: string) {
   let winCount = 0, lostCount = 0, voidCount = 0, pendingCount = 0, liveCount = 0;
   let effectiveOdds = 1;
-  const legStatuses = [];
+  const legStatuses: string[] = [];
   let unknownFixture = false;
 
   for (const leg of ticket.legs ?? []) {
@@ -126,7 +131,7 @@ function settleTicket(ticket, mode) {
 // Some fixtures appear in several slates (e.g. voided on the day, later
 // re-reported finished after a reschedule — fixture 1647212). Settlement must
 // use the day-of state, so keep every occurrence per fixture id.
-const occurrencesById = new Map(); // id -> Array<fixture> in archive order
+const occurrencesById = new Map<string, Array<{ slateDate: string; fx: any }>>(); // id -> occurrences in archive order
 const slateFiles = readdirSync(SLATES_DIR).filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
 for (const file of slateFiles) {
   const slateDate = file.replace('.json', '');
@@ -134,12 +139,12 @@ for (const file of slateFiles) {
   for (const fx of slate.fixtures ?? []) {
     const id = String(fx.id);
     if (!occurrencesById.has(id)) occurrencesById.set(id, []);
-    occurrencesById.get(id).push({ slateDate, fx });
+    occurrencesById.get(id)!.push({ slateDate, fx });
   }
 }
 
 /** Day-of fixture state: occurrence from the ticket's own slate, else earliest. */
-function fixtureFor(ticket, leg) {
+function fixtureFor(ticket: any, leg: any) {
   const occurrences = occurrencesById.get(String(leg.fixtureId));
   if (!occurrences || occurrences.length === 0) return null;
   const sameDay = occurrences.find((o) => o.slateDate === ticket.dateIso);
@@ -147,16 +152,16 @@ function fixtureFor(ticket, leg) {
 }
 
 const ledger = JSON.parse(readFileSync(join(DATA_DIR, 'ledger', 'tickets.json'), 'utf8'));
-const dnbTickets = ledger.tickets.filter((t) =>
-  (t.legs ?? []).some((x) => String(x.marketId || '').toLowerCase().includes('dnb') || x.marketType === 'Draw No Bet')
+const dnbTickets = ledger.tickets.filter((t: any) =>
+  (t.legs ?? []).some((x: any) => String(x.marketId || '').toLowerCase().includes('dnb') || x.marketType === 'Draw No Bet')
 );
 
 /* --------------------------------- audit ---------------------------------- */
 
 let recordedReturn = 0, faithfulReturn = 0, recomputeReturn = 0;
 let mismatchesRecorded = 0, flips = 0, unknownFixtures = 0;
-const flipRows = [];
-const strategyStats = new Map();
+const flipRows: any[] = [];
+const strategyStats = new Map<string, { n: number; stake: number; recorded: number; faithful: number }>();
 
 for (const t of dnbTickets) {
   const rec = settleTicket(t, 'asRecorded');
@@ -177,13 +182,13 @@ for (const t of dnbTickets) {
 
     const key = t.strategy ?? t.kind;
     if (!strategyStats.has(key)) strategyStats.set(key, { n: 0, stake: 0, recorded: 0, faithful: 0 });
-    const s = strategyStats.get(key);
+    const s = strategyStats.get(key)!;
     s.n++; s.stake += stake; s.recorded += t.settledReturn ?? 0; s.faithful += fai.settledReturn;
 
     if (fai.status !== t.status) {
       flips++;
-      const dnbLegs = (t.legs ?? []).filter((x) => String(x.marketId || '').toLowerCase().includes('dnb') || x.marketType === 'Draw No Bet');
-      const details = dnbLegs.map((leg) => {
+      const dnbLegs = (t.legs ?? []).filter((x: any) => String(x.marketId || '').toLowerCase().includes('dnb') || x.marketType === 'Draw No Bet');
+      const details = dnbLegs.map((leg: any) => {
         const fx = fixtureFor(t, leg);
         const score = fx?.score ? `${fx.score.home}-${fx.score.away} (HT ${fx.score.halftimeHome ?? '?'}-${fx.score.halftimeAway ?? '?'})` : 'no score';
         return `${leg.homeTeam} v ${leg.awayTeam} @${leg.odds} ${score}`;
@@ -198,12 +203,14 @@ for (const t of dnbTickets) {
   }
 }
 
+const settledTickets = dnbTickets.filter((t: any) => ['Win', 'Lost', 'Void'].includes(t.status));
+
 console.log(`\nDNB tickets: ${dnbTickets.length} (settled: Win/Lost/Void audited; unknown fixtures: ${unknownFixtures})`);
 console.log(`Recorded-ledger recheck: ${mismatchesRecorded === 0 ? 'PASS — all recorded statuses/returns reproduce exactly' : mismatchesRecorded + ' mismatches (see above)'}`);
 console.log(`\nFlat 1u-per-ticket economics over settled DNB tickets:`);
-console.log(`  Stake (recorded):       ${(recordedReturn > 0 ? '' : '') + dnbTickets.filter(t => ['Win','Lost','Void'].includes(t.status)).length} tickets`);
-console.log(`  Returns as recorded:    ${recordedReturn.toFixed(2)}u  ->  P&L ${(recordedReturn - dnbTickets.filter(t => ['Win','Lost','Void'].includes(t.status)).length).toFixed(2)}u`);
-console.log(`  Returns faithful (B):   ${faithfulReturn.toFixed(2)}u  ->  P&L ${(faithfulReturn - dnbTickets.filter(t => ['Win','Lost','Void'].includes(t.status)).length).toFixed(2)}u`);
+console.log(`  Stake (recorded):       ${settledTickets.length} tickets`);
+console.log(`  Returns as recorded:    ${recordedReturn.toFixed(2)}u  ->  P&L ${(recordedReturn - settledTickets.length).toFixed(2)}u`);
+console.log(`  Returns faithful (B):   ${faithfulReturn.toFixed(2)}u  ->  P&L ${(faithfulReturn - settledTickets.length).toFixed(2)}u`);
 console.log(`  Unit swing:             ${(faithfulReturn - recordedReturn).toFixed(2)}u`);
 
 console.log(`\nBy strategy (stake = 1u per ticket):`);

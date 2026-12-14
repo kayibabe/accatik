@@ -14,9 +14,15 @@ import type {
   PickAnalyticsResponse,
   PickAnalyticsRow,
 } from '../../src/types/analytics.ts';
-import { evaluateMarketSettlement } from '../../src/utils/accaMath.ts';
+import {
+  evaluateMarketSettlement,
+  isDecidedSettlement,
+  isWinningSettlement,
+  marketSettlementMetrics,
+} from '../../src/utils/accaMath.ts';
 import { resolveFeaturedPick } from '../../src/utils/featuredPickSnapshot.ts';
 import { isPriced } from '../../src/utils/pickResolver.ts';
+import { isStrictPrematchPrice } from '../../src/utils/priceQuality.ts';
 import {
   compareMarketTypes,
   compareSelections,
@@ -87,7 +93,7 @@ const round1 = (value: number): number => Math.round(value * 10) / 10;
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 function isDecided(status: SettlementStatus): boolean {
-  return status === 'Win' || status === 'Lost' || status === 'Void';
+  return isDecidedSettlement(status);
 }
 
 function record(
@@ -96,34 +102,35 @@ function record(
   status: SettlementStatus,
   dateIso?: string
 ): void {
-  if (!isDecided(status)) return;
-  tally.settled += 1;
+  const metrics = marketSettlementMetrics(status, market.odds, STAKE_PER_PICK);
+  if (metrics.settled === 0) return;
+  tally.settled += metrics.settled;
   if (dateIso) {
     if (!tally.firstDateIso || dateIso < tally.firstDateIso) tally.firstDateIso = dateIso;
     if (!tally.lastDateIso || dateIso > tally.lastDateIso) tally.lastDateIso = dateIso;
   }
 
-  if (status === 'Void') {
-    tally.voids += 1;
-    // The stake comes back, so it is neither risked nor returned as profit.
-    // Counting it on both sides would inflate the denominator and mask ROI.
+  tally.voids += metrics.voids;
+  if (metrics.stake === 0) {
+    // A full void returns the whole stake, so it is neither risked nor
+    // returned as profit. Counting it on both sides would inflate the
+    // denominator and mask ROI.
     return;
   }
 
-  tally.stake += STAKE_PER_PICK;
-  tally.oddsSum += market.odds;
-  tally.oddsCount += 1;
+  // Quarter-line halves stake only part of the unit; weighting by the risked
+  // stake keeps averages and ROI on the same denominator.
+  tally.stake += metrics.stake;
+  tally.oddsSum += market.odds * metrics.stake;
+  tally.oddsCount += metrics.stake;
   const probability = marketProbability(market);
   if (Number.isFinite(probability)) {
-    tally.probabilitySum += probability;
-    tally.probabilityCount += 1;
+    tally.probabilitySum += probability * metrics.stake;
+    tally.probabilityCount += metrics.stake;
   }
-  if (status === 'Win') {
-    tally.wins += 1;
-    tally.returns += STAKE_PER_PICK * market.odds;
-  } else {
-    tally.losses += 1;
-  }
+  tally.wins += metrics.wins;
+  tally.losses += metrics.losses;
+  tally.returns += metrics.returns;
 }
 
 function toRow(tally: Tally): PickAnalyticsRow {
@@ -198,8 +205,16 @@ function recordFeaturedPick(
     featuredSelections.set(key, tally);
   }
   record(tally, market, status, dateIso);
+  const metrics = marketSettlementMetrics(status, market.odds, STAKE_PER_PICK);
   const list = samples.get(key) ?? [];
-  list.push({ key, dateIso, odds: market.odds, won: status === 'Win' });
+  list.push({
+    key,
+    dateIso,
+    odds: market.odds,
+    won: isWinningSettlement(status),
+    stake: metrics.stake,
+    returned: metrics.returns,
+  });
   samples.set(key, list);
 }
 
@@ -211,7 +226,9 @@ function sampleFixture(fixture: Fixture, prematchOnly: boolean): boolean {
     fixture.score?.away !== null &&
     fixture.score?.away !== undefined &&
     fixture.markets.some(isPriced);
-  return decided && (!prematchOnly || qualityKey(fixture) === 'prematch');
+  // The prematch slice verifies the exact capture timestamps rather than
+  // trusting the stored quality label (see isStrictPrematchPrice).
+  return decided && (!prematchOnly || isStrictPrematchPrice(fixture));
 }
 
 function qualityKey(fixture: Fixture): 'prematch' | 'live' | 'unknown' {
@@ -282,7 +299,9 @@ export async function computePickAnalytics(
   const marketByDate = new Map<string, Tally>();
   const priceQuality = { prematch: 0, live: 0, unknown: 0 };
   const usedDates: string[] = [];
+  const seenFixtureIds = new Set<string>();
   let sampleFixtures = 0;
+  let duplicateFixtures = 0;
   let marketPicks = 0;
 
   for (let i = 0; i < dates.length; i += 1) {
@@ -293,6 +312,13 @@ export async function computePickAnalytics(
     let dateUsed = false;
     for (const fixture of slate.fixtures) {
       if (!sampleFixture(fixture, prematchOnly)) continue;
+      // The same fixture must not be counted twice when it appears under more
+      // than one archived date; the earliest capture wins.
+      if (seenFixtureIds.has(fixture.id)) {
+        duplicateFixtures += 1;
+        continue;
+      }
+      seenFixtureIds.add(fixture.id);
       dateUsed = true;
       sampleFixtures += 1;
 
@@ -399,6 +425,7 @@ export async function computePickAnalytics(
     lastDateIso: sortedDates[sortedDates.length - 1] ?? null,
     sampleDates: sortedDates.length,
     sampleFixtures,
+    duplicateFixtures,
     marketPicks,
     stakePerPick: STAKE_PER_PICK,
     priceQuality,

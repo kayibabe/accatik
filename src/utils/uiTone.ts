@@ -66,7 +66,9 @@ export const MATCH_METRIC_TONE = {
 /** Pill-style settlement tones (the compact counterpart to SettlementLabel). */
 export const SETTLEMENT_TONE: Record<SettlementStatus, string> = {
   Win: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  'Half Win': 'bg-emerald-50 text-emerald-700 border-emerald-200',
   Lost: 'bg-red-50 text-red-700 border-red-200',
+  'Half Loss': 'bg-red-50 text-red-700 border-red-200',
   Void: 'bg-amber-50 text-amber-700 border-amber-200',
   Live: 'bg-sky-50 text-sky-700 border-sky-200',
   Pending: 'bg-slate-50 text-slate-600 border-slate-200',
@@ -82,9 +84,11 @@ export function settlementTone(status: string | null | undefined): string {
  */
 export const SETTLEMENT_SORT_RANK: Record<SettlementStatus, number> = {
   Win: 5,
+  'Half Win': 4.5,
   Live: 4,
   Pending: 3,
   Void: 2,
+  'Half Loss': 1.5,
   Lost: 1,
 };
 
@@ -107,7 +111,9 @@ export const SETTLEMENT_LABEL_TONE: Record<
   { normal: string; inverted: string }
 > = {
   Win: { normal: 'text-emerald-700', inverted: 'text-emerald-100' },
+  'Half Win': { normal: 'text-emerald-700', inverted: 'text-emerald-100' },
   Lost: { normal: 'text-red-600', inverted: 'text-red-200' },
+  'Half Loss': { normal: 'text-red-600', inverted: 'text-red-200' },
   Void: { normal: 'text-amber-700', inverted: 'text-amber-200' },
   Live: { normal: 'text-sky-700', inverted: 'text-sky-100' },
   Pending: { normal: 'text-slate-600', inverted: 'text-slate-100' },

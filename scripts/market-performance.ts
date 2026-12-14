@@ -8,7 +8,11 @@ import {
   listArchivedSlateDates,
   readArchivedSlate,
 } from '../server/lib/slateArchive.ts';
-import { evaluateMarketSettlement } from '../src/utils/accaMath.ts';
+import {
+  evaluateMarketSettlement,
+  isDecidedSettlement,
+  marketSettlementMetrics,
+} from '../src/utils/accaMath.ts';
 import { isPriced } from '../src/utils/pickResolver.ts';
 import { isAccaStrategy } from '../src/utils/strategy.ts';
 
@@ -290,11 +294,11 @@ async function dailyWithoutDnb(): Promise<DailyRow[]> {
         if (!isPriced(market)) continue;
         if (market.marketType === 'Draw No Bet') continue;
         const status = evaluateMarketSettlement(fixture, market);
-        if (status !== 'Win' && status !== 'Lost' && status !== 'Void') continue;
-        settled += 1;
-        if (status === 'Void') continue;
-        stake += 1;
-        if (status === 'Win') returns += market.odds;
+        if (!isDecidedSettlement(status)) continue;
+        const metrics = marketSettlementMetrics(status, market.odds, 1);
+        settled += metrics.settled;
+        stake += metrics.stake;
+        returns += metrics.returns;
       }
     }
     if (settled > 0) {

@@ -258,6 +258,34 @@ test('a fixture with no framework-qualified market contributes no leg', () => {
   assert.deepEqual(legs, []);
 });
 
+test('shadow measurement records the resolver pick when nothing qualifies', () => {
+  const fixture = makeFixture({
+    id: 'shadow',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      {
+        ...makeMarket('shadow-1x2-h', 1.6, '1X2', 'Home FC Win'),
+        framework: marketFramework('shadow-1x2-h', 'REJECTED'),
+      },
+    ],
+    framework: frameworkSummary('REJECTED'),
+  });
+
+  // The product path stays blocked when nothing qualifies...
+  assert.deepEqual(buildRecommendedAcca([fixture], 1.4, 'balanced'), []);
+
+  // ...while the measurement path records the resolver pick, carrying the
+  // framework's refusal on the leg for the ticket's gates verdict.
+  const legs = buildRecommendedAcca([fixture], 1.4, 'balanced', 3, {
+    shadowMeasurement: true,
+  });
+  assert.equal(legs.length, 1);
+  assert.equal(legs[0].marketId, 'shadow-1x2-h');
+  assert.equal(legs[0].framework?.status, 'REJECTED');
+});
+
 test('an unreachable target never swaps a chosen market for a longer price', () => {
   const fixture = makeFixture({
     id: 'u',

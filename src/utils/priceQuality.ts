@@ -48,3 +48,23 @@ export function combinePriceQuality(
   if (qualities.some((quality) => quality === 'unknown')) return 'unknown';
   return 'prematch';
 }
+
+/**
+ * Strict pre-match gate for performance reporting.
+ *
+ * `inferPriceQuality` trusts an explicit `priceQuality` label; this predicate
+ * verifies the claim from the exact timestamps instead. A price counts only
+ * when both `pricedAt` and `kickoffTimestamp` exist, parse, and the capture
+ * happened strictly before kickoff. An explicit `live` label always loses to
+ * the timestamps' verdict, and a label that cannot be verified (`prematch`
+ * with no capture time) is excluded rather than assumed.
+ */
+export function isStrictPrematchPrice(fixture: PriceQualityInput): boolean {
+  if (fixture.priceQuality === 'live') return false;
+  if (fixture.status === 'Void' || fixture.markets.length === 0) return false;
+  if (!fixture.pricedAt || !fixture.kickoffTimestamp) return false;
+  if (!Number.isFinite(fixture.kickoffTimestamp)) return false;
+  const capturedMs = Date.parse(fixture.pricedAt);
+  if (!Number.isFinite(capturedMs)) return false;
+  return capturedMs < fixture.kickoffTimestamp;
+}

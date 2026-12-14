@@ -74,6 +74,8 @@ export interface PickAnalyticsResponse {
   lastDateIso: string | null;
   sampleDates: number;
   sampleFixtures: number;
+  /** Finished fixtures skipped because an earlier archived date already counted them. */
+  duplicateFixtures?: number;
   marketPicks: number;
   stakePerPick: number;
   priceQuality: { prematch: number; live: number; unknown: number };
@@ -99,6 +101,10 @@ export interface FeaturedPickSample {
   dateIso: string;
   odds: number;
   won: boolean;
+  /** Risked stake; quarter-line halves carry 0.5. Absent means 1. */
+  stake?: number;
+  /** Cash returned on that stake. Absent means `won ? odds : 0`. */
+  returned?: number;
 }
 
 /** Match Slate angle performance after a probability floor and selection pool. */
@@ -126,12 +132,18 @@ export interface SlateFilterAngleRow {
 /** One direct market tile when its own fair probability clears the floor. */
 export interface SlateFilterSelectionRow extends MarketAnalyticsRow {
   threshold: number;
+  /**
+   * Average model-over-book gap (percentage points) where measurable — for
+   * DNB rows, the model's renormalized share of decisive outcomes against the
+   * de-vigged price. Null when no recorded pick carries a model comparison.
+   */
+  avgModelEdge?: number | null;
 }
 
 /**
- * DNB-clean replay of the Match Slate's selected-market pool at fixed fair
- * probability floors. Historical DNB prices are deliberately excluded because
- * the archive mislabeled First Half Winner prices as DNB.
+ * Replay of the Match Slate's selected-market pool at fixed fair
+ * probability floors. DNB rows are included only from the 2026-12-12 feed fix
+ * onward, because earlier DNB prices were mislabeled First Half Winner prices.
  */
 export interface SlateFilterPerformanceResponse {
   generatedAt: string;
@@ -144,7 +156,7 @@ export interface SlateFilterPerformanceResponse {
   angleRows: SlateFilterAngleRow[];
   /** Direct tile results; a fixture may contribute multiple selection rows. */
   selectionRows: SlateFilterSelectionRow[];
-  /** Number of prematch finished fixtures with invalid historical DNB prices. */
+  /** Number of prematch finished fixtures with invalid historical (pre-fix) DNB prices. */
   excludedDnbFixtures: number;
   caveats: string[];
 }

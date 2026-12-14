@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { Fixture } from '../../src/types/fixtures.ts';
 import type { LedgerFile, LedgerTicket } from '../../src/types/ledger.ts';
+import type { MarketFrameworkAssessment } from '../../src/framework/assessment.ts';
 import { makeFixture, makeMarket } from '../../src/utils/testFactories.ts';
 import {
   closingQuotesBySelection,
@@ -189,6 +190,77 @@ test('ignores quotes captured after kickoff when closing the line', async () => 
     ),
     'a stale Scheduled fixture must not contribute an in-play closing quote'
   );
+});
+
+test('shadow recording continues when the framework qualifies nothing', async () => {
+  // The λ=0 world: every selection fails the value gates, so the product
+  // path builds nothing — but the measurement ledger must keep accruing,
+  // with each recorded ticket carrying the framework's refusal.
+  const rejected = (marketId: string): MarketFrameworkAssessment => ({
+    marketId,
+    selectionKey: '1X2-H',
+    status: 'REJECTED',
+    reasonCodes: ['NON_POSITIVE_EV'],
+    confidence: 'Low',
+    confidenceDowngrades: [],
+    flags: [],
+    pModel: 0.4,
+    pFair: 0.5,
+    pUsed: 0.5,
+    edge: -0.1,
+    relativeEdge: -0.2,
+    ev: -0.43,
+    evStress: -0.5,
+    pStress: 0.38,
+    fairOdds: 2.5,
+    oddsAgeSeconds: 60,
+    marketComplete: true,
+    benchmarkBook: 'Bet365',
+    executionBook: 'Bet365',
+    marketContext: null,
+    value: {
+      pModel: 0.4,
+      pFair: 0.5,
+      pUsed: 0.5,
+      edge: -0.1,
+      edgeUsed: 0,
+      relativeEdge: -0.2,
+      ev: -0.43,
+      pStress: 0.38,
+      evStress: -0.5,
+      fairOdds: 2.5,
+      hardFail: ['NON_POSITIVE_EV'],
+      outlier: false,
+    },
+  });
+
+  const assessed = ['r1', 'r2'].map((id) => {
+    const fixture = pricedFixture(id);
+    return {
+      ...fixture,
+      markets: fixture.markets.map((market) => ({
+        ...market,
+        framework: rejected(market.id),
+      })),
+    };
+  });
+
+  const result = await recordShadowTickets('2026-11-25', assessed, NOW);
+  assert.ok(result.added > 0, 'measurement recording must continue under λ=0');
+
+  const tickets = (await readLedger()).tickets.filter(
+    (ticket) => ticket.dateIso === '2026-11-25'
+  );
+  assert.ok(tickets.length > 0);
+  for (const ticket of tickets) {
+    assert.ok(
+      ticket.legs.every((leg) => leg.framework?.status === 'REJECTED'),
+      'legs carry the framework refusal'
+    );
+    assert.equal(ticket.gates?.assessed, true);
+    assert.equal(ticket.gates?.value, false, 'value-gate refusal stays visible');
+    assert.equal(ticket.gates?.pass, false, 'recorded, but never as eligible');
+  }
 });
 
 function shadowTicket(id: string, status: LedgerTicket['status'] = 'Pending'): LedgerTicket {

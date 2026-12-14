@@ -320,7 +320,10 @@ function addShadowTickets(
         eligible,
         Number.POSITIVE_INFINITY,
         strategy,
-        budget
+        budget,
+        // Measurement continues even when the framework qualifies nothing
+        // (λ=0): the recorded ticket's `gates` field documents the refusal.
+        { shadowMeasurement: true }
       );
       // A partial ticket would duplicate the next-smaller budget and muddy
       // the leg-count comparison, so only exact budgets are recorded.
@@ -341,7 +344,8 @@ function addShadowTickets(
       eligible,
       shape.targetOdds,
       shape.strategy,
-      shape.maxLegs
+      shape.maxLegs,
+      { shadowMeasurement: true }
     );
     if (legs.length === 0) continue;
     drafts.push({

@@ -12,7 +12,9 @@ interface SettlementLabelProps {
 
 const SETTLEMENT_ICON = {
   Win: CheckCircle2,
+  'Half Win': CheckCircle2,
   Lost: XCircle,
+  'Half Loss': XCircle,
   Void: Ban,
   Live: Radio,
   Pending: Clock,
@@ -20,7 +22,9 @@ const SETTLEMENT_ICON = {
 
 const SETTLEMENT_TEXT: Record<SettlementStatus, string> = {
   Win: 'Win',
+  'Half Win': 'Half Win',
   Lost: 'Lost',
+  'Half Loss': 'Half Loss',
   Void: 'Void',
   Live: 'Live',
   Pending: 'Pending',
@@ -28,7 +32,9 @@ const SETTLEMENT_TEXT: Record<SettlementStatus, string> = {
 
 const SETTLEMENT_TEXT_PAST: Record<SettlementStatus, string> = {
   Win: 'Won',
+  'Half Win': 'Half Won',
   Lost: 'Lost',
+  'Half Loss': 'Half Lost',
   Void: 'Void',
   Live: 'Live',
   Pending: 'Pending',

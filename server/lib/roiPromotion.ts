@@ -48,42 +48,87 @@ export function wilson(wins: number, n: number): [number, number] {
 }
 
 /**
- * ROI interval that resamples whole matchdays, not individual legs. Legs on the
- * same slate share a book and a set of margins, so treating them as independent
- * would understate the uncertainty.
+ * One settled pick for a clustered ROI bootstrap.
+ *
+ * Quarter-line results carry fractional accounting: `stake` is the risked
+ * portion (0.5 for a half-win/half-loss) and `returned` the cash back on it.
+ * Callers that only have a boolean outcome can keep using `won`/`odds`.
  */
-export function clusterRoiCi(
-  rows: Array<{ dateIso: string; odds: number; won: boolean }>,
-  iterations = 2000,
-  random: () => number = Math.random
+export interface RoiSample {
+  odds: number;
+  won: boolean;
+  /** Risked stake behind this sample. Defaults to 1. */
+  stake?: number;
+  /** Cash returned on that stake. Defaults to `won ? odds : 0`. */
+  returned?: number;
+}
+
+function bootstrapRoiCi(
+  clusters: Map<string, RoiSample[]>,
+  iterations: number,
+  random: () => number
 ): [number, number] {
-  const days = new Map<string, Array<{ odds: number; won: boolean }>>();
-  for (const row of rows) {
-    const list = days.get(row.dateIso) ?? [];
-    list.push({ odds: row.odds, won: row.won });
-    days.set(row.dateIso, list);
-  }
-  const keys = [...days.keys()];
+  const keys = [...clusters.keys()];
   if (keys.length < 2) return [0, 0];
 
   const samples: number[] = [];
   for (let i = 0; i < iterations; i += 1) {
-    let n = 0;
+    let stake = 0;
     let returned = 0;
     for (let k = 0; k < keys.length; k += 1) {
-      const day = days.get(keys[Math.floor(random() * keys.length)])!;
-      for (const row of day) {
-        n += 1;
-        returned += row.won ? row.odds : 0;
+      const cluster = clusters.get(keys[Math.floor(random() * keys.length)])!;
+      for (const row of cluster) {
+        stake += row.stake ?? 1;
+        returned += row.returned ?? (row.won ? row.odds : 0);
       }
     }
-    samples.push(((returned - n) / n) * 100);
+    samples.push(stake > 0 ? ((returned - stake) / stake) * 100 : 0);
   }
   samples.sort((a, b) => a - b);
   return [
     round1(samples[Math.floor(iterations * 0.025)]),
     round1(samples[Math.floor(iterations * 0.975)]),
   ];
+}
+
+function clusterBy<T extends RoiSample>(
+  rows: T[],
+  keyOf: (row: T) => string
+): Map<string, RoiSample[]> {
+  const clusters = new Map<string, RoiSample[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const list = clusters.get(key) ?? [];
+    list.push(row);
+    clusters.set(key, list);
+  }
+  return clusters;
+}
+
+/**
+ * ROI interval that resamples whole matchdays, not individual legs. Legs on the
+ * same slate share a book and a set of margins, so treating them as independent
+ * would understate the uncertainty.
+ */
+export function clusterRoiCi(
+  rows: Array<{ dateIso: string } & RoiSample>,
+  iterations = 2000,
+  random: () => number = Math.random
+): [number, number] {
+  return bootstrapRoiCi(clusterBy(rows, (row) => row.dateIso), iterations, random);
+}
+
+/**
+ * ROI interval that resamples whole fixtures. Picks settled from one match's
+ * score (and every quote on it) move together, so the fixture - not the pick -
+ * is the independent unit when a study stakes several markets per game.
+ */
+export function fixtureClusterRoiCi(
+  rows: Array<{ fixtureId: string } & RoiSample>,
+  iterations = 2000,
+  random: () => number = Math.random
+): [number, number] {
+  return bootstrapRoiCi(clusterBy(rows, (row) => row.fixtureId), iterations, random);
 }
 
 export function daysBetweenIso(first: string | null, last: string): number {
@@ -112,7 +157,7 @@ interface Evaluation {
 
 function evaluate(
   row: FeaturedAnalyticsRow,
-  samples: Array<{ dateIso: string; odds: number; won: boolean }>,
+  samples: Array<{ dateIso: string } & RoiSample>,
   config: RoiPromotionConfig
 ): Evaluation {
   const reasons: string[] = [];
@@ -170,10 +215,16 @@ export function applyRoiPromotion(
       .filter((entry) => entry.strategy === strategy)
       .map((entry) => [registryKey(strategy, entry.source, entry.selectionKey), entry])
   );
-  const samplesByKey = new Map<string, Array<{ dateIso: string; odds: number; won: boolean }>>();
+  const samplesByKey = new Map<string, Array<{ dateIso: string } & RoiSample>>();
   for (const sample of analytics.featuredSelectionSamples ?? []) {
     const list = samplesByKey.get(sample.key) ?? [];
-    list.push({ dateIso: sample.dateIso, odds: sample.odds, won: sample.won });
+    list.push({
+      dateIso: sample.dateIso,
+      odds: sample.odds,
+      won: sample.won,
+      stake: sample.stake,
+      returned: sample.returned,
+    });
     samplesByKey.set(sample.key, list);
   }
 

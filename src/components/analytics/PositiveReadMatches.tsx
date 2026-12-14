@@ -64,7 +64,9 @@ const TIER_STYLES: Record<PositiveReadTier, { label: string; className: string }
 /** Settled picks read at a glance: green win, red loss, amber void. */
 const PICK_STATUS_STYLES: Record<Exclude<SettlementStatus, 'Pending'>, string> = {
   Win: 'bg-emerald-100 text-emerald-800',
+  'Half Win': 'bg-emerald-100 text-emerald-800',
   Lost: 'bg-red-100 text-red-700',
+  'Half Loss': 'bg-red-100 text-red-700',
   Void: 'bg-amber-100 text-amber-800',
   Live: 'bg-sky-100 text-sky-700',
 };

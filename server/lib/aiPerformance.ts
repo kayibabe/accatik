@@ -4,7 +4,10 @@ import type {
   AiPick,
 } from '../../src/types/ai.ts';
 import type { SettlementStatus } from '../../src/types/fixtures.ts';
-import { evaluateMarketSettlement } from '../../src/utils/accaMath.ts';
+import {
+  evaluateMarketSettlement,
+  marketSettlementMetrics,
+} from '../../src/utils/accaMath.ts';
 import {
   isBackfilledModelVersion,
   listAiDeskDates,
@@ -65,22 +68,16 @@ function scoreBandKey(score: number): string {
 }
 
 function addPick(tally: Tally, pick: AiPick, status: SettlementStatus): void {
-  if (status === 'Void') {
-    tally.voids += 1;
-    return;
-  }
-  if (status !== 'Win' && status !== 'Lost') return;
+  const metrics = marketSettlementMetrics(status, pick.odds);
+  if (metrics.settled === 0) return;
 
-  tally.decided += 1;
-  tally.oddsSum += pick.odds;
-  tally.scoreSum += pick.aiScore;
-  if (status === 'Win') {
-    tally.wins += 1;
-    tally.profitUnits += pick.odds;
-  } else {
-    tally.losses += 1;
-    tally.profitUnits -= 1;
-  }
+  tally.voids += metrics.voids;
+  tally.decided += metrics.stake;
+  tally.wins += metrics.wins;
+  tally.losses += metrics.losses;
+  tally.profitUnits += metrics.netPnl;
+  tally.oddsSum += pick.odds * metrics.stake;
+  tally.scoreSum += pick.aiScore * metrics.stake;
 }
 
 function toRow(key: string, label: string, tally: Tally): AiPerformanceRow {

@@ -23,7 +23,14 @@ export type AccaStrategy =
   | 'high-yield'
   | 'probability';
 
-export type SettlementStatus = 'Win' | 'Lost' | 'Void' | 'Live' | 'Pending';
+export type SettlementStatus =
+  | 'Win'
+  | 'Half Win'
+  | 'Lost'
+  | 'Half Loss'
+  | 'Void'
+  | 'Live'
+  | 'Pending';
 
 /**
  * How the stored price block was captured.

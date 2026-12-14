@@ -1,7 +1,11 @@
 import type { MarketCalibrationRecord } from '../../src/framework/confidence.ts';
 import type { Fixture, MarketOption } from '../../src/types/fixtures.ts';
 import type { LedgerFile } from '../../src/types/ledger.ts';
-import { evaluateMarketSettlement } from '../../src/utils/accaMath.ts';
+import {
+  evaluateMarketSettlement,
+  isDecidedSettlement,
+  isWinningSettlement,
+} from '../../src/utils/accaMath.ts';
 import { resolveMarketSelection } from '../../src/utils/marketSelection.ts';
 import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
 import { readLedger } from './ticketLedger.ts';
@@ -44,7 +48,7 @@ export function computeMarketCalibration(
         label: leg.marketLabel,
         marketType: leg.marketType,
       });
-      if (outcome !== 'Win' && outcome !== 'Lost') continue;
+      if (!isDecidedSettlement(outcome) || outcome === 'Void') continue;
 
       const pModel = leg.framework?.pModel;
       if (
@@ -70,9 +74,12 @@ export function computeMarketCalibration(
       };
       const key = resolveMarketSelection(market, fixture).key;
       const accumulator = accumulators.get(key) ?? { settled: 0, brierSum: 0 };
-      const target = outcome === 'Win' ? 1 : 0;
-      accumulator.settled += 1;
-      accumulator.brierSum += (pModel - target) ** 2;
+      // A quarter-line half result is one decisive half plus one push; only
+      // the decisive half carries information, and it carried half the stake.
+      const weight = outcome === 'Half Win' || outcome === 'Half Loss' ? 0.5 : 1;
+      const target = isWinningSettlement(outcome) ? 1 : 0;
+      accumulator.settled += weight;
+      accumulator.brierSum += weight * (pModel - target) ** 2;
       accumulators.set(key, accumulator);
     }
   }

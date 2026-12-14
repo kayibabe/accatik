@@ -11,7 +11,12 @@ import type {
   FeaturedPickSource,
   RoiBand,
 } from '../../src/types/analytics.ts';
-import { evaluateMarketSettlement } from '../../src/utils/accaMath.ts';
+import {
+  evaluateMarketSettlement,
+  isDecidedSettlement,
+  isWinningSettlement,
+  marketSettlementMetrics,
+} from '../../src/utils/accaMath.ts';
 import {
   getAnalystNote,
   resolveAnalystNoteMarket,
@@ -61,6 +66,8 @@ interface Sample {
   dateIso: string;
   odds: number;
   won: boolean;
+  stake: number;
+  returned: number;
 }
 
 interface DayTally {
@@ -91,7 +98,7 @@ const round1 = (value: number): number => Math.round(value * 10) / 10;
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 function isDecided(status: SettlementStatus): boolean {
-  return status === 'Win' || status === 'Lost' || status === 'Void';
+  return isDecidedSettlement(status);
 }
 
 function newTally(
@@ -143,30 +150,30 @@ function record(
   status: SettlementStatus,
   dateIso: string
 ): void {
-  if (!isDecided(status)) return;
-  tally.settled += 1;
+  const metrics = marketSettlementMetrics(status, market.odds, STAKE_PER_PICK);
+  if (metrics.settled === 0) return;
+  tally.settled += metrics.settled;
   if (!tally.firstDateIso || dateIso < tally.firstDateIso) tally.firstDateIso = dateIso;
   if (!tally.lastDateIso || dateIso > tally.lastDateIso) tally.lastDateIso = dateIso;
 
-  if (status === 'Void') {
-    tally.voids += 1;
-    return;
-  }
+  tally.voids += metrics.voids;
+  if (metrics.stake === 0) return;
 
   const day = tally.days.get(dateIso) ?? { stake: 0, netPnl: 0 };
-  tally.stake += STAKE_PER_PICK;
-  tally.oddsSum += market.odds;
-  day.stake += STAKE_PER_PICK;
-  tally.samples.push({ dateIso, odds: market.odds, won: status === 'Win' });
+  tally.stake += metrics.stake;
+  tally.oddsSum += market.odds * metrics.stake;
+  day.stake += metrics.stake;
+  tally.samples.push({
+    dateIso,
+    odds: market.odds,
+    won: isWinningSettlement(status),
+    stake: metrics.stake,
+    returned: metrics.returns,
+  });
 
-  if (status === 'Win') {
-    tally.wins += 1;
-    tally.returns += STAKE_PER_PICK * market.odds;
-    day.netPnl += STAKE_PER_PICK * market.odds - STAKE_PER_PICK;
-  } else {
-    tally.losses += 1;
-    day.netPnl -= STAKE_PER_PICK;
-  }
+  tally.wins += metrics.wins;
+  tally.losses += metrics.losses;
+  day.netPnl += metrics.netPnl;
   tally.days.set(dateIso, day);
 }
 
@@ -439,7 +446,7 @@ export async function computeCombinationRoi(
       `Observed ROI is not proven edge: treat a combination as suggestive only when its matchday-clustered 95% interval clears zero. Rows below ${MIN_SAMPLE} staked picks are noise.`,
       'Featured picks before frozen snapshots existed are rebuilt from archived markets, so pick identity and price are best-effort on older dates. Research-note rows settle the board note, often the shortest price, rather than independent advice.',
       'Draw No Bet archive prices are unreliable; direct DNB ROI is a price artifact, not an edge.',
-      'Voids return the stake and are excluded from stake, win rate and ROI. Flat one-unit staking throughout.',
+      'Voids return the stake and are excluded from stake, win rate and ROI. Quarter goal lines split into half-wins/half-losses that stake 0.5 of the unit. Flat one-unit staking throughout.',
     ],
   };
   cache.set(cacheKey, result);
