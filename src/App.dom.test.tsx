@@ -823,7 +823,7 @@ test('a slip this tab has never seen survives a save and a delete', async () => 
   );
 });
 
-test('a rejected market is disabled and never highlights or enters the ticket', async () => {
+test('a rejected market stays selectable as a manual pick', async () => {
   window.history.replaceState({}, '', `/?date=${REJECTED_DATE}`);
   const container = await renderApp();
 
@@ -837,14 +837,26 @@ test('a rejected market is disabled and never highlights or enters the ticket', 
     ...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
   ].find((button) => button.textContent?.includes('Manual FC to win'));
   assert.ok(tile, 'expected the Manual FC market tile');
-  assert.equal(tile.disabled, true, 'a rejected market is not clickable');
+  assert.equal(
+    tile.disabled,
+    false,
+    'the framework is guidance on a manual click, not a gate'
+  );
   assert.equal(tile.getAttribute('aria-pressed'), 'false');
-  assert.match(tile.title ?? '', /Fails a hard gate/);
+  assert.match(
+    tile.title ?? '',
+    /Fails a hard gate/,
+    'the decision stays visible on the tile'
+  );
 
   await click(tile);
 
-  assert.equal(tile.getAttribute('aria-pressed'), 'false', 'still not selected');
-  assert.doesNotMatch(container.textContent ?? '', /In Ticket @/);
+  assert.equal(
+    tile.getAttribute('aria-pressed'),
+    'true',
+    'the tile is highlighted'
+  );
+  assert.match(container.textContent ?? '', /In Ticket @/);
 });
 
 test('a qualified market highlights and enters the ticket on click', async () => {

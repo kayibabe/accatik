@@ -4,6 +4,7 @@ import { installDomTestEnv } from '../../utils/domTestEnv.ts';
 import { makeFixture, makeMarket } from '../../utils/testFactories.ts';
 import type { FixtureCardModel } from './fixtureShared.ts';
 import type { ValueVerdict } from '../../utils/valueVerdict.ts';
+import type { MarketFrameworkAssessment } from '../../framework/assessment.ts';
 
 installDomTestEnv();
 
@@ -114,6 +115,84 @@ test('the filtered-market count uses the full ladder, not the five-card shortlis
     container.textContent ?? '',
     /Markets · 2 of 6 meeting your filters/
   );
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('a rejected-but-fair tile stays clickable while a below-floor tile is disabled', async () => {
+  const framework = (
+    status: 'QUALIFIED' | 'REJECTED'
+  ): MarketFrameworkAssessment => ({
+    marketId: 'm',
+    selectionKey: '1X2-H',
+    status,
+    reasonCodes: status === 'REJECTED' ? ['EDGE_BELOW_MIN'] : [],
+    pModel: 0.6,
+    pFair: 0.55,
+    edge: 0.05,
+    relativeEdge: 0.09,
+    ev: 0.1,
+    evStress: 0.07,
+    pStress: 0.58,
+    fairOdds: 1.67,
+    confidence: 'Medium',
+    confidenceDowngrades: [],
+    flags: [],
+    marketContext: null,
+    oddsAgeSeconds: 60,
+    marketComplete: true,
+    benchmarkBook: 'Test Feed',
+    executionBook: 'Test Feed',
+    value: null,
+  });
+  const fair = {
+    ...makeMarket('fair', 2.0, '1X2', 'Fair FC Win'),
+    fairProbability: 75,
+    framework: framework('REJECTED'),
+  };
+  const floor = {
+    ...makeMarket('floor', 2.0, '1X2', 'Floor FC Win'),
+    fairProbability: 40,
+    framework: framework('QUALIFIED'),
+  };
+  const fixture = makeFixture({
+    id: 'f',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [fair, floor],
+  });
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      h(MarketTileGrid, {
+        model: model({ fixture, displayMarkets: [fair, floor], marketPoolSize: 2 }),
+        pickLabel: 'Recommended',
+        marketChipsActive: true,
+        onToggleMarket: () => {},
+      })
+    );
+  });
+
+  const tiles = [
+    ...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
+  ];
+  const fairTile = tiles.find((tile) => tile.textContent?.includes('Fair FC Win'));
+  const floorTile = tiles.find((tile) => tile.textContent?.includes('Floor FC Win'));
+
+  assert.ok(fairTile && floorTile, 'expected both market tiles');
+  assert.equal(
+    fairTile.disabled,
+    false,
+    'the framework decision is guidance, not a click gate'
+  );
+  assert.match(fairTile.title ?? '', /Fails a hard gate/);
+  assert.equal(floorTile.disabled, true, 'the fair-probability floor still blocks');
+  assert.match(floorTile.title ?? '', /probability floor/);
 
   await act(async () => root.unmount());
   container.remove();

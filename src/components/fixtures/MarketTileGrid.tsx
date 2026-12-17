@@ -99,15 +99,15 @@ export function MarketTileGrid({
           const fairFloorBlocked = !hasTicketFairProbability(
             market.fairProbability
           );
-          const frameworkBlocked = market.framework?.status !== 'QUALIFIED';
+          // The framework decision is guidance on the tile and the leg, never a
+          // click gate: the auto-builder is the surface that requires QUALIFIED.
           const frameworkCopy = market.framework
             ? frameworkDecisionCopy(
                 market.framework.status,
                 market.framework.reasonCodes
               )
-            : 'No framework decision attached — excluded from new tickets.';
-          const disabled =
-            !isPreMatch || ticketBlocked || fairFloorBlocked || frameworkBlocked;
+            : 'No framework decision attached yet.';
+          const disabled = !isPreMatch || ticketBlocked || fairFloorBlocked;
           const probability = marketProbability(market);
           const modelPct = modelPercentFor(market, fixture.modelProbabilities);
           const marketOutcome =
@@ -137,15 +137,13 @@ export function MarketTileGrid({
                   ? policy.reason
                   : fairFloorBlocked
                   ? `Below the ${MIN_TICKET_FAIR_PROBABILITY}% de-vigged probability floor — excluded from new tickets.`
-                  : frameworkBlocked
-                  ? frameworkCopy
                   : null,
                 market.rationale,
                 modelPct !== null
                   ? `API-Football model: ${fmtPercent(modelPct)}`
                   : null,
                 market.bookmaker,
-                !frameworkBlocked ? frameworkCopy : null,
+                frameworkCopy,
               ]
                 .filter(Boolean)
                 .join(' — ')}

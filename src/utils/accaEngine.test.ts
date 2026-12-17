@@ -274,6 +274,60 @@ test('a fixture with no framework-qualified market contributes no leg', () => {
   assert.deepEqual(legs, []);
 });
 
+test('a manual leg survives completion even when its framework assessment was rejected', () => {
+  const fixture = makeFixture({
+    id: 'manual',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      {
+        ...makeMarket('manual-1x2-h', 1.6, '1X2', 'Home FC Win'),
+        fairProbability: 75,
+        framework: marketFramework('manual-1x2-h', 'REJECTED'),
+      },
+    ],
+    framework: frameworkSummary('REJECTED'),
+  });
+  const manualLeg = makeLeg('manual', 'manual-1x2-h', 1.6, {
+    fairProbability: 75,
+    framework: marketFramework('manual-1x2-h', 'REJECTED'),
+    manual: true,
+  });
+
+  const legs = completeAccaToTargetOdds([fixture], [manualLeg], 5, 'balanced');
+
+  assert.deepEqual(
+    legs.map((leg) => leg.marketId),
+    ['manual-1x2-h']
+  );
+});
+
+test('an auto-built rejected leg is still dropped by completion', () => {
+  const fixture = makeFixture({
+    id: 'auto',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      {
+        ...makeMarket('auto-1x2-h', 1.6, '1X2', 'Home FC Win'),
+        fairProbability: 75,
+        framework: marketFramework('auto-1x2-h', 'REJECTED'),
+      },
+    ],
+    framework: frameworkSummary('REJECTED'),
+  });
+  const staleLeg = makeLeg('auto', 'auto-1x2-h', 1.6, {
+    fairProbability: 75,
+    framework: marketFramework('auto-1x2-h', 'REJECTED'),
+  });
+
+  const legs = completeAccaToTargetOdds([fixture], [staleLeg], 5, 'balanced');
+
+  assert.deepEqual(legs, []);
+});
+
 test('unqualified markets cannot enter product or measurement tickets', () => {
   const fixture = makeFixture({
     id: 'shadow',

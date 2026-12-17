@@ -259,6 +259,8 @@ export interface AccaLeg {
   rationale: string;
   bookmaker?: string;
   locked?: boolean;
+  /** Set when the user clicked this market rather than the auto-builder. */
+  manual?: boolean;
   /** Framework decision copied from the market this leg was built from. */
   framework?: MarketFrameworkAssessment;
 }

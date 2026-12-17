@@ -778,8 +778,9 @@ export default function App() {
     if (!isPreMatchFixture(fixture)) return;
     // Analytics-only and below-floor selections cannot enter a new ticket.
     if (!isTicketMarketAllowed(market, fixture)) return;
-    // Manual clicks follow the same assessment contract as the auto-builder.
-    if (market.framework?.status !== 'QUALIFIED') return;
+    // The framework is guidance for manual picks, not a gate on them: its
+    // decision stays on the leg and the tile, while the auto-builder still
+    // admits QUALIFIED markets only.
 
     setSelectedLegs((prev) => {
       const existing = prev.find((l) => l.fixtureId === fixture.id);
@@ -806,6 +807,7 @@ export default function App() {
         rationale: market.rationale,
         framework: market.framework,
         locked: existing?.locked ?? false,
+        manual: true,
       };
 
       if (existing) {

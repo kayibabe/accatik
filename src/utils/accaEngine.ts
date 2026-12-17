@@ -138,8 +138,10 @@ export function completeAccaToTargetOdds(
   options: BuildOptions = {}
 ): AccaLeg[] {
   // Existing legs can come from a cached slate, a saved slip or a manual click.
-  // Re-check selection, fair probability and current framework qualification
-  // before the early target return can preserve them.
+  // Re-check selection and fair probability before the early target return can
+  // preserve them. A manual pick is an explicit user choice, so it survives a
+  // rebuild even when the framework would not have chosen it; auto-built legs
+  // must still clear the current framework gate.
   const legCap = Math.min(
     Math.max(1, Math.round(maxLegs)),
     MAX_ACCA_LEGS
@@ -149,6 +151,7 @@ export function completeAccaToTargetOdds(
     .filter(
       (leg) =>
         options.allowUnassessedReplay === true ||
+        leg.manual === true ||
         leg.framework?.status === 'QUALIFIED'
     )
     .slice(0, legCap);
