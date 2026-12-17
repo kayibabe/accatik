@@ -62,7 +62,7 @@ test('zero qualified markets explains that auto-build cannot add legs', () => {
   assert.ok(copy);
   assert.match(copy.headline, /qualified picks/i);
   assert.match(copy.detail, /2 priced matches/);
-  assert.match(copy.detail, /manually/i);
+  assert.match(copy.detail, /fixture board/i);
 });
 
 test('a slate with no assessed fixtures gets a different explanation', () => {

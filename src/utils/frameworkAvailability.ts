@@ -27,7 +27,7 @@ export function noQualifiedPicksCopy(
     return {
       headline: 'No fixtures could be assessed on this matchday',
       detail:
-        'There is no priced slate with enough model history yet. Pick a pre-match odd on the fixture board manually, or choose another matchday.',
+        'There is no priced slate with enough model history yet. Choose another matchday with assessed pre-match prices.',
     };
   }
 
@@ -47,6 +47,6 @@ export function noQualifiedPicksCopy(
     headline: 'No framework-qualified picks today',
     detail:
       `${boardText}, but none cleared the data, model and price gates. ` +
-      `Auto-build has no eligible legs. Add picks manually from any pre-match odd on the fixture board, or choose another matchday.`,
+      `Auto-build has no eligible legs, and only markets that clear the gates can be added from the fixture board. Choose another matchday.`,
   };
 }

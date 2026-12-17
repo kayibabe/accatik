@@ -22,6 +22,9 @@ const OTHER_DATE = '1999-03-07';
 /** A matchday whose market clears the price floor but fails the framework gate. */
 const REJECTED_DATE = '2000-01-02';
 
+/** A matchday with a fully qualified market and no auto-built legs. */
+const QUALIFIED_DATE = '2000-01-03';
+
 /**
  * Today in the app's Central Africa Time calendar — the matchday the board
  * opens on, so a slip dated here lands in the same archive group as a slip
@@ -155,6 +158,8 @@ function slateFor(date: string): DailySlateResponse {
   const fixtures =
     date === REJECTED_DATE
       ? [rejectedFixture()]
+      : date === QUALIFIED_DATE
+      ? [boardFixture('f-qualified', 'Qualified FC', 'Passing Rovers')]
       : date === OTHER_DATE
       ? [boardFixture('f-archive', 'Archive FC', 'Museum AFC')]
       : [
@@ -172,10 +177,13 @@ function slateFor(date: string): DailySlateResponse {
     strategyName: 'Balanced',
     strategySummary: 'Test strategy summary.',
     fixtures,
-    recommendedLegIds: fixtures.map((fixture) => ({
-      fixtureId: fixture.id,
-      marketId: fixture.markets[0].id,
-    })),
+    recommendedLegIds:
+      date === QUALIFIED_DATE
+        ? []
+        : fixtures.map((fixture) => ({
+            fixtureId: fixture.id,
+            marketId: fixture.markets[0].id,
+          })),
     sources: [],
     cachedAt: `cached-${date}`,
   };
@@ -837,4 +845,36 @@ test('a rejected market is disabled and never highlights or enters the ticket', 
 
   assert.equal(tile.getAttribute('aria-pressed'), 'false', 'still not selected');
   assert.doesNotMatch(container.textContent ?? '', /In Ticket @/);
+});
+
+test('a qualified market highlights and enters the ticket on click', async () => {
+  window.history.replaceState({}, '', `/?date=${QUALIFIED_DATE}`);
+  const container = await renderApp();
+
+  await waitFor(
+    () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
+        .some((button) => button.textContent?.includes('Qualified FC to win')),
+    'the qualified market tile'
+  );
+  const tile = [
+    ...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
+  ].find((button) => button.textContent?.includes('Qualified FC to win'));
+  assert.ok(tile, 'expected the Qualified FC market tile');
+  assert.equal(tile.disabled, false, 'a qualified market is clickable');
+  assert.equal(tile.getAttribute('aria-pressed'), 'true', 'the auto-builder selected it');
+
+  await click(tile);
+
+  assert.equal(
+    tile.getAttribute('aria-pressed'),
+    'false',
+    'clicking a selected qualified market removes it'
+  );
+  assert.doesNotMatch(container.textContent ?? '', /In Ticket @/);
+
+  await click(tile);
+
+  assert.equal(tile.getAttribute('aria-pressed'), 'true', 'the tile is highlighted');
+  assert.match(container.textContent ?? '', /In Ticket @/);
 });

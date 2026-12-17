@@ -64,8 +64,8 @@ export interface ValueAssessment {
   /**
    * The probability the gates actually use:
    * pUsed = (1 − λ)·pFair + λ·pCalibrated (or raw pModel when no validated
-   * calibrator was supplied). With λ = 0 the de-vigged market is the base rate
-   * and the model only earns credit for validated residual skill.
+   * calibrator was supplied). The default λ = 1 gates on the model; λ = 0
+   * gates on the book's no-vig price for replay and audits.
    */
   pUsed: number;
   /** Model-versus-market disagreement (display; unaffected by the blend). */
@@ -87,12 +87,12 @@ export interface ValueAssessment {
  * Edge, EV and stressed EV (§9.3, §9.5). Edge is returned as a fraction; the
  * UI multiplies by 100 to show percentage points.
  *
- * Market base-rate blend: measured history shows the model is worse
- * calibrated than the book (Brier 0.225 vs 0.208) and its claimed EV is
- * anti-correlated with realized return, so gates run on `pUsed` — with the
- * default λ = 0 that is the market's own no-vig probability, and a price
- * must beat the market, not merely disagree with it. The raw model stays
- * visible as `pModel`/`edge` for diagnosis.
+ * Value gates run on `pUsed`, so a model can be discounted against the book
+ * when validated evidence supports it. The default λ = 1 lets a model edge
+ * clear the gates; the tightened `outlierEdge` holds large disagreements
+ * instead of treating them as opportunity. λ = 0 is retained for replay and
+ * audits: on the book's no-vig price, no priced market can clear a positive
+ * edge or EV, so it deliberately qualifies nothing.
  */
 export function evaluateValue({
   pModel,

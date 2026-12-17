@@ -227,7 +227,7 @@ export function ValueDecision({ model, compact, action }: ValueDecisionProps) {
               </span>
               <span className="text-slate-300">·</span>
               <span
-                title="Expected value on the gate probability: pUsed = (1 − λ)·fair + λ·model, λ = modelBlendLambda (currently 0 — the market's no-vig price is the base rate until the model beats the book out-of-sample)."
+                title="Expected value on the gate probability: pUsed = (1 − λ)·fair + λ·model, where λ is modelBlendLambda; large model–market gaps are held for review."
               >
                 EV{' '}
                 {fmtSignedPercent(numbers.ev === null ? null : numbers.ev * 100, 1)}

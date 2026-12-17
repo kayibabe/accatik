@@ -93,13 +93,27 @@ test('an edge above the outlier threshold is flagged', () => {
   assert.deepEqual(value.hardFail, []);
 });
 
-test('by default the market price is the base rate and must be beaten', () => {
-  // λ = 0: pUsed is the de-vigged book, so EV is negative at any price with
-  // margin and nothing qualifies until the model earns blend credit.
-  const value = evaluateValue({ pModel: 0.7, pFair: 0.652, odds: 1.5 });
+test('by default a genuine model edge over the market can clear the gates', () => {
+  const value = evaluateValue({ pModel: 0.72, pFair: 0.652, odds: 1.5 });
+  assert.ok(close(value.pUsed, 0.72));
+  assert.ok(close(value.edge, 0.068), 'disagreement stays visible');
+  assert.ok(close(value.edgeUsed, 0.068));
+  assert.ok(close(value.fairOdds, 1 / 0.72), 'break-even stays the model price');
+  assert.ok(value.ev > 0);
+  assert.ok(value.evStress > 0);
+  assert.deepEqual(value.hardFail, []);
+  assert.equal(value.outlier, false);
+});
+
+test('the book-only blend qualifies nothing and is kept for audits', () => {
+  const value = evaluateValue({
+    pModel: 0.72,
+    pFair: 0.652,
+    odds: 1.5,
+    config: { modelBlendLambda: 0 },
+  });
   assert.ok(close(value.pUsed, 0.652));
-  assert.ok(close(value.edge, 0.048), 'disagreement stays visible');
-  assert.ok(close(value.fairOdds, 1 / 0.7), 'break-even stays the model price');
+  assert.ok(close(value.edge, 0.068), 'the raw disagreement stays visible');
   assert.ok(value.ev < 0);
   assert.ok(value.hardFail.includes('EDGE_BELOW_MIN'));
   assert.ok(value.hardFail.includes('NON_POSITIVE_EV'));
@@ -147,6 +161,7 @@ test('the blend uses calibrated probability without rewriting raw model diagnost
     pModelCalibrated: 0.65,
     pFair: 0.6,
     odds: 1.6,
+    config: { modelBlendLambda: 0 },
   });
   assert.ok(close(bookOnly.pUsed, 0.6), 'λ=0 remains book-only');
 });

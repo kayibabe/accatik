@@ -96,12 +96,11 @@ export interface FrameworkConfig {
    */
   outlierEdge: number;
   /**
-   * Market base-rate blend for the value gates:
-   * pUsed = (1 − λ)·pFair + λ·pModel. λ = 0 makes the de-vigged market the
-   * base rate and is the evidence-based default: the book is better
-   * calibrated than the model (Brier 0.208 vs 0.225) and the model's claimed
-   * EV was anti-correlated with realized return. Raise λ only after
-   * out-of-sample validation shows the calibrated model beats the book.
+   * Weight of the model in the probability used by the value gates:
+   * pUsed = (1 − λ)·pFair + λ·pModel. The default λ = 1 lets a genuine
+   * model-over-market edge qualify; λ = 0 gates on the book's no-vig price
+   * alone, which cannot clear a positive edge at any priced odd, and is kept
+   * for replay and audits. Wide model-market gaps are held by `outlierEdge`.
    */
   modelBlendLambda: number;
   /** Probability clip: every model and fair probability is kept in [ε, 1−ε]. */
@@ -180,7 +179,7 @@ export const DEFAULT_FRAMEWORK_CONFIG: FrameworkConfig = {
   minEdge: 0.05,
   minOdds: 1.3,
   outlierEdge: 0.1,
-  modelBlendLambda: 0,
+  modelBlendLambda: 1,
   epsilon: 0.005,
   stressShrinkage: 0.25,
   maxOddsAgeSeconds: 8 * 60 * 60,

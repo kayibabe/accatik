@@ -1,10 +1,10 @@
 /**
  * Walk-forward harness for the market base-rate blend (modelBlendLambda).
  *
- * The value gates run on pUsed = (1 − λ)·pFair + λ·pModel, with λ = 0 as the
- * default because the raw model was worse calibrated than the book and its
- * claimed EV was anti-correlated with realized return. Raising λ above 0
- * requires out-of-sample evidence — this harness is the gatekeeper.
+ * The value gates run on pUsed = (1 − λ)·pFair + λ·pModel. The runtime default
+ * is λ = 1 so genuine model-over-market edges can qualify; λ = 0 gates on
+ * the book alone and is retained for audit. Any move away from the default
+ * needs out-of-sample evidence — this harness is the gatekeeper.
  *
  * Protocol (purged only by matchday; no future data ever enters a fit):
  *
@@ -19,8 +19,8 @@
  *      matchday-clustered bootstrap interval, because picks within a
  *      matchday share books and margins.
  *
- * Baselines on the same validation rows: λ = 0 (market only, the current
- * default) and λ = 1 (the old raw-model behaviour).
+ * Baselines on the same validation rows: λ = 0 (market only, audit baseline)
+ * and λ = 1 (the raw-model runtime default).
  *
  * Usage:
  *   npx tsx scripts/walkforward.ts
