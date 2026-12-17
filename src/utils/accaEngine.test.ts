@@ -328,6 +328,61 @@ test('an auto-built rejected leg is still dropped by completion', () => {
   assert.deepEqual(legs, []);
 });
 
+test('a manual below-floor leg survives completion', () => {
+  const fixture = makeFixture({
+    id: 'below',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      {
+        ...makeMarket('below-1x2-h', 3.5, '1X2', 'Home FC Win'),
+        fairProbability: 40,
+        framework: marketFramework('below-1x2-h', 'REJECTED'),
+      },
+    ],
+    framework: frameworkSummary('REJECTED'),
+  });
+  const manualLeg = makeLeg('below', 'below-1x2-h', 3.5, {
+    fairProbability: 40,
+    framework: marketFramework('below-1x2-h', 'REJECTED'),
+    manual: true,
+  });
+
+  const legs = completeAccaToTargetOdds([fixture], [manualLeg], 5, 'balanced');
+
+  assert.deepEqual(
+    legs.map((leg) => leg.marketId),
+    ['below-1x2-h'],
+    'the floor applies to auto-built legs, not a user pick'
+  );
+});
+
+test('an auto-built below-floor leg is still dropped by completion', () => {
+  const fixture = makeFixture({
+    id: 'auto-below',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      {
+        ...makeMarket('auto-below-1x2-h', 3.5, '1X2', 'Home FC Win'),
+        fairProbability: 40,
+        framework: marketFramework('auto-below-1x2-h', 'QUALIFIED'),
+      },
+    ],
+    framework: frameworkSummary('QUALIFIED'),
+  });
+  const staleLeg = makeLeg('auto-below', 'auto-below-1x2-h', 3.5, {
+    fairProbability: 40,
+    framework: marketFramework('auto-below-1x2-h', 'QUALIFIED'),
+  });
+
+  const legs = completeAccaToTargetOdds([fixture], [staleLeg], 5, 'balanced');
+
+  assert.deepEqual(legs, []);
+});
+
 test('unqualified markets cannot enter product or measurement tickets', () => {
   const fixture = makeFixture({
     id: 'shadow',

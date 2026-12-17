@@ -19,7 +19,7 @@ type Root = ReturnType<typeof createRoot>;
  */
 const OTHER_DATE = '1999-03-07';
 
-/** A matchday whose market clears the price floor but fails the framework gate. */
+/** A matchday whose market is below the floor and fails the framework gate. */
 const REJECTED_DATE = '2000-01-02';
 
 /** A matchday with a fully qualified market and no auto-built legs. */
@@ -144,6 +144,9 @@ function rejectedFixture(): Fixture {
     markets: [
       {
         ...market,
+        // Below the 70% floor and rejected by the framework: manual selection
+        // must still take it, since neither gate applies to a user's own pick.
+        fairProbability: 40,
         framework: {
           ...market.framework!,
           status: 'REJECTED',
@@ -823,7 +826,7 @@ test('a slip this tab has never seen survives a save and a delete', async () => 
   );
 });
 
-test('a rejected market stays selectable as a manual pick', async () => {
+test('a rejected, below-floor market stays selectable as a manual pick', async () => {
   window.history.replaceState({}, '', `/?date=${REJECTED_DATE}`);
   const container = await renderApp();
 

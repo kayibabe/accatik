@@ -120,7 +120,7 @@ test('the filtered-market count uses the full ladder, not the five-card shortlis
   container.remove();
 });
 
-test('a rejected-but-fair tile stays clickable while a below-floor tile is disabled', async () => {
+test('a rejected-but-fair tile and a below-floor tile both stay clickable', async () => {
   const framework = (
     status: 'QUALIFIED' | 'REJECTED'
   ): MarketFrameworkAssessment => ({
@@ -191,8 +191,17 @@ test('a rejected-but-fair tile stays clickable while a below-floor tile is disab
     'the framework decision is guidance, not a click gate'
   );
   assert.match(fairTile.title ?? '', /Fails a hard gate/);
-  assert.equal(floorTile.disabled, true, 'the fair-probability floor still blocks');
+  assert.equal(
+    floorTile.disabled,
+    false,
+    'the floor is guidance on a manual pick, not a click gate'
+  );
   assert.match(floorTile.title ?? '', /probability floor/);
+  assert.match(
+    floorTile.title ?? '',
+    /auto-build/,
+    'the tooltip says who the floor still applies to'
+  );
 
   await act(async () => root.unmount());
   container.remove();

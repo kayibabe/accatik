@@ -53,7 +53,7 @@ import {
   calculateTotalOdds,
 } from './utils/accaMath.ts';
 import { completeAccaToTargetOdds } from './utils/accaEngine.ts';
-import { isTicketMarketAllowed } from './utils/marketPolicy.ts';
+import { isTicketAllowed } from './utils/marketPolicy.ts';
 import {
   eligiblePositiveReadPicks,
   mergePositiveReadPicks,
@@ -776,8 +776,10 @@ export default function App() {
   const handleToggleMarket = (fixture: Fixture, market: MarketOption) => {
     // A price on a live or finished match is not a bet that can be placed.
     if (!isPreMatchFixture(fixture)) return;
-    // Analytics-only and below-floor selections cannot enter a new ticket.
-    if (!isTicketMarketAllowed(market, fixture)) return;
+    // Analytics-only selections cannot enter a new ticket. The fair-probability
+    // floor stays with auto-build and the Recommended badge: a manual pick is
+    // the user's call, and the tile still shows the floor as guidance.
+    if (!isTicketAllowed(market, fixture)) return;
     // The framework is guidance for manual picks, not a gate on them: its
     // decision stays on the leg and the tile, while the auto-builder still
     // admits QUALIFIED markets only.

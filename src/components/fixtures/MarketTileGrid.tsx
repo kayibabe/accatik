@@ -99,15 +99,16 @@ export function MarketTileGrid({
           const fairFloorBlocked = !hasTicketFairProbability(
             market.fairProbability
           );
-          // The framework decision is guidance on the tile and the leg, never a
-          // click gate: the auto-builder is the surface that requires QUALIFIED.
+          // Both the framework decision and the fair-probability floor are
+          // guidance on a manual pick, never a click gate: the auto-builder is
+          // the surface that requires QUALIFIED and the 70% floor.
           const frameworkCopy = market.framework
             ? frameworkDecisionCopy(
                 market.framework.status,
                 market.framework.reasonCodes
               )
             : 'No framework decision attached yet.';
-          const disabled = !isPreMatch || ticketBlocked || fairFloorBlocked;
+          const disabled = !isPreMatch || ticketBlocked;
           const probability = marketProbability(market);
           const modelPct = modelPercentFor(market, fixture.modelProbabilities);
           const marketOutcome =
@@ -135,8 +136,9 @@ export function MarketTileGrid({
                   ? 'Kickoff has passed — this price is no longer available for a new bet.'
                   : ticketBlocked
                   ? policy.reason
-                  : fairFloorBlocked
-                  ? `Below the ${MIN_TICKET_FAIR_PROBABILITY}% de-vigged probability floor — excluded from new tickets.`
+                  : null,
+                fairFloorBlocked
+                  ? `Below the ${MIN_TICKET_FAIR_PROBABILITY}% de-vigged probability floor — auto-build and the Recommended badge skip it, but you can still pick it.`
                   : null,
                 market.rationale,
                 modelPct !== null
