@@ -629,13 +629,13 @@ export default function App() {
   useEffect(() => {
     const controls = slateControlsRef.current;
     fetchSlateForDate(
-      todayDate,
+      selectedDate,
       controls.strategy,
       controls.minOdds,
       controls.maxLegs,
       false
     );
-  }, [fetchSlateForDate, todayDate]);
+  }, [fetchSlateForDate, selectedDate]);
 
   // Rebuild legs from the current matchday's slate when a cached response lands.
   useEffect(() => {
@@ -778,7 +778,7 @@ export default function App() {
     if (!isPreMatchFixture(fixture)) return;
     // Analytics-only and below-floor selections cannot enter a new ticket.
     if (!isTicketMarketAllowed(market, fixture)) return;
-    // A manual click follows the same assessment contract as the auto-builder.
+    // Manual clicks follow the same assessment contract as the auto-builder.
     if (market.framework?.status !== 'QUALIFIED') return;
 
     setSelectedLegs((prev) => {

@@ -50,6 +50,7 @@ function model(overrides: Partial<FixtureCardModel> = {}): FixtureCardModel {
     isExpanded: false,
     activeLeg: null,
     displayMarkets: [],
+    marketPoolSize: 0,
     tableMarkets: [],
     deepAnalysis: undefined,
     isAnalyzing: false,

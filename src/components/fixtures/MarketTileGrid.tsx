@@ -4,7 +4,11 @@ import { evaluateMarketSettlement } from '../../utils/accaMath.ts';
 import { marketProbability } from '../../utils/probability.ts';
 import { fmtOdds, fmtPercent } from '../../utils/format.ts';
 import { frameworkDecisionCopy, frameworkStatusLabel } from '../../utils/frameworkCopy.ts';
-import { ticketPolicyFor } from '../../utils/marketPolicy.ts';
+import {
+  hasTicketFairProbability,
+  MIN_TICKET_FAIR_PROBABILITY,
+  ticketPolicyFor,
+} from '../../utils/marketPolicy.ts';
 import { frameworkDot } from '../../utils/uiTone.ts';
 import { SettlementLabel } from '../SettlementLabel.tsx';
 import { MarketLabelText } from '../ui/MarketLabel.tsx';
@@ -32,6 +36,7 @@ export function MarketTileGrid({
   const {
     fixture,
     displayMarkets,
+    marketPoolSize,
     activeLeg,
     pickMarket,
     angle,
@@ -54,7 +59,7 @@ export function MarketTileGrid({
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="text-xs font-medium uppercase tracking-wide text-slate-600">
           {marketChipsActive
-            ? `Markets · ${displayMarkets.length} of ${fixture.markets.length} meeting your filters`
+            ? `Markets · ${displayMarkets.length} of ${marketPoolSize} meeting your filters`
             : 'Markets · ranked by win probability'}
         </p>
         {!marketChipsActive &&
@@ -91,7 +96,18 @@ export function MarketTileGrid({
             model.valueVerdict.market?.id === market.id;
           const policy = ticketPolicyFor(market, fixture);
           const ticketBlocked = !policy.allowInTicket;
-          const disabled = !isPreMatch || ticketBlocked;
+          const fairFloorBlocked = !hasTicketFairProbability(
+            market.fairProbability
+          );
+          const frameworkBlocked = market.framework?.status !== 'QUALIFIED';
+          const frameworkCopy = market.framework
+            ? frameworkDecisionCopy(
+                market.framework.status,
+                market.framework.reasonCodes
+              )
+            : 'No framework decision attached — excluded from new tickets.';
+          const disabled =
+            !isPreMatch || ticketBlocked || fairFloorBlocked || frameworkBlocked;
           const probability = marketProbability(market);
           const modelPct = modelPercentFor(market, fixture.modelProbabilities);
           const marketOutcome =
@@ -119,18 +135,17 @@ export function MarketTileGrid({
                   ? 'Kickoff has passed — this price is no longer available for a new bet.'
                   : ticketBlocked
                   ? policy.reason
+                  : fairFloorBlocked
+                  ? `Below the ${MIN_TICKET_FAIR_PROBABILITY}% de-vigged probability floor — excluded from new tickets.`
+                  : frameworkBlocked
+                  ? frameworkCopy
                   : null,
                 market.rationale,
                 modelPct !== null
                   ? `API-Football model: ${fmtPercent(modelPct)}`
                   : null,
                 market.bookmaker,
-                market.framework
-                  ? frameworkDecisionCopy(
-                      market.framework.status,
-                      market.framework.reasonCodes
-                    )
-                  : null,
+                !frameworkBlocked ? frameworkCopy : null,
               ]
                 .filter(Boolean)
                 .join(' — ')}

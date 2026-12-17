@@ -127,6 +127,8 @@ export interface FixtureCardModel {
   isExpanded: boolean;
   activeLeg: AccaLeg | null;
   displayMarkets: MarketOption[];
+  /** Priced outcomes available before type, probability and price filters. */
+  marketPoolSize: number;
   tableMarkets: MarketOption[];
   deepAnalysis: DeepAnalysisResponse | undefined;
   isAnalyzing: boolean;

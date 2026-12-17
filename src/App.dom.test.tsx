@@ -19,6 +19,9 @@ type Root = ReturnType<typeof createRoot>;
  */
 const OTHER_DATE = '1999-03-07';
 
+/** A matchday whose market clears the price floor but fails the framework gate. */
+const REJECTED_DATE = '2000-01-02';
+
 /**
  * Today in the app's Central Africa Time calendar — the matchday the board
  * opens on, so a slip dated here lands in the same archive group as a slip
@@ -129,9 +132,30 @@ function boardFixture(id: string, homeTeam: string, awayTeam: string): Fixture {
   });
 }
 
+function rejectedFixture(): Fixture {
+  const fixture = boardFixture('f-manual', 'Manual FC', 'Rejected Rovers');
+  const market = fixture.markets[0];
+  return {
+    ...fixture,
+    matchDateIso: REJECTED_DATE,
+    markets: [
+      {
+        ...market,
+        framework: {
+          ...market.framework!,
+          status: 'REJECTED',
+          reasonCodes: ['EDGE_BELOW_MIN'],
+        },
+      },
+    ],
+  };
+}
+
 function slateFor(date: string): DailySlateResponse {
   const fixtures =
-    date === OTHER_DATE
+    date === REJECTED_DATE
+      ? [rejectedFixture()]
+      : date === OTHER_DATE
       ? [boardFixture('f-archive', 'Archive FC', 'Museum AFC')]
       : [
           boardFixture('f-alpha', 'Alpha Rovers', 'Beta Town'),
@@ -789,4 +813,28 @@ test('a slip this tab has never seen survives a save and a delete', async () => 
     foreignRaw,
     'and the delete still leaves the unseen key alone'
   );
+});
+
+test('a rejected market is disabled and never highlights or enters the ticket', async () => {
+  window.history.replaceState({}, '', `/?date=${REJECTED_DATE}`);
+  const container = await renderApp();
+
+  await waitFor(
+    () =>
+      [...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')]
+        .some((button) => button.textContent?.includes('Manual FC to win')),
+    'the rejected market tile'
+  );
+  const tile = [
+    ...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
+  ].find((button) => button.textContent?.includes('Manual FC to win'));
+  assert.ok(tile, 'expected the Manual FC market tile');
+  assert.equal(tile.disabled, true, 'a rejected market is not clickable');
+  assert.equal(tile.getAttribute('aria-pressed'), 'false');
+  assert.match(tile.title ?? '', /Fails a hard gate/);
+
+  await click(tile);
+
+  assert.equal(tile.getAttribute('aria-pressed'), 'false', 'still not selected');
+  assert.doesNotMatch(container.textContent ?? '', /In Ticket @/);
 });

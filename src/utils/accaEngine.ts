@@ -137,9 +137,9 @@ export function completeAccaToTargetOdds(
   maxLegs = MAX_ACCA_LEGS,
   options: BuildOptions = {}
 ): AccaLeg[] {
-  // Existing legs can come from a cached slate, a saved slip or a manual click
-  // that predates the policy. Re-check selection, fair probability and current
-  // framework qualification before the early target return can preserve them.
+  // Existing legs can come from a cached slate, a saved slip or a manual click.
+  // Re-check selection, fair probability and current framework qualification
+  // before the early target return can preserve them.
   const legCap = Math.min(
     Math.max(1, Math.round(maxLegs)),
     MAX_ACCA_LEGS

@@ -645,6 +645,7 @@ export function FixtureBoard({
         isExpanded,
         activeLeg: selectedByFixture.get(fixture.id) ?? null,
         displayMarkets,
+        marketPoolSize: boardMarketPool(fixture, slateFilters).length,
         tableMarkets,
         deepAnalysis,
         isAnalyzing: Boolean(analyzingIds[fixture.id]),
