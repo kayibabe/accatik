@@ -149,7 +149,7 @@ export function MarketTileGrid({
               ]
                 .filter(Boolean)
                 .join(' — ')}
-              className={`group flex min-h-[60px] flex-col justify-between rounded-lg border p-2.5 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 disabled:saturate-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700 ${
+              className={`group flex min-h-[60px] flex-col justify-between rounded-lg border p-2.5 text-left transition-colors cursor-pointer disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700 ${
                 isSelected
                   ? 'border-emerald-700 bg-emerald-700 text-white'
                   : unselectedTone
