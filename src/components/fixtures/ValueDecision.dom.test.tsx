@@ -70,6 +70,7 @@ function model(overrides: Partial<FixtureCardModel> = {}): FixtureCardModel {
     analystNote: null,
     noteBand: null,
     noteOutcome: null,
+    modelAdviceOutcome: null,
     weeklyExposure: null,
     shortestPrice: null,
     isPreMatch: true,
@@ -172,4 +173,145 @@ test('a derived research note has no settlement chip', async () => {
 
   assert.match(text, /Key read/);
   assert.doesNotMatch(text, /Note:/);
+});
+
+test('the model advice is visible on the card without expanding the brief', async () => {
+  const container = await render(
+    model({
+      fixture: makeFixture({
+        id: 'f',
+        status: 'Scheduled',
+        markets: [],
+        modelAdvice: 'Double Chance: Draw or Team B',
+      }),
+      analystNote: 'Provider read Solid line',
+      noteBand: 'Solid',
+      noteOutcome: 'Win',
+    })
+  );
+  const text = container.textContent ?? '';
+
+  assert.match(text, /Provider read/);
+  assert.match(text, /1X2 model favours/);
+  assert.match(text, /Double Chance: Draw or Team B/);
+  assert.match(text, /Note: Won/);
+  assert.ok(
+    (text.indexOf('Provider read') ?? -1) < text.indexOf('1X2 model favours'),
+    'the advice sits directly under the provider read line'
+  );
+});
+
+test('a fixture without model advice shows no advice row', async () => {
+  const container = await render(model());
+  const text = container.textContent ?? '';
+
+  assert.doesNotMatch(text, /1X2 model favours/);
+});
+
+function adviceFixture(status: 'Finished' | 'Void') {
+  return makeFixture({
+    id: 'f',
+    status,
+    markets: [makeMarket('f-1x2-h', 1.9, '1X2', 'Home FC Win')],
+    modelAdvice: 'Home FC Win',
+  });
+}
+
+test('a settled model advice is qualified as won, lost or void', async () => {
+  const won = await render(
+    model({ fixture: adviceFixture('Finished'), modelAdviceOutcome: 'Win' })
+  );
+  assert.match(won.textContent ?? '', /Advice: Won/);
+
+  const lost = await render(
+    model({ fixture: adviceFixture('Finished'), modelAdviceOutcome: 'Lost' })
+  );
+  assert.match(lost.textContent ?? '', /Advice: Lost/);
+
+  const voided = await render(
+    model({ fixture: adviceFixture('Void'), modelAdviceOutcome: 'Void' })
+  );
+  assert.match(voided.textContent ?? '', /Advice: Void/);
+});
+
+test('an unsettled match carries no result on the advice line', async () => {
+  const container = await render(
+    model({
+      fixture: makeFixture({
+        id: 'f',
+        status: 'Live',
+        markets: [],
+        modelAdvice: 'Home FC Win',
+      }),
+      modelAdviceOutcome: null,
+    })
+  );
+  const text = container.textContent ?? '';
+
+  assert.match(text, /1X2 model favours/);
+  assert.doesNotMatch(text, /Advice:/);
+});
+
+test('the advice line sits in a coloured box of its own', async () => {
+  const container = await render(
+    model({
+      fixture: makeFixture({
+        id: 'f',
+        markets: [],
+        modelAdvice: 'Home FC Win',
+      }),
+      modelAdviceOutcome: 'Win',
+    })
+  );
+
+  const box = adviceBox(container, 'bg-emerald-50');
+  assert.ok(box, 'a won advice line is boxed in green');
+  assert.match(box?.textContent ?? '', /1X2 model favours/);
+  assert.match(box?.textContent ?? '', /Advice: Won/);
+});
+
+function adviceBox(
+  container: HTMLElement,
+  tone: string
+): HTMLElement | undefined {
+  return [...container.querySelectorAll<HTMLElement>('div')].find(
+    (el) =>
+      el.classList.contains(tone) &&
+      (el.textContent ?? '').includes('1X2 model favours')
+  );
+}
+
+test('an unsettled advice line keeps the model colour', async () => {
+  const container = await render(
+    model({
+      fixture: makeFixture({
+        id: 'f',
+        status: 'Scheduled',
+        markets: [],
+        modelAdvice: 'Home FC Win',
+      }),
+      modelAdviceOutcome: null,
+    })
+  );
+
+  const box = adviceBox(container, 'bg-sky-50');
+  assert.ok(box, 'before kickoff the advice line wears the sky box');
+  assert.doesNotMatch(box?.textContent ?? '', /Advice:/);
+});
+
+test('a settled advice box takes the colour of its result', async () => {
+  const won = await render(
+    model({ fixture: adviceFixture('Finished'), modelAdviceOutcome: 'Win' })
+  );
+  assert.ok(adviceBox(won, 'bg-emerald-50'), 'a won advice line is green');
+
+  const lost = await render(
+    model({ fixture: adviceFixture('Finished'), modelAdviceOutcome: 'Lost' })
+  );
+  assert.ok(adviceBox(lost, 'bg-red-50'), 'a lost advice line is red');
+
+  const voided = await render(
+    model({ fixture: adviceFixture('Void'), modelAdviceOutcome: 'Void' })
+  );
+  assert.ok(adviceBox(voided, 'bg-amber-50'), 'a void advice line is amber');
 });

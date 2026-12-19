@@ -1,5 +1,5 @@
 import type { Fixture, MarketOption, MarketType } from '../types/fixtures.ts';
-import { getAnalystNote, resolveAnalystNoteMarket } from './analystNote.ts';
+import { getAnalystNote, resolveCardNoteMarket } from './analystNote.ts';
 import {
   MARKET_SELECTION_CATALOG,
   resolveMarketSelection,
@@ -327,7 +327,7 @@ export function noteConfidence(
 ): AngleConfidence | null {
   const market =
     noteMarket === undefined
-      ? resolveAnalystNoteMarket(fixture, getAnalystNote(fixture))
+      ? resolveCardNoteMarket(fixture, getAnalystNote(fixture))
       : noteMarket;
   return market ? angleConfidence(marketProbability(market)) : null;
 }

@@ -119,6 +119,40 @@ export const SETTLEMENT_LABEL_TONE: Record<
   Pending: { normal: 'text-slate-600', inverted: 'text-slate-100' },
 };
 
+/**
+ * The card's "1X2 model favours" box. Idle keeps the model's own sky identity;
+ * once the match settles the box borrows the result's colour, so scanning down
+ * the slate reads Won / Lost / Void without opening the brief. Colour is never
+ * the only signal: the settlement word always rides inside the box.
+ */
+export const MODEL_ADVICE_BOX_TONE: Record<
+  SettlementStatus,
+  { box: string; label: string }
+> = {
+  Win: { box: 'border-emerald-300 bg-emerald-50', label: 'text-emerald-900' },
+  'Half Win': {
+    box: 'border-emerald-300 bg-emerald-50',
+    label: 'text-emerald-900',
+  },
+  Lost: { box: 'border-red-300 bg-red-50', label: 'text-red-900' },
+  'Half Loss': { box: 'border-red-300 bg-red-50', label: 'text-red-900' },
+  Void: { box: 'border-amber-300 bg-amber-50', label: 'text-amber-900' },
+  Live: { box: 'border-sky-300 bg-sky-50', label: 'text-sky-900' },
+  Pending: { box: 'border-slate-300 bg-slate-50', label: 'text-slate-700' },
+};
+
+/** No result yet — the advice line wears the model's own colour. */
+export const MODEL_ADVICE_BOX_IDLE = {
+  box: 'border-sky-300 bg-sky-50',
+  label: 'text-sky-900',
+} as const;
+
+export function modelAdviceBoxTone(
+  status: SettlementStatus | null | undefined
+): { box: string; label: string } {
+  return (status && MODEL_ADVICE_BOX_TONE[status]) || MODEL_ADVICE_BOX_IDLE;
+}
+
 /** One canonical wording for empty settled-data surfaces. */
 export const EMPTY_COPY = {
   settledData: 'No settled data yet',

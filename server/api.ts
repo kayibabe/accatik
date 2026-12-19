@@ -868,8 +868,15 @@ async function enrichWithPredictions(
     // Kept in their own fields: overwriting `tacticalSummary` made the seven
     // ticket fixtures read differently from the rest of the board.
     if (advice) {
+      // The captured market speaks for the advice recorded alongside it. When
+      // the provider's advice changes on a recapture, the new wording has to be
+      // re-resolved from its own words — otherwise the card would grade the new
+      // text against the selection the old text named.
+      const unchanged = target.modelAdvice === advice;
       target.modelAdvice = advice;
-      target.analystNoteMarketId = resolveAnalystNoteMarket(target, advice)?.id;
+      target.analystNoteMarketId = resolveAnalystNoteMarket(target, advice, {
+        preferRecorded: unchanged,
+      })?.id;
     }
     if (pct) {
       target.modelProbabilities = {

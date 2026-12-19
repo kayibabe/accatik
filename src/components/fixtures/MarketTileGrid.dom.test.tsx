@@ -69,6 +69,7 @@ function model(overrides: Partial<FixtureCardModel> = {}): FixtureCardModel {
     analystNote: null,
     noteBand: null,
     noteOutcome: null,
+    modelAdviceOutcome: null,
     weeklyExposure: null,
     shortestPrice: null,
     isPreMatch: true,

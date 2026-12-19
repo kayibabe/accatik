@@ -17,7 +17,8 @@ import {
 import {
   getAnalystNote,
   getAnalystNoteSource,
-  resolveAnalystNoteMarket,
+  gradeNoteOutcome,
+  resolveCardNoteMarket,
 } from '../utils/analystNote.ts';
 import { evaluatePickCandidate } from '../utils/pickSelection.ts';
 import { DEFAULT_FRAMEWORK_CONFIG } from '../framework/config.ts';
@@ -286,7 +287,7 @@ export function FixtureBoard({
   const notesByFixture = useMemo(() => {
     const map = new Map<
       string,
-      { text: string | null; market: MarketOption | null }
+      { text: string | null; market: MarketOption | null; gradeable: string | null }
     >();
     for (const fixture of fixtures) {
       const fresh = deepAnalyses[fixture.id]?.bestAngle;
@@ -294,12 +295,13 @@ export function FixtureBoard({
       // A derived read is research prose, not a bet. Only provider advice (or
       // a fresh on-demand angle) may attach a settleable market.
       const source = getAnalystNoteSource(fixture, fresh);
+      const settleable = text && source !== 'derived' ? text : null;
       map.set(fixture.id, {
         text,
-        market:
-          text && source !== 'derived'
-            ? resolveAnalystNoteMarket(fixture, text)
-            : null,
+        // Banded from the note's own words: a fresh note must never inherit
+        // the market captured with the stored model advice.
+        market: settleable ? resolveCardNoteMarket(fixture, settleable) : null,
+        gradeable: settleable,
       });
     }
     return map;
@@ -686,7 +688,7 @@ export function FixtureBoard({
     })
     .map((model) => {
       const { fixture } = model;
-      const noteMarket = notesByFixture.get(fixture.id)?.market ?? null;
+      const note = notesByFixture.get(fixture.id);
       return {
         ...model,
         angleOutcome:
@@ -697,10 +699,19 @@ export function FixtureBoard({
           model.angle?.cover && model.isSettled
             ? evaluateMarketSettlement(fixture, model.angle.cover)
             : null,
-        noteOutcome:
-          noteMarket && model.isSettled
-            ? evaluateMarketSettlement(fixture, noteMarket)
-            : null,
+        // Each line is graded from its own words, so a settled match
+        // qualifies the read even when the book never priced the selection
+        // it names — and a line that names no single bet stays ungraded.
+        noteOutcome: gradeNoteOutcome(
+          fixture,
+          note?.gradeable,
+          model.isSettled
+        ),
+        modelAdviceOutcome: gradeNoteOutcome(
+          fixture,
+          fixture.modelAdvice,
+          model.isSettled
+        ),
       };
     });
 

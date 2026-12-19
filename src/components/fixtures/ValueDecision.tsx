@@ -7,8 +7,11 @@ import {
   MinusCircle,
 } from 'lucide-react';
 import { fmtFixed, fmtOdds, fmtPercent, fmtSignedPercent } from '../../utils/format.ts';
-import { splitLeadingMarketLabel } from '../../utils/marketLabelTone.ts';
-import { angleTone } from '../../utils/uiTone.ts';
+import {
+  marketTypeFromLabel,
+  splitLeadingMarketLabel,
+} from '../../utils/marketLabelTone.ts';
+import { angleTone, modelAdviceBoxTone } from '../../utils/uiTone.ts';
 import type { TicketImpact, ValueVerdict } from '../../utils/valueVerdict.ts';
 import { valueGateSummary } from '../../utils/valueVerdict.ts';
 import { MarketLabelChip } from '../ui/MarketLabel.tsx';
@@ -163,6 +166,7 @@ export function ValueDecision({ model, compact, action }: ValueDecisionProps) {
     analystNote,
     noteBand,
     noteOutcome,
+    modelAdviceOutcome,
     isExpanded,
     weeklyExposure,
     ticketImpact,
@@ -171,6 +175,7 @@ export function ValueDecision({ model, compact, action }: ValueDecisionProps) {
   const theme = THEME[valueVerdict.state];
   const Icon = theme.icon;
   const market = valueVerdict.market;
+  const adviceTone = modelAdviceBoxTone(modelAdviceOutcome);
   const showSecondary = !compact || isExpanded;
   const hasModel = numbers.pModel !== null && numbers.pFair !== null;
 
@@ -362,6 +367,29 @@ export function ValueDecision({ model, compact, action }: ValueDecisionProps) {
               <KeyReadText note={analystNote} />
               {noteOutcome && (
                 <SettlementLabel status={noteOutcome} prefix="Note" past />
+              )}
+            </div>
+          )}
+
+          {fixture.modelAdvice && (
+            <div
+              className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2 py-1.5 ${adviceTone.box}`}
+              title="The 1X2 model's favoured selection. The full book-vs-model figures sit under Match Brief."
+            >
+              <span className={`font-semibold ${adviceTone.label}`}>
+                1X2 model favours
+              </span>
+              <MarketLabelChip
+                label={fixture.modelAdvice}
+                marketType={marketTypeFromLabel(fixture.modelAdvice)}
+                className="min-w-0 break-words"
+              />
+              {modelAdviceOutcome && (
+                <SettlementLabel
+                  status={modelAdviceOutcome}
+                  prefix="Advice"
+                  past
+                />
               )}
             </div>
           )}

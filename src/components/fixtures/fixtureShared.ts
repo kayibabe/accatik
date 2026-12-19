@@ -150,6 +150,13 @@ export interface FixtureCardModel {
   analystNote: string | null;
   noteBand: string | null;
   noteOutcome: SettlementStatus | null;
+  /**
+   * Settled result of the market `fixture.modelAdvice` names, so the card's
+   * "1X2 model favours" line carries the same Won/Lost/Void qualifier as the
+   * angle and the note. Null before kickoff and when the advice cannot be
+   * mapped to a single priced market.
+   */
+  modelAdviceOutcome: SettlementStatus | null;
   /** Weekly exposure left after this matchday's slate controls ran. */
   weeklyExposure: { remainingUnits: number; maxUnits: number } | null;
   shortestPrice: MarketOption | null;
