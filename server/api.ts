@@ -102,6 +102,7 @@ import {
   createSingleFlight,
   createTtlCache,
 } from './lib/cache.ts';
+import { mapWithConcurrency } from './lib/concurrency.ts';
 import {
   isOlderCapture,
   isSlateSettled,
@@ -507,7 +508,21 @@ async function fetchOddsForDate(
 /**
  * The date-wide odds feed only covers so many pages; fill in the highest-value
  * fixtures that are still unpriced with a targeted /odds?fixture= call.
+ * Pre-match fixtures are targeted first, and the calls are bounded so a wide
+ * date cannot open hundreds of concurrent upstream requests.
  */
+const ODDS_ENRICH_CONCURRENCY = 2;
+
+/** A scheduled fixture whose kickoff has not passed yet still has pre-match odds on offer. */
+function isPreMatchUnpriced(raw: RawApiFixture, nowMs: number): boolean {
+  const status = mapFixtureStatus(raw.fixture?.status?.short);
+  if (status !== 'Scheduled') return false;
+  const kickoffTs = raw.fixture?.timestamp
+    ? raw.fixture.timestamp * 1000
+    : undefined;
+  return !isAwaitingFeedResult(status, kickoffTs, nowMs);
+}
+
 async function enrichMissingOdds(
   rawFixtures: RawApiFixture[],
   oddsByFixtureId: Map<number, RawApiOddsItem>,
@@ -517,30 +532,30 @@ async function enrichMissingOdds(
     .filter((raw) => {
       if (oddsByFixtureId.has(raw.fixture.id)) return false;
       const status = mapFixtureStatus(raw.fixture?.status?.short);
-      const kickoffTs = raw.fixture?.timestamp
-        ? raw.fixture.timestamp * 1000
-        : undefined;
-      const awaiting = isAwaitingFeedResult(status, kickoffTs, nowMs);
-      if (status === 'Scheduled' && !awaiting) return true;
-      return status === 'Live' || status === 'Finished';
+      if (status === 'Live' || status === 'Finished') return true;
+      return isPreMatchUnpriced(raw, nowMs);
     })
-    .slice(0, 10);
+    // Pre-match fixtures first: they are the ones with bookie odds on offer.
+    .sort(
+      (a, b) =>
+        Number(isPreMatchUnpriced(b, nowMs)) -
+        Number(isPreMatchUnpriced(a, nowMs))
+    );
 
   if (missing.length === 0) return;
 
-  const responses = await Promise.all(
-    missing.map((raw) =>
-      fetchApiFootball<RawApiOddsItem>('/odds', {
+  await mapWithConcurrency(
+    missing,
+    ODDS_ENRICH_CONCURRENCY,
+    async (raw) => {
+      const response = await fetchApiFootball<RawApiOddsItem>('/odds', {
         fixture: raw.fixture.id,
-      }).catch(() => ({ response: [] as RawApiOddsItem[] }))
-    )
-  );
-
-  for (const response of responses) {
-    for (const item of response.response ?? []) {
-      if (item.fixture?.id) oddsByFixtureId.set(item.fixture.id, item);
+      }).catch(() => ({ response: [] as RawApiOddsItem[] }));
+      for (const item of response.response ?? []) {
+        if (item.fixture?.id) oddsByFixtureId.set(item.fixture.id, item);
+      }
     }
-  }
+  );
 }
 
 async function buildSlate(dateIso: string): Promise<Fixture[]> {
