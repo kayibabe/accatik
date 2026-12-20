@@ -124,6 +124,64 @@ test('goal lines read the line out of the label', () => {
   );
 });
 
+test('half-time goal lines settle on the first-half and second-half scores', () => {
+  const fixture = makeFixture({
+    id: 'ht',
+    // 1-0 at the break, 2-2 at 90 minutes: 1 first-half goal, 3 second-half goals.
+    score: { home: 2, away: 2, halftimeHome: 1, halftimeAway: 0 },
+  });
+
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('ht-ou-1h-05', 1.2, 'Goals', 'Over 0.5 Goals (1st Half)')),
+    'Win'
+  );
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('ht-ou-1h-15', 2.4, 'Goals', 'Over 1.5 Goals (1st Half)')),
+    'Lost'
+  );
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('ht-ou-u1h-15', 1.55, 'Goals', 'Under 1.5 Goals (1st Half)')),
+    'Win'
+  );
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('ht-ou-1h-10', 3.0, 'Goals', 'Over 1.0 Goals (1st Half)')),
+    'Void'
+  );
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('ht-ou-2h-25', 2.1, 'Goals', 'Over 2.5 Goals (2nd Half)')),
+    'Win'
+  );
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('ht-ou-u2h-25', 1.72, 'Goals', 'Under 2.5 Goals (2nd Half)')),
+    'Lost'
+  );
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('ht-ou-2h-30', 4.0, 'Goals', 'Over 3.0 Goals (2nd Half)')),
+    'Void'
+  );
+});
+
+test('half-time goal lines stay pending when the halftime score is missing', () => {
+  const fixture = makeFixture({
+    id: 'noht',
+    score: { home: 2, away: 1, halftimeHome: null, halftimeAway: null },
+  });
+
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('noht-ou-1h-05', 1.2, 'Goals', 'Over 0.5 Goals (1st Half)')),
+    'Pending'
+  );
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('noht-ou-2h-05', 1.2, 'Goals', 'Over 0.5 Goals (2nd Half)')),
+    'Pending'
+  );
+  // The full-time ladder still settles from the 90-minute score.
+  assert.equal(
+    evaluateMarketSettlement(fixture, makeMarket('noht-ou-25', 1.9, 'Goals', 'Over 2.5 Goals')),
+    'Win'
+  );
+});
+
 test('integer Asian totals push on equality', () => {
   const twoGoals = makeFixture({ id: 'asian-int', score: { home: 1, away: 1 } });
 

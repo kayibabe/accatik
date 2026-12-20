@@ -2,17 +2,23 @@ import type { Fixture, MarketOption, MarketType } from '../../src/types/fixtures
 import type { RawApiFixture, RawApiOddsItem } from './apiFootball.ts';
 import { formatKickoffCat, formatMatchDateCat } from './time.ts';
 import { getLeaguePriority } from '../../src/utils/leaguePriority.ts';
-import { estimateOverround, stripMargin } from '../../src/utils/probability.ts';
+import {
+  estimateGoalPairOverround,
+  estimateOverround,
+  stripMargin,
+} from '../../src/utils/probability.ts';
 /**
- * Selections that have always been shown on the fixture board. Extra lines
- * captured from the feed (3.5/4.5 goals, unders, BTTS No, DC 12) are archived
- * for analytics but deliberately held back from the five-card board grid.
+ * Selections that seed the fixture's headline pick and angle. Every priced line
+ * the odds feed publishes is still archived in `allMarkets` and shown on the
+ * card grid by default.
  */
 const BOARD_MARKET_SUFFIXES = [
   '1x2-h',
   '1x2-a',
   'ou-15',
   'ou-25',
+  'ou-45',
+  'ou-u45',
   'btts-yes',
   'dc-1x',
   'dc-x2',
@@ -146,108 +152,154 @@ export function buildMarketsFromOdds(
     });
   };
 
-  // Look across bookmakers if the primary is missing a specific bet type.
-  // The bookmaker travels with the bet so each card shows where the price came from.
-  const findBet = (betId: number, nameFragment: string) => {
+  // Collect the same bet from every bookmaker, in preference order. A single
+  // book can quote only part of a ladder (Bet365 often lists just the main 2.5
+  // line while 1xBet/Marathonbet list 1.5 through 5.5), so markets are
+  // assembled per selection rather than copied from the first book that has
+  // the family.
+  type OddsBet = RawApiOddsItem['bookmakers'][number]['bets'][number];
+  interface BetSource {
+    bet: OddsBet;
+    bookmaker: string;
+  }
+
+  const findBets = (
+    betId: number,
+    nameFragment: string,
+    accept: (name: string) => boolean = () => true
+  ): BetSource[] => {
+    const sources: BetSource[] = [];
     for (const bm of sortedBookmakers) {
       // Bet ids can be reused for a different market in a bookmaker's feed.
       // Prefer the expected id only when its name agrees, then fall back to
       // the semantic name match across the bookmaker's listed markets.
+      const named = (b: OddsBet) =>
+        b.name.toLowerCase().includes(nameFragment) && accept(b.name);
       const bet =
-        bm.bets?.find(
-          (b) =>
-            b.id === betId &&
-            b.name.toLowerCase().includes(nameFragment)
-        ) ??
-        bm.bets?.find((b) =>
-          b.name.toLowerCase().includes(nameFragment)
-        );
-      if (bet) return { bet, bookmaker: bm.name };
+        bm.bets?.find((b) => b.id === betId && named(b)) ??
+        bm.bets?.find(named);
+      if (bet) sources.push({ bet, bookmaker: bm.name });
+    }
+    return sources;
+  };
+
+  /** First preferred bookmaker quoting a value, not just the first bookmaker. */
+  const findValue = (
+    sources: BetSource[],
+    matches: (value: string) => boolean
+  ) => {
+    for (const source of sources) {
+      const value = source.bet.values.find((v) => matches(v.value));
+      if (value) return { odd: value.odd, bookmaker: source.bookmaker };
     }
     return undefined;
   };
 
-  const matchWinner = findBet(1, 'match winner');
-  if (matchWinner) {
-    const values = matchWinner.bet.values;
+  const matchWinner = findBets(1, 'match winner');
+  if (matchWinner.length > 0) {
+    const home = findValue(matchWinner, (value) => value === 'Home');
+    const draw = findValue(matchWinner, (value) => value === 'Draw');
+    const away = findValue(matchWinner, (value) => value === 'Away');
     pushMarket(
       '1x2-h',
       '1X2',
       `${homeTeam} Win`,
-      values.find((v) => v.value === 'Home')?.odd,
+      home?.odd,
       `Full-time match winner backing ${homeTeam} at home.`,
-      matchWinner.bookmaker
+      home?.bookmaker
     );
     pushMarket(
       '1x2-d',
       '1X2',
       'Draw',
-      values.find((v) => v.value === 'Draw')?.odd,
+      draw?.odd,
       `Level stalemate after 90 minutes.`,
-      matchWinner.bookmaker
+      draw?.bookmaker
     );
     pushMarket(
       '1x2-a',
       '1X2',
       `${awayTeam} Win`,
-      values.find((v) => v.value === 'Away')?.odd,
+      away?.odd,
       `Full-time match winner backing ${awayTeam} away.`,
-      matchWinner.bookmaker
+      away?.bookmaker
     );
   }
 
-  const doubleChance = findBet(12, 'double chance');
-  if (doubleChance) {
+  const doubleChance = findBets(12, 'double chance');
+  if (doubleChance.length > 0) {
+    const oneX = findValue(
+      doubleChance,
+      (value) => value === 'Home/Draw' || value === '1X'
+    );
+    const xTwo = findValue(
+      doubleChance,
+      (value) => value === 'Draw/Away' || value === 'X2'
+    );
+    const oneTwo = findValue(
+      doubleChance,
+      (value) =>
+        value === 'Home/Away' ||
+        value === '12' ||
+        value.toLowerCase() === 'home or away'
+    );
     pushMarket(
       'dc-1x',
       'Double Chance',
       '1X (Home or Draw)',
-      doubleChance.bet.values.find(
-        (v) => v.value === 'Home/Draw' || v.value === '1X'
-      )?.odd,
+      oneX?.odd,
       `Covers ${homeTeam} win or draw for lower slip variance.`,
-      doubleChance.bookmaker
+      oneX?.bookmaker
     );
     pushMarket(
       'dc-x2',
       'Double Chance',
       'X2 (Draw or Away)',
-      doubleChance.bet.values.find(
-        (v) => v.value === 'Draw/Away' || v.value === 'X2'
-      )?.odd,
+      xTwo?.odd,
       `Covers ${awayTeam} win or draw.`,
-      doubleChance.bookmaker
+      xTwo?.bookmaker
     );
     pushMarket(
       'dc-12',
       'Double Chance',
       '12 (Home or Away)',
-      doubleChance.bet.values.find(
-        (v) =>
-          v.value === 'Home/Away' ||
-          v.value === '12' ||
-          v.value.toLowerCase() === 'home or away'
-      )?.odd,
+      oneTwo?.odd,
       `Either side to win; the draw loses.`,
-      doubleChance.bookmaker
+      oneTwo?.bookmaker
     );
   }
 
-  const overUnder = findBet(5, 'goals over/under');
-  if (overUnder) {
-    // The feed publishes a full ladder of lines. Keep every one between 0.5
-    // and 6.5 so the analytics table can compare Over/Under 1.5 through 4.5
-    // instead of only the two overs the board used to show.
-    const lines = new Map<string, { over?: string; under?: string }>();
-    for (const value of overUnder.bet.values) {
-      const match = /^\s*(over|under)\s+(\d+(?:\.\d+)?)\s*$/i.exec(value.value);
-      if (!match) continue;
-      const line = Number(match[2]);
-      if (!Number.isFinite(line) || line < 0.5 || line > 6.5) continue;
-      const entry = lines.get(match[2]) ?? {};
-      if (match[1].toLowerCase() === 'over') entry.over = value.odd;
-      else entry.under = value.odd;
-      lines.set(match[2], entry);
+  type LinePrices = {
+    over?: { odd: string; bookmaker: string };
+    under?: { odd: string; bookmaker: string };
+  };
+
+  /**
+   * Merges one goal-line ladder across bookmakers. A line comes from the most
+   * preferred bookmaker that quotes that side; another book can still supply
+   * the sides or lines it omits.
+   */
+  const pushGoalLadder = (
+    sources: BetSource[],
+    periodPart: '' | '1h-' | '2h-',
+    periodLabel: '' | ' (1st Half)' | ' (2nd Half)',
+    periodNoun: '' | 'first-half ' | 'second-half '
+  ) => {
+    const lines = new Map<string, LinePrices>();
+    for (const source of sources) {
+      for (const value of source.bet.values) {
+        const match = /^\s*(over|under)\s+(\d+(?:\.\d+)?)\s*$/i.exec(
+          value.value
+        );
+        if (!match) continue;
+        const line = Number(match[2]);
+        if (!Number.isFinite(line) || line < 0.5 || line > 6.5) continue;
+        const entry = lines.get(match[2]) ?? {};
+        const price = { odd: value.odd, bookmaker: source.bookmaker };
+        if (match[1].toLowerCase() === 'over') entry.over ??= price;
+        else entry.under ??= price;
+        lines.set(match[2], entry);
+      }
     }
 
     for (const [line, prices] of [...lines.entries()].sort(
@@ -256,72 +308,102 @@ export function buildMarketsFromOdds(
       const compact = line.replace('.', '');
       if (prices.over) {
         pushMarket(
-          `ou-${compact}`,
+          `ou-${periodPart}${compact}`,
           'Goals',
-          `Over ${line} Goals`,
-          prices.over,
-          `At least ${Number(line) + 0.5} total match goals scored.`,
-          overUnder.bookmaker
+          `Over ${line} Goals${periodLabel}`,
+          prices.over.odd,
+          `At least ${Number(line) + 0.5} ${periodNoun}goals scored.`,
+          prices.over.bookmaker
         );
       }
       if (prices.under) {
         pushMarket(
-          `ou-u${compact}`,
+          `ou-u${periodPart}${compact}`,
           'Goals',
-          `Under ${line} Goals`,
-          prices.under,
-          `${Number(line) - 0.5} or fewer total match goals.`,
-          overUnder.bookmaker
+          `Under ${line} Goals${periodLabel}`,
+          prices.under.odd,
+          `${Number(line) - 0.5} or fewer ${periodNoun}goals.`,
+          prices.under.bookmaker
         );
       }
     }
-  }
+  };
 
-  const btts = findBet(8, 'both teams score');
-  if (btts) {
+  // Full-time only: id 6 / 26 are first-half and second-half ladders and must
+  // never be mixed into the 90-minute goal lines. They are captured into their
+  // own period ids because settlement and analytics cannot treat them alike.
+  const overUnder = findBets(
+    5,
+    'goals over/under',
+    (name) => !/half/i.test(name)
+  );
+  pushGoalLadder(overUnder, '', '', '');
+
+  const firstHalfOverUnder = findBets(
+    6,
+    'goals over/under',
+    (name) => /first half|1st half/i.test(name)
+  );
+  pushGoalLadder(firstHalfOverUnder, '1h-', ' (1st Half)', 'first-half ');
+
+  const secondHalfOverUnder = findBets(
+    26,
+    'goals over/under',
+    (name) => /second half|2nd half/i.test(name)
+  );
+  pushGoalLadder(secondHalfOverUnder, '2h-', ' (2nd Half)', 'second-half ');
+
+  const btts = findBets(8, 'both teams score');
+  if (btts.length > 0) {
+    const yes = findValue(btts, (value) => value === 'Yes');
+    const no = findValue(btts, (value) => value.toLowerCase() === 'no');
     pushMarket(
       'btts-yes',
       'BTTS',
       'BTTS Yes',
-      btts.bet.values.find((v) => v.value === 'Yes')?.odd,
+      yes?.odd,
       `Both ${homeTeam} and ${awayTeam} to find the net.`,
-      btts.bookmaker
+      yes?.bookmaker
     );
     pushMarket(
       'btts-no',
       'BTTS',
       'BTTS No',
-      btts.bet.values.find((v) => v.value.toLowerCase() === 'no')?.odd,
+      no?.odd,
       `At least one of ${homeTeam} or ${awayTeam} to fail to score.`,
-      btts.bookmaker
+      no?.bookmaker
     );
   }
 
   // API-Football names its full-time two-way (draw-refunded) market
   // "Home/Away" (bet id 2) rather than "Draw No Bet". Some feeds instead use
   // the explicit market name. Never use id 13 alone: it is First Half Winner.
-  const dnb =
-    findBet(2, 'home/away') ?? findBet(13, 'draw no bet');
-  if (dnb) {
+  const dnb = [
+    ...findBets(2, 'home/away'),
+    ...findBets(13, 'draw no bet'),
+  ];
+  if (dnb.length > 0) {
+    const home = findValue(dnb, (value) => value === 'Home');
+    const away = findValue(dnb, (value) => value === 'Away');
     pushMarket(
       'dnb-h',
       'Draw No Bet',
       `${homeTeam} DNB`,
-      dnb.bet.values.find((v) => v.value === 'Home')?.odd,
+      home?.odd,
       `${homeTeam} win with stake voided on a draw.`,
-      dnb.bookmaker
+      home?.bookmaker
     );
     pushMarket(
       'dnb-a',
       'Draw No Bet',
       `${awayTeam} DNB`,
-      dnb.bet.values.find((v) => v.value === 'Away')?.odd,
+      away?.odd,
       `${awayTeam} win with stake voided on a draw.`,
-      dnb.bookmaker
+      away?.bookmaker
     );
   }
 
-  // Keep up to 5 crisp, highest-utility markets for a clean UI grid
+  // Rank the pick shortlist; the card grid displays `allMarkets` by default.
   const priorityOrder = (m: MarketOption): number => {
     if (m.id.endsWith('1x2-h') || m.id.endsWith('1x2-a')) return 1;
     if (m.id.endsWith('ou-15')) return 2;
@@ -333,9 +415,32 @@ export function buildMarketsFromOdds(
   };
 
   markets.sort((a, b) => priorityOrder(a) - priorityOrder(b));
-  // Estimate the margin from the whole priced book (the 1X2 draw included),
-  // then de-vig every priced selection, not just the board shortlist.
-  const allMarkets = stripMargin(markets, estimateOverround(markets));
+  // De-vig each ladder against its own market margin. Half-time books carry a
+  // different overround from the 90-minute book, and they only have goal-line
+  // pairs (no 1X2 or DNB group) to estimate it from.
+  const periodOf = (market: MarketOption): '1H' | '2H' | null => {
+    const suffix = market.id.replace(/^\d+-/, '');
+    const match = /^ou-u?(1h|2h)-/.exec(suffix);
+    return match ? (match[1].toUpperCase() as '1H' | '2H') : null;
+  };
+  const fullTimeMarkets = markets.filter((market) => periodOf(market) === null);
+  const firstHalfMarkets = markets.filter(
+    (market) => periodOf(market) === '1H'
+  );
+  const secondHalfMarkets = markets.filter(
+    (market) => periodOf(market) === '2H'
+  );
+  const allMarkets = [
+    ...stripMargin(fullTimeMarkets, estimateOverround(fullTimeMarkets)),
+    ...stripMargin(
+      firstHalfMarkets,
+      estimateGoalPairOverround(firstHalfMarkets)
+    ),
+    ...stripMargin(
+      secondHalfMarkets,
+      estimateGoalPairOverround(secondHalfMarkets)
+    ),
+  ];
   const boardMarkets = allMarkets
     .filter((m) =>
       BOARD_MARKET_SUFFIXES.some((suffix) => m.id.endsWith(suffix))

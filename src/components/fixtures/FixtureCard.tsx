@@ -191,6 +191,11 @@ export function FixtureCard({
                 </span>
               )}
             </div>
+            {leaguePosition && (
+              <div className={`font-mono text-sm ${MATCH_METRIC_TONE.position}`}>
+                <span title={LEAGUE_POSITION_TITLE}>{leaguePosition}</span>
+              </div>
+            )}
             {(homeForm !== '—' || awayForm !== '—') && (
               <div className="flex flex-wrap items-center gap-3 font-mono text-sm text-slate-500">
                 <span className="inline-flex items-center gap-1">
@@ -200,11 +205,6 @@ export function FixtureCard({
                 <span className="inline-flex items-center gap-1">
                   Away form: <FormGuide value={awayForm} />
                 </span>
-              </div>
-            )}
-            {leaguePosition && (
-              <div className={`font-mono text-sm ${MATCH_METRIC_TONE.position}`}>
-                <span title={LEAGUE_POSITION_TITLE}>{leaguePosition}</span>
               </div>
             )}
             {xg && (

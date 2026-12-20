@@ -26,6 +26,7 @@ import { isStrictPrematchPrice } from '../../src/utils/priceQuality.ts';
 import {
   compareMarketTypes,
   compareSelections,
+  isHalfGoalSelectionKey,
   resolveMarketSelection,
 } from '../../src/utils/marketSelection.ts';
 import { marketProbability } from '../../src/utils/probability.ts';
@@ -346,14 +347,26 @@ export async function computePickAnalytics(
         const status = evaluateMarketSettlement(fixture, market);
         if (!isDecided(status)) continue;
 
-        const byType = getTally(
-          marketsByType,
-          market.marketType,
-          market.marketType
-        );
-        record(byType, market, status);
-
         const resolved = resolveMarketSelection(market, fixture);
+        // Half-time goal ladders settle and chart as their own selection rows,
+        // but stay out of market-type totals, the daily market-PnL series and
+        // the headline pick count, which all compare the 90-minute book.
+        if (!isHalfGoalSelectionKey(resolved.key)) {
+          const byType = getTally(
+            marketsByType,
+            market.marketType,
+            market.marketType
+          );
+          record(byType, market, status);
+          record(
+            getTally(marketByDate, dateIso, dateIso),
+            market,
+            status
+          );
+          priceQuality[qualityKey(fixture)] += 1;
+          marketPicks += 1;
+        }
+
         let selection = selections.get(resolved.key);
         if (!selection) {
           selection = {
@@ -363,14 +376,6 @@ export async function computePickAnalytics(
           selections.set(resolved.key, selection);
         }
         record(selection, market, status);
-
-        record(
-          getTally(marketByDate, dateIso, dateIso),
-          market,
-          status
-        );
-        priceQuality[qualityKey(fixture)] += 1;
-        marketPicks += 1;
       }
     }
     if (dateUsed) usedDates.push(dateIso);

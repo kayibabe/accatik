@@ -19,6 +19,71 @@ export interface MarketSelection {
   marketType: MarketType;
 }
 
+/** Period carried by a canonical goal-line selection key. */
+export type GoalSelectionPeriod = 'FT' | '1H' | '2H';
+
+/**
+ * Half-time goal ladders share the Goals market type but must never share
+ * identities with the 90-minute ladder in settlement, ROI or calibration.
+ */
+export function goalPeriodFromSelectionKey(
+  key: string
+): GoalSelectionPeriod | null {
+  const match = /^GOALS-(?:(1H|2H)-)?[OU]\d/.exec(key);
+  if (!match) return null;
+  return (match[1] as '1H' | '2H' | undefined) ?? 'FT';
+}
+
+export function isHalfGoalSelectionKey(key: string): boolean {
+  return /^GOALS-(?:1H|2H)-/.test(key);
+}
+
+function goalPeriodFromLabel(label: string): '1H' | '2H' | null {
+  if (/\b(?:first|1st)\s+half\b/i.test(label)) return '1H';
+  if (/\b(?:second|2nd)\s+half\b/i.test(label)) return '2H';
+  return null;
+}
+
+/** Period of a priced goal market, independent of type-only market checks. */
+export function goalMarketPeriod(
+  market: Pick<MarketOption, 'id' | 'label' | 'marketType'>
+): GoalSelectionPeriod | null {
+  const { key } = resolveMarketSelection(market);
+  return goalPeriodFromSelectionKey(key);
+}
+
+export const MARKET_PERIOD_ORDER: readonly GoalSelectionPeriod[] = [
+  'FT',
+  '1H',
+  '2H',
+];
+
+export const MARKET_PERIOD_LABELS: Record<GoalSelectionPeriod, string> = {
+  FT: 'Full time',
+  '1H': '1st half',
+  '2H': '2nd half',
+};
+
+export interface MarketPeriodGroup<T> {
+  period: GoalSelectionPeriod;
+  markets: T[];
+}
+
+/**
+ * Splits a card's priced ladder into its 90-minute, first-half and
+ * second-half tabs. Non-goal markets belong to full time.
+ */
+export function groupMarketsByPeriod<
+  T extends Pick<MarketOption, 'id' | 'label' | 'marketType'>,
+>(markets: T[]): MarketPeriodGroup<T>[] {
+  return MARKET_PERIOD_ORDER.map((period) => ({
+    period,
+    markets: markets.filter(
+      (market) => (goalMarketPeriod(market) ?? 'FT') === period
+    ),
+  })).filter((group) => group.markets.length > 0);
+}
+
 /** Market order used by the grouped analytics table. */
 export const SELECTION_MARKET_ORDER: MarketType[] = [
   '1X2',
@@ -45,6 +110,18 @@ const SELECTION_ORDER = [
   'GOALS-U2.5',
   'GOALS-U1.5',
   'GOALS-U0.5',
+  'GOALS-1H-O0.5',
+  'GOALS-1H-O1.5',
+  'GOALS-1H-O2.5',
+  'GOALS-1H-U0.5',
+  'GOALS-1H-U1.5',
+  'GOALS-1H-U2.5',
+  'GOALS-2H-O0.5',
+  'GOALS-2H-O1.5',
+  'GOALS-2H-O2.5',
+  'GOALS-2H-U0.5',
+  'GOALS-2H-U1.5',
+  'GOALS-2H-U2.5',
   'BTTS-YES',
   'BTTS-NO',
   'DC-1X',
@@ -69,6 +146,22 @@ const DC_LABELS: Record<string, string> = {
  */
 export const MARKET_SELECTION_CATALOG: MarketSelection[] = SELECTION_ORDER.map(
   (key): MarketSelection => {
+    if (key.startsWith('GOALS-')) {
+      const half = /^GOALS-(1H|2H)-(.*)$/.exec(key);
+      const side = half ? half[2] : key.slice('GOALS-'.length);
+      const period = half
+        ? half[1] === '1H'
+          ? ' (1st Half)'
+          : ' (2nd Half)'
+        : '';
+      const sideLabel = `${side[0] === 'O' ? 'Over' : 'Under'} ${side.slice(1)}`;
+      return {
+        key,
+        label: `${sideLabel} Goals${period}`,
+        shortLabel: half ? `${half[1]} ${side}` : side,
+        marketType: 'Goals',
+      };
+    }
     const [group, side] = key.split('-');
     if (group === '1X2') {
       const label =
@@ -78,14 +171,6 @@ export const MARKET_SELECTION_CATALOG: MarketSelection[] = SELECTION_ORDER.map(
         label,
         shortLabel: side === 'H' ? '1' : side === 'A' ? '2' : 'X',
         marketType: '1X2',
-      };
-    }
-    if (group === 'GOALS') {
-      return {
-        key,
-        label: `${side[0] === 'O' ? 'Over' : 'Under'} ${side.slice(1)} Goals`,
-        shortLabel: side,
-        marketType: 'Goals',
       };
     }
     if (group === 'BTTS') {
@@ -235,22 +320,28 @@ export function resolveMarketSelection(
   if (type === 'Goals') {
     let side: 'O' | 'U' | null = null;
     let line: string | null = null;
-    const idMatch = /^ou-(u?)(\d+)$/.exec(suffix);
+    let period: GoalSelectionPeriod = 'FT';
+    const idMatch = /^ou-(u?)(?:(1h|2h)-)?(\d+)$/.exec(suffix);
     if (idMatch) {
       side = idMatch[1] ? 'U' : 'O';
-      line = formatLine(idMatch[2]);
+      period = idMatch[2] === '1h' ? '1H' : idMatch[2] === '2h' ? '2H' : 'FT';
+      line = formatLine(idMatch[3]);
     } else {
       const fromLabel = goalLineFromLabel(lower);
       if (fromLabel) {
         side = fromLabel.side;
         line = fromLabel.line;
+        period = goalPeriodFromLabel(lower) ?? 'FT';
       }
     }
     if (side && line) {
-      const key = `GOALS-${side}${line}`;
+      const periodPrefix = period === 'FT' ? '' : `${period}-`;
+      const key = `GOALS-${periodPrefix}${side}${line}`;
+      const periodLabel =
+        period === 'FT' ? '' : period === '1H' ? ' (1st Half)' : ' (2nd Half)';
       return withShortLabel(
         key,
-        `${side === 'O' ? 'Over' : 'Under'} ${line} Goals`,
+        `${side === 'O' ? 'Over' : 'Under'} ${line} Goals${periodLabel}`,
         type
       );
     }

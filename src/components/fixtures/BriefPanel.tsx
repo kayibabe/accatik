@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AlertCircle, Sparkles } from 'lucide-react';
 import type { MarketOption } from '../../types/fixtures.ts';
 import type { SortState } from '../../utils/tableSort.ts';
@@ -9,6 +10,11 @@ import { MarketLabelText } from '../ui/MarketLabel.tsx';
 import { evaluateMarketSettlement } from '../../utils/accaMath.ts';
 import { marketProbability } from '../../utils/probability.ts';
 import { marketTypeFromLabel } from '../../utils/marketLabelTone.ts';
+import {
+  groupMarketsByPeriod,
+  MARKET_PERIOD_LABELS,
+  type GoalSelectionPeriod,
+} from '../../utils/marketSelection.ts';
 import { fmtOdds, fmtPercent } from '../../utils/format.ts';
 import type { ModelComparisonRow } from './types.ts';
 import {
@@ -32,6 +38,15 @@ export function BriefPanel({
   onRequestDeepAnalysis,
 }: BriefPanelProps) {
   const { fixture, tableMarkets, deepAnalysis, isAnalyzing, analysisError } = model;
+  const [preferredPeriod, setPreferredPeriod] =
+    useState<GoalSelectionPeriod>('FT');
+  const periodGroups = groupMarketsByPeriod(tableMarkets);
+  const hasHalfMarkets = periodGroups.some((group) => group.period !== 'FT');
+  const activeGroup =
+    periodGroups.find((group) => group.period === preferredPeriod) ??
+    periodGroups[0];
+  const activePeriod = activeGroup?.period ?? 'FT';
+  const visibleMarkets = activeGroup?.markets ?? [];
   const modelRows: ModelComparisonRow[] = modelComparisonRows(fixture);
   const showSettlement =
     fixture.status === 'Finished' || fixture.status === 'Void';
@@ -176,10 +191,43 @@ export function BriefPanel({
         </button>
       </div>
 
-      {tableMarkets.length > 0 && (
+      {hasHalfMarkets && (
+        <div
+          role="tablist"
+          aria-label="Brief market period"
+          className="flex flex-wrap items-center gap-1"
+        >
+          {periodGroups.map((group) => {
+            const selected = group.period === activePeriod;
+            return (
+              <button
+                key={group.period}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setPreferredPeriod(group.period)}
+                title={
+                  group.period === 'FT'
+                    ? 'Full-time markets'
+                    : 'Half-time markets are analytics-only until calibrated'
+                }
+                className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700 ${
+                  selected
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                {MARKET_PERIOD_LABELS[group.period]} ({group.markets.length})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {visibleMarkets.length > 0 && (
         <DataTable
           columns={columns}
-          rows={tableMarkets}
+          rows={visibleMarkets}
           rowKey={(market) => market.id}
           caption={`Market ladder for ${fixture.homeTeam} versus ${fixture.awayTeam}`}
           compact

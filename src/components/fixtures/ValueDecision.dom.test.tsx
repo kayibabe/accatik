@@ -315,3 +315,41 @@ test('a settled advice box takes the colour of its result', async () => {
   );
   assert.ok(adviceBox(voided, 'bg-amber-50'), 'a void advice line is amber');
 });
+
+test('a settled alternative outcome is shown with the alternative pick, not the main pick', async () => {
+  const main = makeMarket('f-1x2-h', 1.5, '1X2', 'Home FC Win');
+  const cover = makeMarket('f-ou-over', 1.22, 'Over/Under 2.5', 'Over 2.5 Goals');
+  const container = await render(
+    model({
+      fixture: makeFixture({
+        id: 'f',
+        status: 'Finished',
+        markets: [main, cover],
+      }),
+      angle: {
+        market: main,
+        probability: 55.4,
+        confidence: 'Solid',
+        note: 'Core selection.',
+        cover,
+        coverProbability: 72,
+        shortestPrice: main,
+        shortestPriceProbability: 55.4,
+      },
+      valueVerdict: verdict({ state: 'settled', market: main }),
+      angleOutcome: 'Win',
+      coverOutcome: 'Win',
+    })
+  );
+  const text = container.textContent ?? '';
+
+  assert.match(text, /Pick: Won/);
+  assert.match(text, /Higher-probability alternative/);
+  assert.match(text, /Alternative: Won/);
+
+  const pickPos = text.indexOf('Pick: Won');
+  const altHeadingPos = text.indexOf('Higher-probability alternative');
+  const altOutcomePos = text.indexOf('Alternative: Won');
+  assert.ok(pickPos < altHeadingPos, 'main pick outcome stays with the main decision');
+  assert.ok(altHeadingPos < altOutcomePos, 'alternative outcome sits with the alternative pick');
+});

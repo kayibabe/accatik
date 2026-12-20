@@ -45,6 +45,7 @@ import {
   MARKET_FILTERS,
   bestModelEdge,
   boardMarketPool,
+  boardTilePool,
   countAngleBands,
   countCoverBands,
   countMarketSelections,
@@ -257,8 +258,8 @@ export function FixtureBoard({
     [filters]
   );
 
-  // Selecting individual outcomes switches the board from its five-card
-  // shortlist to the full priced ladder, where unders and other lines live.
+  // Selecting individual outcomes narrows against the full priced ladder; the
+  // default grid also shows that ladder (see `boardDisplayMarkets`).
   const marketPools = useMemo(() => {
     const map = new Map<string, MarketOption[]>();
     for (const fixture of fixtures) {
@@ -647,7 +648,8 @@ export function FixtureBoard({
         isExpanded,
         activeLeg: selectedByFixture.get(fixture.id) ?? null,
         displayMarkets,
-        marketPoolSize: boardMarketPool(fixture, slateFilters).length,
+        marketPoolSize: boardTilePool(fixture, slateFilters.marketSelections)
+          .length,
         tableMarkets,
         deepAnalysis,
         isAnalyzing: Boolean(analyzingIds[fixture.id]),

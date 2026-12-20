@@ -1,5 +1,9 @@
 import type { AccaStrategy, Fixture, MarketOption } from '../types/fixtures.ts';
 import { isTicketAllowed } from './marketPolicy.ts';
+import {
+  isHalfGoalSelectionKey,
+  resolveMarketSelection,
+} from './marketSelection.ts';
 import { isPriced, resolvePick } from './pickResolver.ts';
 import { marketProbability } from './probability.ts';
 
@@ -58,7 +62,14 @@ export function buildRecommendedAngle(
   strategy: AccaStrategy,
   pool?: MarketOption[]
 ): RecommendedAngle | null {
-  const priced = (pool ?? fixture.markets).filter(isPriced);
+  // Half-time goal ladders are analytics-only: never let one become the pick,
+  // its cover, or the shortest-price context shown beside the board's angle.
+  const priced = (pool ?? fixture.markets)
+    .filter(isPriced)
+    .filter(
+      (market) =>
+        !isHalfGoalSelectionKey(resolveMarketSelection(market, fixture).key)
+    );
   if (priced.length === 0) return null;
 
   const primary = resolvePick(fixture, strategy, priced);

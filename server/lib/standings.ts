@@ -16,11 +16,12 @@ import { createSingleFlight, createTtlCache } from './cache.ts';
 
 const STANDINGS_TTL_MS = 1000 * 60 * 60 * 6;
 const LEAGUE_LOOKUP_TTL_MS = 1000 * 60 * 60 * 24 * 7;
-const STANDINGS_MAX_GROUPS = 8;
-/** Metered plans can cover a whole matchday; free plans stay tightly bounded. */
-const STANDINGS_MAX_GROUPS_METERED = 50;
-/** Keep enough quota for fixtures, odds, predictions and results. */
-const STANDINGS_QUOTA_RESERVE = 4;
+/** Default covers a full matchday; standings are cached per league+season. */
+const STANDINGS_MAX_GROUPS = 60;
+/** Metered plans can cover a whole matchday. */
+const STANDINGS_MAX_GROUPS_METERED = 80;
+/** Keep a small quota buffer for fixtures, odds, predictions and results. */
+const STANDINGS_QUOTA_RESERVE = 2;
 
 export interface RawApiStandingsRow {
   rank?: number;

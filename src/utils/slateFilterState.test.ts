@@ -79,6 +79,18 @@ test('saved sets from before the insight filters gain them as off', () => {
   assert.equal(parsed.angle, 'High');
 });
 
+test('half-time goal keys never survive as a saved market filter', () => {
+  const parsed = parseSlateFilterState({
+    marketSelections: [
+      'GOALS-U2.5',
+      'GOALS-1H-O1.5',
+      'GOALS-2H-U2.5',
+      'BTTS-NO',
+    ],
+  });
+  assert.deepEqual(parsed.marketSelections, ['GOALS-U2.5', 'BTTS-NO']);
+});
+
 test('unknown chip values are ignored one by one', () => {
   const parsed = parseSlateFilterState({
     angle: 'Superb',

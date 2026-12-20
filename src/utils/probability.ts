@@ -43,6 +43,37 @@ export function estimateOverround(markets: MarketOption[]): number {
   return FALLBACK_OVERROUND;
 }
 
+const GOAL_LINE_PAIR = /-ou-(u?)(?:(1h|2h)-)?(\d+)$/;
+
+/**
+ * Overround for a goal-only ladder (first-half or second-half): the mean
+ * margin across complete Over/Under pairs on the same line. Returns the shared
+ * fallback when the book published only one side or no complete line pair.
+ */
+export function estimateGoalPairOverround(markets: MarketOption[]): number {
+  const pairs = new Map<string, { over?: MarketOption; under?: MarketOption }>();
+  for (const market of markets) {
+    const match = GOAL_LINE_PAIR.exec(market.id);
+    if (!match) continue;
+    const key = `${match[2] ?? ''}${match[3]}`;
+    const pair = pairs.get(key) ?? {};
+    if (match[1]) pair.under ??= market;
+    else pair.over ??= market;
+    pairs.set(key, pair);
+  }
+  let total = 0;
+  let count = 0;
+  for (const pair of pairs.values()) {
+    if (!pair.over || !pair.under) continue;
+    const overround = 1 / pair.over.odds + 1 / pair.under.odds;
+    if (overround > 1.001 && overround <= 1.25) {
+      total += overround;
+      count += 1;
+    }
+  }
+  return count > 0 ? total / count : FALLBACK_OVERROUND;
+}
+
 /** Returns copies of the markets scaled by an already-estimated overround. */
 export function stripMargin(
   markets: MarketOption[],

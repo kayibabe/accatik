@@ -1,5 +1,8 @@
 import type { AccaLeg, MarketOption, MarketType } from '../types/fixtures.ts';
-import { resolveMarketSelection } from './marketSelection.ts';
+import {
+  isHalfGoalSelectionKey,
+  resolveMarketSelection,
+} from './marketSelection.ts';
 
 /**
  * Which selections are allowed onto a ticket.
@@ -10,10 +13,11 @@ import { resolveMarketSelection } from './marketSelection.ts';
  * edge after calibration, so those two selections stay analytics-only until a
  * narrower rule survives fresh out-of-sample evidence.
  *
- * Longshot totals are analytics-only too. The inception loss review found Over
- * 4.5+ and Under 0.5 among the largest loss concentrations, with hit rates of
- * roughly 3–18%. Every goal line at 4.5 or above is barred on both sides; the
- * raw ladder remains visible for research and settlement.
+ * Longshot totals stay analytics-only above 4.5. The inception loss review
+ * found Over 4.5+ and Under 0.5 among the largest loss concentrations, with
+ * hit rates of roughly 3–18%. The operator re-enabled the 4.5 line on both
+ * sides, so only goal lines above 4.5 and Under 0.5 remain barred; the raw
+ * ladder is always visible for research and settlement.
  */
 
 /** Every auto/recommended ticket leg needs this de-vigged probability. */
@@ -60,7 +64,7 @@ const TICKET_POLICY: Record<string, MarketTicketPolicy> = {
 };
 
 /**
- * The loss-review rule: every goal line at 4.5+ on both sides, plus the
+ * The loss-review rule: goal lines above 4.5 on both sides, plus the
  * near-certain Under 0.5. Extracted because it bars *every* pick surface,
  * while the static `TICKET_POLICY` entries below are ticket-only rules.
  */
@@ -68,7 +72,7 @@ function longshotGoalPolicy(key: string): MarketTicketPolicy | null {
   const goal = /^GOALS-([OU])(\d+(?:\.\d+)?)$/.exec(key);
   if (!goal) return null;
   const line = Number(goal[2]);
-  if (line >= 4.5 || (goal[1] === 'U' && line <= 0.5)) {
+  if (line > 4.5 || (goal[1] === 'U' && line <= 0.5)) {
     return {
       allowInTicket: false,
       reason: `${goal[1] === 'O' ? 'Over' : 'Under'} ${goal[2]} is excluded from picks and tickets: longshot goal lines dominated the loss review; analytics only.`,
@@ -77,22 +81,40 @@ function longshotGoalPolicy(key: string): MarketTicketPolicy | null {
   return null;
 }
 
+/**
+ * Half-time goal ladders are visible, settled and charted, but analytics-only
+ * until the archive has enough calibrated history to decide whether they belong
+ * on tickets or pick surfaces.
+ */
+function halfGoalPolicy(key: string): MarketTicketPolicy | null {
+  if (!isHalfGoalSelectionKey(key)) return null;
+  const period = key.startsWith('GOALS-1H-') ? 'First-half' : 'Second-half';
+  return {
+    allowInTicket: false,
+    reason: `${period} goal lines are analytics-only until they have a calibrated, settled history.`,
+  };
+}
+
 function policyForKey(key: string): MarketTicketPolicy {
-  return longshotGoalPolicy(key) ?? TICKET_POLICY[key] ?? ALLOWED;
+  return halfGoalPolicy(key) ?? longshotGoalPolicy(key) ?? TICKET_POLICY[key] ?? ALLOWED;
 }
 
 /**
  * Selection policy for any surface that presents a pick — tickets, covers,
- * and the research note alike. Only the longshot rule applies here: the
- * older Over 1.5 / Under 3.5 bars came from the goals lab and are scoped to
- * tickets, so a note may still name a market it can settle against.
+ * and the research note alike. The longshot rule and the half-time analytics
+ * bar apply everywhere; the older Over 1.5 / Under 3.5 bars came from the
+ * goals lab and are scoped to tickets, so a note may still name a market it
+ * can settle against.
  */
 export function isPickSurfaceAllowed(
   selection: SelectionIdentity,
   fixture?: Parameters<typeof resolveMarketSelection>[1]
 ): boolean {
   const key = resolveMarketSelection(selection, fixture).key;
-  return longshotGoalPolicy(key) === null;
+  return (
+    halfGoalPolicy(key) === null &&
+    longshotGoalPolicy(key) === null
+  );
 }
 
 /** Canonical-key form used by AI/research picks that no longer hold a market. */
@@ -145,9 +167,15 @@ export function filterTicketLegs(legs: AccaLeg[]): AccaLeg[] {
 export function barredTicketSelectionKeys(): string[] {
   const dynamic = [
     'GOALS-U0.5',
-    ...[4.5, 5, 5.5, 6, 6.5].flatMap((line) => [
+    ...[5, 5.5, 6, 6.5].flatMap((line) => [
       `GOALS-O${line}`,
       `GOALS-U${line}`,
+    ]),
+    ...[0.5, 1.5, 2.5].flatMap((line) => [
+      `GOALS-1H-O${line}`,
+      `GOALS-1H-U${line}`,
+      `GOALS-2H-O${line}`,
+      `GOALS-2H-U${line}`,
     ]),
   ];
   return [

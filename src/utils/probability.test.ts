@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   combinedFairProbability,
+  estimateGoalPairOverround,
   estimateOverround,
   mostLikelyMarket,
   sortFixturesByProbability,
@@ -59,6 +60,38 @@ test('probability never collapses to zero or certainty', () => {
     assert.ok((market.fairProbability ?? 0) >= 1);
     assert.ok((market.fairProbability ?? 0) <= 99);
   }
+});
+
+test('half-time ladders use their own pair margin and never full-time groups', () => {
+  const fullTime = [
+    makeMarket('f-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+    makeMarket('f-ou-u25', 1.9, 'Goals', 'Under 2.5 Goals'),
+  ];
+  const firstHalf = [
+    makeMarket('f-ou-1h-15', 2.0, 'Goals', 'Over 1.5 Goals (1st Half)'),
+    makeMarket('f-ou-u1h-15', 1.9, 'Goals', 'Under 1.5 Goals (1st Half)'),
+    makeMarket('f-ou-1h-25', 2.4, 'Goals', 'Over 2.5 Goals (1st Half)'),
+    makeMarket('f-ou-u1h-25', 1.6, 'Goals', 'Under 2.5 Goals (1st Half)'),
+  ];
+
+  // Full-time totals estimate from the 2.5 pair only.
+  assert.ok(
+    Math.abs(
+      estimateOverround([...fullTime, ...firstHalf]) -
+        (1 / 1.9 + 1 / 1.9)
+    ) < 0.0001
+  );
+  // Half-time ladders average their own complete pairs by line.
+  const expected =
+    ((1 / 2.0 + 1 / 1.9) + (1 / 2.4 + 1 / 1.6)) / 2;
+  assert.ok(
+    Math.abs(estimateGoalPairOverround(firstHalf) - expected) < 0.0001
+  );
+  // A lone side cannot estimate a margin, so the shared fallback applies.
+  assert.equal(
+    estimateGoalPairOverround([firstHalf[0]]),
+    1.06
+  );
 });
 
 test('the most likely market is the highest margin-adjusted probability', () => {

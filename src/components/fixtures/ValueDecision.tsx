@@ -206,9 +206,6 @@ export function ValueDecision({ model, compact, action }: ValueDecisionProps) {
               </>
             )}
             {angleOutcome && <SettlementLabel status={angleOutcome} prefix="Pick" past />}
-            {coverOutcome && (
-              <SettlementLabel status={coverOutcome} prefix="Alternative" past />
-            )}
           </div>
 
           {hasModel ? (
@@ -343,6 +340,9 @@ export function ValueDecision({ model, compact, action }: ValueDecisionProps) {
               <span className="font-mono tabular-nums">
                 @ {fmtOdds(angle.cover.odds)}
               </span>
+              {coverOutcome && (
+                <SettlementLabel status={coverOutcome} prefix="Alternative" past />
+              )}
               <span className="rounded border border-slate-200 bg-white/80 px-1.5 py-0.5 text-xs font-medium text-slate-600">
                 Not a hedge — a different bet
               </span>

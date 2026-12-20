@@ -6,6 +6,7 @@ import { makeLeg, makeMarket } from './testFactories.ts';
 import {
   barredTicketSelectionKeys,
   filterTicketLegs,
+  isPickSurfaceAllowed,
   isTicketAllowed,
   ticketPolicyFor,
 } from './marketPolicy.ts';
@@ -29,7 +30,7 @@ test('ordinary markets stay eligible for tickets', () => {
   );
   assert.equal(
     isTicketAllowed(selection('f-ou-u45', 'Under 4.5 Goals')),
-    false
+    true
   );
   assert.equal(isTicketAllowed(selection('f-btts-yes', 'BTTS Yes', 'BTTS')), true);
 });
@@ -50,10 +51,19 @@ test('the label fallback bars the same two selections in older archives', () => 
   );
 });
 
-test('longshot goal lines are barred, including quarter lines and both sides', () => {
+test('the 4.5 goal line is enabled on both sides', () => {
   for (const [id, label] of [
     ['f-ou-45', 'Over 4.5 Goals'],
     ['f-ou-u45', 'Under 4.5 Goals'],
+  ] as const) {
+    const market = selection(id, label);
+    assert.equal(isTicketAllowed(market), true, `${label} ticket`);
+    assert.equal(isPickSurfaceAllowed(market), true, `${label} pick`);
+  }
+});
+
+test('goal lines above 4.5 are barred, including quarter lines and both sides', () => {
+  for (const [id, label] of [
     ['f-ou-55', 'Over 5.5 Goals'],
     ['f-ou-u55', 'Under 5.5 Goals'],
     ['f-ou-65', 'Over 6.5 Goals'],
@@ -120,21 +130,43 @@ test('leg filtering removes only the barred selections', () => {
   );
 });
 
+test('half-time goal lines stay analytics-only across every selection surface', () => {
+  for (const [id, label] of [
+    ['f-ou-1h-15', 'Over 1.5 Goals (1st Half)'],
+    ['f-ou-u1h-25', 'Under 2.5 Goals (1st Half)'],
+    ['f-ou-2h-05', 'Over 0.5 Goals (2nd Half)'],
+    ['f-ou-u2h-25', 'Under 2.5 Goals (2nd Half)'],
+    ['legacy-half', 'Over 1.5 Goals (2nd Half)'],
+  ] as const) {
+    const halfSelection = selection(id, label);
+    assert.equal(isTicketAllowed(halfSelection), false, `${id} ticket`);
+    assert.equal(isPickSurfaceAllowed(halfSelection), false, `${id} pick`);
+    const policy = ticketPolicyFor(halfSelection);
+    assert.equal(policy.allowInTicket, false);
+    assert.match(policy.reason, /analytics-only/);
+  }
+});
+
 test('every barred key is a goals selection we can explain', () => {
+  const halfKeys = [0.5, 1.5, 2.5].flatMap((line) => [
+    `GOALS-1H-O${line}`,
+    `GOALS-1H-U${line}`,
+    `GOALS-2H-O${line}`,
+    `GOALS-2H-U${line}`,
+  ]);
   assert.deepEqual(barredTicketSelectionKeys().sort(), [
     'GOALS-O1.5',
-    'GOALS-O4.5',
     'GOALS-O5',
     'GOALS-O5.5',
     'GOALS-O6',
     'GOALS-O6.5',
     'GOALS-U0.5',
     'GOALS-U3.5',
-    'GOALS-U4.5',
     'GOALS-U5',
     'GOALS-U5.5',
     'GOALS-U6',
     'GOALS-U6.5',
+    ...halfKeys,
   ].sort());
   for (const key of barredTicketSelectionKeys()) {
     assert.match(key, /^GOALS-/);

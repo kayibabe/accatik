@@ -52,6 +52,41 @@ test('probability mode overrides the recommended pick with the most likely', () 
   assert.equal(angle?.confidence, 'Moderate');
 });
 
+test('half-time goal ladders never become the angle, cover or shortest price', () => {
+  const fixture = makeFixture({
+    id: 'f1',
+    markets: trio(),
+    recommendedPickId: 'f-1x2-h',
+  });
+  const half = makeMarket(
+    'f1-ou-u1h-05',
+    1.02,
+    'Goals',
+    'Under 0.5 Goals (1st Half)'
+  );
+  const halfOver = makeMarket(
+    'f1-ou-1h-15',
+    1.4,
+    'Goals',
+    'Over 1.5 Goals (1st Half)'
+  );
+
+  const angle = buildRecommendedAngle(fixture, 'probability', [
+    half,
+    halfOver,
+    ...trio(),
+  ]);
+  assert.equal(angle?.market.id, 'f-1x2-h');
+  assert.equal(angle?.shortestPrice?.id, 'f-1x2-h');
+  assert.equal(angle?.cover, null);
+
+  // A pool holding only half-time lines has no angle at all.
+  assert.equal(
+    buildRecommendedAngle(fixture, 'balanced', [half, halfOver]),
+    null
+  );
+});
+
 test('confidence bands sit on their thresholds', () => {
   assert.equal(angleConfidence(70), 'High');
   assert.equal(angleConfidence(69.9), 'Solid');

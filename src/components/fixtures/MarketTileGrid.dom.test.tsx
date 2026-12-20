@@ -121,6 +121,73 @@ test('the filtered-market count uses the full ladder, not the five-card shortlis
   container.remove();
 });
 
+test('half-time goal markets live behind period tabs and stay analytics-only', async () => {
+  const fullTime = makeMarket(
+    '100-ou-25',
+    1.9,
+    'Goals',
+    'Over 2.5 Goals'
+  );
+  const firstHalf = makeMarket(
+    '100-ou-1h-15',
+    2.0,
+    'Goals',
+    'Over 1.5 Goals (1st Half)'
+  );
+  const fixture = makeFixture({
+    id: '100',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [fullTime],
+    allMarkets: [fullTime, firstHalf],
+  });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      h(MarketTileGrid, {
+        model: model({
+          fixture,
+          displayMarkets: [fullTime, firstHalf],
+          marketPoolSize: 2,
+        }),
+        pickLabel: 'Recommended',
+        marketChipsActive: true,
+        onToggleMarket: () => {},
+      })
+    );
+  });
+
+  const tabs = [
+    ...container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+  ];
+  assert.deepEqual(
+    tabs.map((tab) => tab.textContent),
+    ['Full time (1)', '1st half (1)']
+  );
+  assert.match(container.textContent ?? '', /Over 2\.5 Goals/);
+  assert.doesNotMatch(container.textContent ?? '', /Over 1\.5 Goals/);
+
+  await act(async () => {
+    tabs[1].click();
+  });
+
+  assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
+  assert.match(container.textContent ?? '', /Over 1\.5 Goals \(1st Half\)/);
+  assert.doesNotMatch(container.textContent ?? '', /Over 2\.5 Goals/);
+  const halfTile = container.querySelector<HTMLButtonElement>(
+    'button[aria-pressed]'
+  );
+  assert.ok(halfTile);
+  assert.equal(halfTile.disabled, true);
+  assert.match(halfTile.title, /analytics-only/);
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
 test('a rejected-but-fair tile and a below-floor tile both stay clickable', async () => {
   const framework = (
     status: 'QUALIFIED' | 'REJECTED'

@@ -210,9 +210,29 @@ export function evaluateMarketSettlement(
 
   if (type === 'Goals') {
     const selection = resolveMarketSelection(market, fixture);
-    const match = /^GOALS-([OU])(\d+(?:\.\d+)?)$/.exec(selection.key);
+    const match = /^GOALS-(?:(1H|2H)-)?([OU])(\d+(?:\.\d+)?)$/.exec(
+      selection.key
+    );
     if (match) {
-      return settleGoalLine(totalGoals, Number(match[2]), match[1] === 'O');
+      const over = match[2] === 'O';
+      const line = Number(match[3]);
+      if (!match[1]) return settleGoalLine(totalGoals, line, over);
+
+      const htHome = fixture.score?.halftimeHome;
+      const htAway = fixture.score?.halftimeAway;
+      if (
+        htHome === null ||
+        htHome === undefined ||
+        htAway === null ||
+        htAway === undefined
+      ) {
+        return 'Pending';
+      }
+      const halftimeGoals = htHome + htAway;
+      if (match[1] === '1H') {
+        return settleGoalLine(halftimeGoals, line, over);
+      }
+      return settleGoalLine(totalGoals - halftimeGoals, line, over);
     }
   }
 

@@ -197,6 +197,42 @@ export function recaptureFixturePrices(
   });
 }
 
+/** The minimum a fresh book needs to contribute missing market ids. */
+export type MarketAdditionSource = Pick<Fixture, 'id' | 'markets' | 'allMarkets'>;
+
+/**
+ * Surgical backfill for an already-priced fixture: keeps every frozen price,
+ * pick, timestamp and price-quality label, and appends only market ids the
+ * fresh book quotes that the archived ladder never captured. Existing ids keep
+ * their archived price so the historical board and pick stay intact.
+ *
+ * Unpriced archived fixtures are left untouched: backfilling them would invent
+ * a historical pick the board never showed. Additions land in `allMarkets`
+ * only, so the frozen `markets` shortlist and recommended pick do not move.
+ */
+export function mergeArchivedMarketAdditions(
+  archived: Fixture[],
+  fresh: MarketAdditionSource[]
+): Fixture[] {
+  const freshById = new Map(fresh.map((fixture) => [fixture.id, fixture]));
+
+  return archived.map((fixture) => {
+    if (fixture.markets.length === 0) return fixture;
+    const update = freshById.get(fixture.id);
+    if (!update) return fixture;
+    const incoming = update.allMarkets ?? update.markets;
+    if (incoming.length === 0) return fixture;
+    const existing = fixture.allMarkets ?? fixture.markets;
+    const known = new Set(existing.map((market) => market.id));
+    const additions = incoming.filter((market) => !known.has(market.id));
+    if (additions.length === 0) return fixture;
+    return {
+      ...fixture,
+      allMarkets: [...existing, ...additions],
+    };
+  });
+}
+
 /**
  * Merges fresh results over an archived slate without losing its prices.
  *

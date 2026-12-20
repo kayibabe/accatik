@@ -19,6 +19,8 @@ import {
   noteConfidence,
   parseOddsInput,
   qualifyingMarket,
+  SELECTION_FILTER_KEYS,
+  SELECTION_FILTERS,
 } from './slateFilters.ts';
 import type { SlateFilters } from './slateFilters.ts';
 import { buildRecommendedAngle } from './recommendedAngle.ts';
@@ -639,6 +641,92 @@ test('selection filters reach the held-back under-goals lines', () => {
   );
 });
 
+test('the default grid shows every priced market on the full ladder', () => {
+  const fixture = makeFixture({
+    id: 'f',
+    status: 'Scheduled',
+    markets: [
+      makeMarket('f-1x2-h', 1.6, '1X2', 'Home Win'),
+      makeMarket('f-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+      makeMarket('f-btts-yes', 1.8, 'BTTS', 'BTTS Yes'),
+    ],
+    allMarkets: [
+      makeMarket('f-1x2-h', 1.6, '1X2', 'Home Win'),
+      makeMarket('f-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+      makeMarket('f-btts-yes', 1.8, 'BTTS', 'BTTS Yes'),
+      makeMarket('f-1x2-d', 3.4, '1X2', 'Draw'),
+      makeMarket('f-dc-1x', 1.25, 'Double Chance', '1X (Home or Draw)'),
+      makeMarket('f-dc-x2', 1.7, 'Double Chance', 'X2 (Draw or Away)'),
+      makeMarket('f-dc-12', 1.35, 'Double Chance', '12 (Home or Away)'),
+      makeMarket('f-ou-15', 1.3, 'Goals', 'Over 1.5 Goals'),
+      makeMarket('f-ou-u25', 1.9, 'Goals', 'Under 2.5 Goals'),
+      makeMarket('f-ou-35', 3.2, 'Goals', 'Over 3.5 Goals'),
+      makeMarket('f-ou-u35', 1.35, 'Goals', 'Under 3.5 Goals'),
+      makeMarket('f-btts-no', 2.0, 'BTTS', 'BTTS No'),
+      makeMarket('f-dnb-h', 1.9, 'Draw No Bet', 'Home DNB'),
+      makeMarket('f-dnb-a', 2.4, 'Draw No Bet', 'Away DNB'),
+    ],
+  });
+
+  const allIds = [
+    'f-1x2-h',
+    'f-ou-25',
+    'f-btts-yes',
+    'f-1x2-d',
+    'f-dc-1x',
+    'f-dc-x2',
+    'f-dc-12',
+    'f-ou-15',
+    'f-ou-u25',
+    'f-ou-35',
+    'f-ou-u35',
+    'f-btts-no',
+    'f-dnb-h',
+    'f-dnb-a',
+  ];
+  assert.deepEqual(
+    matchingMarkets(fixture, filters()).map((market) => market.id),
+    allIds,
+    'scheduled fixtures expose the full ladder'
+  );
+  assert.equal(
+    matchingMarkets(fixture, filters({ minProbability: 60 })).some(
+      (market) => market.id === 'f-ou-u35'
+    ),
+    true,
+    'a probability filter keeps the full ladder in its display pool'
+  );
+  assert.deepEqual(
+    matchingMarkets(
+      makeFixture({
+        id: 'f',
+        status: 'Finished',
+        score: { home: 2, away: 1 },
+        markets: fixture.markets,
+        allMarkets: fixture.allMarkets,
+      }),
+      filters()
+    ).map((market) => market.id),
+    allIds,
+    'finished fixtures expose the same full ladder'
+  );
+});
+
+test('a legacy archive without allMarkets falls back to its shortlist', () => {
+  const fixture = makeFixture({
+    id: 'f',
+    markets: [
+      makeMarket('f-1x2-h', 1.6, '1X2', 'Home Win'),
+      makeMarket('f-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+    ],
+  });
+
+  assert.deepEqual(
+    matchingMarkets(fixture, filters()).map((market) => market.id),
+    ['f-1x2-h', 'f-ou-25']
+  );
+});
+
 test('market chips are the exact outcome-level drill-down, in order', () => {
   assert.deepEqual(
     MARKET_FILTERS.map((selection) => selection.label),
@@ -664,6 +752,47 @@ test('market chips are the exact outcome-level drill-down, in order', () => {
     ]
   );
   assert.equal(new Set(MARKET_FILTERS.map((s) => s.key)).size, 18);
+});
+
+test('half-time goal ladders never become a slate filter or qualifying pick', () => {
+  const fixture = makeFixture({
+    id: 'f',
+    markets: [makeMarket('f-1x2-h', 1.4, '1X2', 'Home Win')],
+    allMarkets: [
+      makeMarket('f-1x2-h', 1.4, '1X2', 'Home Win'),
+      makeMarket(
+        'f-ou-1h-15',
+        1.35,
+        'Goals',
+        'Over 1.5 Goals (1st Half)'
+      ),
+      makeMarket(
+        'f-ou-u2h-25',
+        1.25,
+        'Goals',
+        'Under 2.5 Goals (2nd Half)'
+      ),
+    ],
+  });
+
+  assert.equal(
+    SELECTION_FILTER_KEYS.some((key) => key.startsWith('GOALS-1H-') || key.startsWith('GOALS-2H-')),
+    false
+  );
+  assert.equal(SELECTION_FILTERS.length, SELECTION_FILTER_KEYS.length);
+  assert.equal(qualifyingMarket(fixture, 'all')?.id, 'f-1x2-h');
+  assert.equal(
+    qualifyingMarket(fixture, 'Goals', ['GOALS-1H-O1.5']),
+    null
+  );
+  assert.deepEqual(
+    boardMarketPool(fixture, filters({ marketSelections: ['GOALS-1H-O1.5'] })),
+    []
+  );
+  assert.deepEqual(
+    countMarketSelections([fixture]),
+    { '1X2-H': 1 }
+  );
 });
 
 test('the angle follows the selected markets, including unders', () => {

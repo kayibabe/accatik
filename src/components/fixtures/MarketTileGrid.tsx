@@ -1,6 +1,12 @@
+import { useState } from 'react';
 import { Check, TrendingUp } from 'lucide-react';
 import type { MarketOption } from '../../types/fixtures.ts';
 import { evaluateMarketSettlement } from '../../utils/accaMath.ts';
+import {
+  groupMarketsByPeriod,
+  MARKET_PERIOD_LABELS,
+  type GoalSelectionPeriod,
+} from '../../utils/marketSelection.ts';
 import { marketProbability } from '../../utils/probability.ts';
 import { fmtOdds, fmtPercent } from '../../utils/format.ts';
 import { frameworkDecisionCopy, frameworkStatusLabel } from '../../utils/frameworkCopy.ts';
@@ -33,6 +39,8 @@ export function MarketTileGrid({
   marketChipsActive,
   onToggleMarket,
 }: MarketTileGridProps) {
+  const [preferredPeriod, setPreferredPeriod] =
+    useState<GoalSelectionPeriod>('FT');
   const {
     fixture,
     displayMarkets,
@@ -53,6 +61,16 @@ export function MarketTileGrid({
       </p>
     );
   }
+
+  const periodGroups = groupMarketsByPeriod(displayMarkets);
+  const hasHalfMarkets = periodGroups.some(
+    (group) => group.period !== 'FT'
+  );
+  const activeGroup =
+    periodGroups.find((group) => group.period === preferredPeriod) ??
+    periodGroups[0];
+  const activePeriod = activeGroup?.period ?? 'FT';
+  const visibleMarkets = activeGroup?.markets ?? [];
 
   return (
     <div className="space-y-2 pt-1">
@@ -83,8 +101,41 @@ export function MarketTileGrid({
           )}
       </div>
 
+      {hasHalfMarkets && (
+        <div
+          role="tablist"
+          aria-label="Market period"
+          className="flex flex-wrap items-center gap-1"
+        >
+          {periodGroups.map((group) => {
+            const selected = group.period === activePeriod;
+            return (
+              <button
+                key={group.period}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setPreferredPeriod(group.period)}
+                title={
+                  group.period === 'FT'
+                    ? 'Full-time markets'
+                    : 'Half-time markets are analytics-only until calibrated'
+                }
+                className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700 ${
+                  selected
+                    ? 'border-slate-900 bg-slate-900 text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                {MARKET_PERIOD_LABELS[group.period]} ({group.markets.length})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-        {displayMarkets.map((market) => {
+        {visibleMarkets.map((market) => {
           const isSelected = activeLeg?.marketId === market.id;
           const isPick = market.id === pickMarket?.id;
           // The tile may only use the pick label when the same value gate that
@@ -124,6 +175,10 @@ export function MarketTileGrid({
               ? 'border-amber-200 bg-amber-50/60 text-slate-900 hover:bg-amber-50'
               : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-slate-300 hover:bg-white';
 
+          const fairFloorGuidance =
+            fairFloorBlocked && !ticketBlocked
+              ? `Below the ${MIN_TICKET_FAIR_PROBABILITY}% de-vigged probability floor — auto-build and the Recommended badge skip it, but you can still pick it.`
+              : null;
           return (
             <button
               key={market.id}
@@ -137,9 +192,7 @@ export function MarketTileGrid({
                   : ticketBlocked
                   ? policy.reason
                   : null,
-                fairFloorBlocked
-                  ? `Below the ${MIN_TICKET_FAIR_PROBABILITY}% de-vigged probability floor — auto-build and the Recommended badge skip it, but you can still pick it.`
-                  : null,
+                fairFloorGuidance,
                 market.rationale,
                 modelPct !== null
                   ? `API-Football model: ${fmtPercent(modelPct)}`

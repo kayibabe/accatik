@@ -194,6 +194,75 @@ test('selections use canonical keys and read the full priced ladder', async (t) 
   assert.equal(result.marketsByType[0].marketType, '1X2');
 });
 
+test('half-time goal ladders chart as selection rows without moving full-time totals', async (t) => {
+  const dir = await useArchiveDir(t);
+
+  const fixture = makeFixture({
+    id: 'h1',
+    homeTeam: 'Alpha',
+    awayTeam: 'Beta',
+    score: { home: 2, away: 1, halftimeHome: 1, halftimeAway: 0 },
+    recommendedPickId: 'h1-1x2-h',
+    priceQuality: 'prematch',
+    markets: [makeMarket('h1-1x2-h', 2.0, '1X2', 'Alpha Win')],
+    allMarkets: [
+      makeMarket('h1-1x2-h', 2.0, '1X2', 'Alpha Win'),
+      makeMarket('h1-ou-1h-15', 2.0, 'Goals', 'Over 1.5 Goals (1st Half)'),
+      makeMarket('h1-ou-2h-05', 1.8, 'Goals', 'Over 0.5 Goals (2nd Half)'),
+    ],
+  });
+
+  await fs.writeFile(
+    path.join(dir, '2026-05-01.json'),
+    JSON.stringify({
+      dateIso: '2026-05-01',
+      capturedAt: '2026-05-01T10:00:00.000Z',
+      updatedAt: '2026-05-01T22:00:00.000Z',
+      fixtures: [fixture],
+    })
+  );
+
+  const result = await computePickAnalytics('balanced', true);
+
+  // Full-time aggregates only see the 90-minute book.
+  assert.equal(result.marketPicks, 1);
+  assert.deepEqual(result.priceQuality, { prematch: 1, live: 0, unknown: 0 });
+  assert.deepEqual(
+    result.marketsByType.map((row) => [
+      row.key,
+      row.settled,
+      row.wins,
+      row.losses,
+      row.netPnl,
+    ]),
+    [['1X2', 1, 1, 0, 1]]
+  );
+  assert.equal(result.daily[0].marketNetPnl, 1);
+
+  // Half-time ladders still settle into their own labelled selection rows.
+  const byKey = new Map(
+    result.marketsBySelection.map((row) => [row.key, row])
+  );
+  assert.deepEqual(
+    ['GOALS-1H-O1.5', 'GOALS-2H-O0.5'].map((key) => {
+      const row = byKey.get(key);
+      return [
+        key,
+        row?.label,
+        row?.settled,
+        row?.wins,
+        row?.losses,
+        row?.netPnl,
+      ];
+    }),
+    [
+      ['GOALS-1H-O1.5', 'Over 1.5 Goals (1st Half)', 1, 0, 1, -1],
+      ['GOALS-2H-O0.5', 'Over 0.5 Goals (2nd Half)', 1, 1, 0, 0.8],
+    ]
+  );
+  assert.equal(byKey.has('GOALS-O2.5'), false);
+});
+
 test('featured picks split by card and canonical selection', async (t) => {
   const dir = await useArchiveDir(t);
 

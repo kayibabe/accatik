@@ -21,6 +21,7 @@
     "roi:daily": "tsx scripts/roi-daily.ts",
     "analytics:daily": "tsx scripts/analytics-daily.ts",
     "markets:report": "tsx scripts/market-performance.ts",
+    "markets:backfill": "tsx scripts/backfill-market-catalog.ts",
     "losses:report": "tsx scripts/loss-analysis.ts",
     "spots:report": "tsx scripts/sweet-spots.ts",
     "performance:report": "tsx scripts/performance-report.ts",

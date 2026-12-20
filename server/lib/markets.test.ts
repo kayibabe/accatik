@@ -93,6 +93,181 @@ test('every published selection is archived, including the extra lines', () => {
   );
 });
 
+test('the goal ladder merges lines across bookmakers instead of stopping at one book', () => {
+  const feed: RawApiOddsItem = {
+    fixture: { id: 77 },
+    bookmakers: [
+      {
+        id: 8,
+        name: 'Bet365',
+        bets: [
+          {
+            id: 5,
+            name: 'Goals Over/Under',
+            values: [
+              { value: 'Over 2.5', odd: '2.10' },
+              { value: 'Under 2.5', odd: '1.70' },
+            ],
+          },
+        ],
+      },
+      {
+        id: 2,
+        name: 'Marathonbet',
+        bets: [
+          {
+            id: 5,
+            name: 'Goals Over/Under',
+            values: [
+              { value: 'Over 1.5', odd: '1.37' },
+              { value: 'Under 1.5', odd: '2.66' },
+              { value: 'Over 3.5', odd: '4.00' },
+              { value: 'Under 3.5', odd: '1.17' },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const result = buildMarketsFromOdds('77', 'Alpha', 'Beta', feed);
+  const over35 = result.allMarkets.find((market) => market.id === '77-ou-35');
+  const under35 = result.allMarkets.find(
+    (market) => market.id === '77-ou-u35'
+  );
+
+  assert.equal(over35?.odds, 4);
+  assert.equal(over35?.bookmaker, 'Marathonbet');
+  assert.equal(under35?.odds, 1.17);
+  assert.equal(under35?.bookmaker, 'Marathonbet');
+  assert.equal(
+    result.allMarkets.find((market) => market.id === '77-ou-25')?.bookmaker,
+    'Bet365',
+    'the preferred book still supplies the lines it quotes'
+  );
+});
+
+test('first-half goal ladders get their own period markets, never full-time ids', () => {
+  const feed: RawApiOddsItem = {
+    fixture: { id: 77 },
+    bookmakers: [
+      {
+        id: 8,
+        name: 'Bet365',
+        bets: [
+          {
+            id: 6,
+            name: 'Goals Over/Under First Half',
+            values: [
+              { value: 'Over 3.5', odd: '9.00' },
+              { value: 'Under 3.5', odd: '1.05' },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const result = buildMarketsFromOdds('77', 'Alpha', 'Beta', feed);
+  assert.equal(
+    result.allMarkets.some((market) => market.id === '77-ou-35'),
+    false,
+    'the 90-minute ladder must stay untouched'
+  );
+  const over = result.allMarkets.find(
+    (market) => market.id === '77-ou-1h-35'
+  );
+  const under = result.allMarkets.find(
+    (market) => market.id === '77-ou-u1h-35'
+  );
+  assert.equal(over?.label, 'Over 3.5 Goals (1st Half)');
+  assert.equal(under?.label, 'Under 3.5 Goals (1st Half)');
+  assert.equal(over?.odds, 9);
+  assert.equal(over?.bookmaker, 'Bet365');
+  assert.equal(
+    result.markets.some((market) => market.id.includes('1h')),
+    false,
+    'half markets stay out of the headline shortlist'
+  );
+});
+
+test('first and second half ladders merge across books and keep period attribution', () => {
+  const feed: RawApiOddsItem = {
+    fixture: { id: 77 },
+    bookmakers: [
+      {
+        id: 8,
+        name: 'Bet365',
+        bets: [
+          {
+            id: 5,
+            name: 'Goals Over/Under',
+            values: [
+              { value: 'Over 2.5', odd: '2.10' },
+              { value: 'Under 2.5', odd: '1.70' },
+            ],
+          },
+          {
+            id: 6,
+            name: 'Goals Over/Under First Half',
+            values: [
+              { value: 'Over 1.5', odd: '2.40' },
+              { value: 'Under 1.5', odd: '1.55' },
+            ],
+          },
+        ],
+      },
+      {
+        id: 2,
+        name: 'Marathonbet',
+        bets: [
+          {
+            id: 6,
+            name: 'Goals Over/Under First Half',
+            values: [
+              { value: 'Over 1.5', odd: '2.50' },
+              { value: 'Over 2.5', odd: '4.20' },
+              { value: 'Under 2.5', odd: '1.22' },
+              { value: 'Over 0.75', odd: '1.70' },
+              { value: 'Under 0.75', odd: '2.05' },
+            ],
+          },
+          {
+            id: 26,
+            name: 'Goals Over/Under - Second Half',
+            values: [
+              { value: 'Over 1.5', odd: '2.10' },
+              { value: 'Under 1.5', odd: '1.72' },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const result = buildMarketsFromOdds('77', 'Alpha', 'Beta', feed);
+  const byId = (id: string) => result.allMarkets.find((m) => m.id === id);
+
+  assert.equal(
+    byId('77-ou-1h-15')?.bookmaker,
+    'Bet365',
+    'the preferred book keeps the side it quotes'
+  );
+  assert.equal(byId('77-ou-1h-15')?.odds, 2.4);
+  assert.equal(byId('77-ou-1h-25')?.bookmaker, 'Marathonbet');
+  assert.equal(byId('77-ou-1h-25')?.odds, 4.2);
+  assert.equal(byId('77-ou-u1h-25')?.odds, 1.22);
+  assert.equal(byId('77-ou-1h-075')?.odds, 1.7);
+  assert.equal(byId('77-ou-2h-15')?.label, 'Over 1.5 Goals (2nd Half)');
+  assert.equal(byId('77-ou-u2h-15')?.odds, 1.72);
+  assert.ok(
+    result.allMarkets
+      .filter((market) => market.id.includes('1h') || market.id.includes('2h'))
+      .every((market) => market.fairProbability !== undefined),
+    'period ladders are de-vigged in their own groups'
+  );
+});
+
 test('the board keeps the five headline markets only', () => {
   const result = buildMarketsFromOdds('77', 'Alpha', 'Beta', fullBook);
   assert.deepEqual(

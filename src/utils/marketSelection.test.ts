@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { makeFixture, makeMarket } from './testFactories.ts';
 import {
   compareSelections,
+  groupMarketsByPeriod,
+  MARKET_PERIOD_LABELS,
   MARKET_SELECTION_CATALOG,
   resolveMarketSelection,
 } from './marketSelection.ts';
@@ -189,6 +191,90 @@ test('the catalogue lists every line the collector can publish', () => {
   ]) {
     assert.ok(keys.includes(key), `${key} must be in the catalogue`);
   }
+});
+
+test('half-time goal ladders keep period keys and labels apart from full time', () => {
+  const cases = [
+    [
+      makeMarket('f1-ou-1h-15', 2.4, 'Goals', 'Over 1.5 Goals (1st Half)'),
+      'GOALS-1H-O1.5',
+      'Over 1.5 Goals (1st Half)',
+      '1H O1.5',
+    ],
+    [
+      makeMarket('f1-ou-u1h-25', 1.6, 'Goals', 'Under 2.5 Goals (1st Half)'),
+      'GOALS-1H-U2.5',
+      'Under 2.5 Goals (1st Half)',
+      '1H U2.5',
+    ],
+    [
+      makeMarket('f1-ou-2h-05', 1.7, 'Goals', 'Over 0.5 Goals (2nd Half)'),
+      'GOALS-2H-O0.5',
+      'Over 0.5 Goals (2nd Half)',
+      '2H O0.5',
+    ],
+    [
+      makeMarket('legacy-half', 1.8, 'Goals', 'Under 1.5 Goals (2nd Half)'),
+      'GOALS-2H-U1.5',
+      'Under 1.5 Goals (2nd Half)',
+      '2H U1.5',
+    ],
+  ] as const;
+
+  for (const [market, key, label, shortLabel] of cases) {
+    assert.deepEqual(resolveMarketSelection(market, fixture), {
+      key,
+      label,
+      shortLabel,
+      marketType: 'Goals',
+    });
+  }
+  assert.notEqual(
+    resolveMarketSelection(
+      makeMarket('f1-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+      fixture
+    ).key,
+    resolveMarketSelection(
+      makeMarket('f1-ou-1h-25', 2.6, 'Goals', 'Over 2.5 Goals (1st Half)'),
+      fixture
+    ).key
+  );
+});
+
+test('the catalogue carries half-time ladders and grouped labels', () => {
+  const catalogue = new Map(
+    MARKET_SELECTION_CATALOG.map((selection) => [selection.key, selection])
+  );
+  assert.deepEqual(catalogue.get('GOALS-1H-O2.5'), {
+    key: 'GOALS-1H-O2.5',
+    label: 'Over 2.5 Goals (1st Half)',
+    shortLabel: '1H O2.5',
+    marketType: 'Goals',
+  });
+  assert.equal(
+    catalogue.get('GOALS-2H-U2.5')?.label,
+    'Under 2.5 Goals (2nd Half)'
+  );
+});
+
+test('period grouping keeps half ladders in their own tabs', () => {
+  const groups = groupMarketsByPeriod([
+    makeMarket('f1-1x2-h', 2, '1X2', 'Home Win'),
+    makeMarket('f1-ou-1h-15', 2.4, 'Goals', 'Over 1.5 Goals (1st Half)'),
+    makeMarket('f1-ou-2h-25', 2.1, 'Goals', 'Over 2.5 Goals (2nd Half)'),
+    makeMarket('f1-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+  ]);
+  assert.deepEqual(
+    groups.map((group) => [
+      MARKET_PERIOD_LABELS[group.period],
+      group.markets.map((market) => market.id),
+    ]),
+    [
+      ['Full time', ['f1-1x2-h', 'f1-ou-25']],
+      ['1st half', ['f1-ou-1h-15']],
+      ['2nd half', ['f1-ou-2h-25']],
+    ]
+  );
 });
 
 test('selections sort by market then by betting order', () => {

@@ -120,6 +120,40 @@ test('insufficient history is reported as INSUFFICIENT_DATA, not invented', () =
   );
 });
 
+test('half-time goal ladders in allMarkets stay unassessed', () => {
+  const base = fixture();
+  const half = makeMarket(
+    '1001-ou-1h-15',
+    2.4,
+    'Goals',
+    'Over 1.5 Goals (1st Half)',
+    'Book A'
+  );
+  const attached = attachFrameworkAssessment(
+    { ...base, allMarkets: [...base.markets, half] },
+    history(),
+    now
+  );
+
+  const attachedHalf = attached.allMarkets?.find(
+    (market) => market.id === half.id
+  );
+  assert.ok(attachedHalf, 'the half market is preserved');
+  assert.equal(attachedHalf?.framework, undefined);
+  assert.equal(
+    attached.markets.every((market) => market.framework),
+    true
+  );
+  assert.equal(
+    attached.framework!.counts.qualified +
+      attached.framework!.counts.review +
+      attached.framework!.counts.screenOnly +
+      attached.framework!.counts.rejected +
+      attached.framework!.counts.insufficient,
+    base.markets.length
+  );
+});
+
 test('stripping removes framework output without touching the prices', () => {
   const attached = attachFrameworkAssessment(fixture(), history(), now);
   const stripped = stripFrameworkFromFixture(attached);

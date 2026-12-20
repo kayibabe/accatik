@@ -168,6 +168,35 @@ test('explicit team identity keys find domestic history on a cross-border tie', 
   assert.ok(Number.isFinite(resolved.model.lambdaHome));
 });
 
+test('half-time goal ladders are never assessed by the full-time model', () => {
+  const base = fixture();
+  const halfMarket = {
+    id: 'f-ou-1h-15',
+    selectionKey: 'GOALS-1H-O1.5',
+    odds: 2.4,
+    bookmaker: 'Book A',
+  };
+  const assessment = assessFixtureFramework(
+    fixture({ allMarkets: [...(base.allMarkets ?? []), halfMarket] }),
+    [],
+    { nowMs: now, modelInput, config: { modelBlendLambda: 1 } }
+  );
+
+  assert.equal(assessment.markets.length, base.markets.length);
+  assert.equal(
+    assessment.markets.some((market) =>
+      market.selectionKey.startsWith('GOALS-1H-')
+    ),
+    false
+  );
+  assert.ok(
+    assessment.markets.some(
+      (market) => market.selectionKey === 'GOALS-O2.5'
+    ),
+    'full-time ladder stays assessed'
+  );
+});
+
 test('a one-sided market is held as INCOMPLETE_MARKET', () => {
   const markets = [
     { id: 'f-ou-u45', selectionKey: 'GOALS-U4.5', odds: 1.5, bookmaker: 'Book A' },

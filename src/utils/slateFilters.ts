@@ -1,6 +1,7 @@
 import type { Fixture, MarketOption, MarketType } from '../types/fixtures.ts';
 import { getAnalystNote, resolveCardNoteMarket } from './analystNote.ts';
 import {
+  isHalfGoalSelectionKey,
   MARKET_SELECTION_CATALOG,
   resolveMarketSelection,
 } from './marketSelection.ts';
@@ -100,17 +101,24 @@ export const MARKET_TYPE_FILTERS: readonly MarketType[] = [
  * sides held back from the board's headline grid. Keys are the same canonical
  * ids used by analytics and ROI, so a chip always selects one known outcome.
  */
-export const SELECTION_FILTERS = MARKET_SELECTION_CATALOG.map(
-  ({ key, label, shortLabel, marketType }) => ({
-    key,
-    label,
-    shortLabel,
-    marketType,
-  })
-);
+/**
+ * Every bet the system can price on a filter surface, including the under-goal
+ * lines and both BTTS sides held back from the board's headline grid. Keys are
+ * the same canonical ids used by analytics and ROI, so a chip always selects
+ * one known outcome. Half-time goal ladders stay analytics-only and never
+ * become a slate filter.
+ */
+export const SELECTION_FILTERS = MARKET_SELECTION_CATALOG.filter(
+  (selection) => !isHalfGoalSelectionKey(selection.key)
+).map(({ key, label, shortLabel, marketType }) => ({
+  key,
+  label,
+  shortLabel,
+  marketType,
+}));
 
 export const SELECTION_FILTER_KEYS: readonly string[] =
-  MARKET_SELECTION_CATALOG.map((selection) => selection.key);
+  SELECTION_FILTERS.map((selection) => selection.key);
 
 /**
  * The outcome-level Market chips shown on the board. These replace the coarse
@@ -174,17 +182,22 @@ const BEST_MARKET_TYPES: readonly MarketType[] = [
 ];
 
 /**
- * The priced outcomes a fixture can be judged on. The headline board normally
- * uses its five-card shortlist; selecting individual outcomes opts into the
- * full captured ladder, which is where under-goals and other held-back lines
- * live.
+ * The priced outcomes a fixture can be judged on. The board's pick and angle
+ * scoring normally use its shortlist; selecting individual outcomes opts into
+ * the full captured ladder. The card grid shows the full ladder separately in
+ * `boardDisplayMarkets`.
  */
 function pricedPool(fixture: Fixture, selectionKeys: string[]): MarketOption[] {
   const source =
     selectionKeys.length > 0
       ? (fixture.allMarkets ?? fixture.markets)
       : fixture.markets;
-  const priced = source.filter(isPriced);
+  const priced = source
+    .filter(isPriced)
+    .filter(
+      (market) =>
+        !isHalfGoalSelectionKey(resolveMarketSelection(market, fixture).key)
+    );
   if (selectionKeys.length === 0) return priced;
 
   const wanted = new Set(selectionKeys);
@@ -242,6 +255,37 @@ export function hasMarketFilters(filters: SlateFilters): boolean {
 }
 
 /**
+ * Every priced outcome on a card when no market chip narrows the grid. The
+ * full captured ladder (`allMarkets`) is preferred so every line the odds feed
+ * published is shown by default, whether the fixture is scheduled, live or
+ * finished. Shortlist entries fill in for older archives without the ladder.
+ */
+export function boardDisplayMarkets(fixture: Fixture): MarketOption[] {
+  const ladder = (fixture.allMarkets ?? []).filter(isPriced);
+  const seen = new Set(ladder.map((market) => market.id));
+  const missingFromShortlist = fixture.markets.filter(
+    (market) => isPriced(market) && !seen.has(market.id)
+  );
+  return missingFromShortlist.length > 0
+    ? [...ladder, ...missingFromShortlist]
+    : ladder;
+}
+
+/**
+ * The priced outcomes a fixture's tile grid draws before probability, price or
+ * type rules narrow it. Outcome chips opt into the filtered ladder; otherwise
+ * the default card grid is used.
+ */
+export function boardTilePool(
+  fixture: Fixture,
+  selectionKeys: string[] = []
+): MarketOption[] {
+  return selectionKeys.length > 0
+    ? pricedPool(fixture, selectionKeys)
+    : boardDisplayMarkets(fixture);
+}
+
+/**
  * The outcomes shown inside a fixture card. With no market-level chip active
  * every published market stays visible; otherwise only the outcomes meeting
  * the same type, probability and price rules the match filter used. Admission
@@ -252,9 +296,11 @@ export function matchingMarkets(
   fixture: Fixture,
   filters: SlateFilters
 ): MarketOption[] {
-  if (!hasMarketFilters(filters)) return fixture.markets;
+  if (!hasMarketFilters(filters)) {
+    return boardTilePool(fixture, filters.marketSelections);
+  }
 
-  return pricedPool(fixture, filters.marketSelections).filter((market) => {
+  return boardTilePool(fixture, filters.marketSelections).filter((market) => {
     if (
       filters.marketType !== 'all' &&
       market.marketType !== filters.marketType
@@ -494,6 +540,8 @@ export function countMarketSelections(
     for (const market of fixture.allMarkets ?? fixture.markets) {
       if (!isPriced(market)) continue;
       const key = resolveMarketSelection(market, fixture).key;
+      // Half-time ladders are analytics-only, not a chip facet.
+      if (isHalfGoalSelectionKey(key)) continue;
       if (seen.has(key)) continue;
       seen.add(key);
       counts[key] = (counts[key] ?? 0) + 1;

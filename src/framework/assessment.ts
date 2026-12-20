@@ -32,6 +32,7 @@ import {
   assessMarketConfidence,
   type MarketCalibrationRecord,
 } from './confidence.ts';
+import { isHalfGoalSelectionKey } from '../utils/marketSelection.ts';
 import {
   marketScreeningFlags,
   teamGoalsContext,
@@ -222,7 +223,10 @@ export function assessFixtureFramework(
   const cfg = { ...DEFAULT_FRAMEWORK_CONFIG, ...options.config };
   const nowMs = options.nowMs ?? Date.now();
   const priced = (fixture.allMarkets ?? fixture.markets).filter(
-    (market) => Number.isFinite(market.odds) && market.odds > 1
+    (market) =>
+      Number.isFinite(market.odds) &&
+      market.odds > 1 &&
+      !isHalfGoalSelectionKey(market.selectionKey)
   );
   const age = oddsAge(fixture, nowMs, cfg);
 

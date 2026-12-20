@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   isFixtureFinal,
   isSlateSettled,
+  mergeArchivedMarketAdditions,
   mergeArchivedPrices,
   readArchivedSlate,
   recaptureFixturePrices,
@@ -353,4 +354,72 @@ test('a result overlay must match the archive revision it originally read', asyn
     else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('market backfill appends new lines to allMarkets and keeps the frozen pick', () => {
+  const archived = priced('a', {
+    recommendedPickId: 'a-ou-25',
+    pricedAt: '2026-11-17T08:00:00.000Z',
+    priceQuality: 'prematch',
+    allMarkets: [
+      makeMarket('a-1x2-h', 1.6, '1X2', 'Home Win'),
+      makeMarket('a-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+    ],
+  });
+  const fresh = priced('a', {
+    markets: [makeMarket('a-1x2-h', 1.4, '1X2', 'Home Win')],
+    allMarkets: [
+      makeMarket('a-1x2-h', 1.4, '1X2', 'Home Win'),
+      makeMarket('a-ou-25', 1.7, 'Goals', 'Over 2.5 Goals'),
+      makeMarket('a-ou-35', 2.3, 'Goals', 'Over 3.5 Goals'),
+      makeMarket(
+        'a-ou-1h-15',
+        1.85,
+        'Goals',
+        'Over 1.5 Goals (1st Half)'
+      ),
+    ],
+    recommendedPickId: 'a-1x2-h',
+  });
+
+  const [merged] = mergeArchivedMarketAdditions([archived], [fresh]);
+
+  assert.deepEqual(
+    merged.allMarkets?.map((market) => [market.id, market.odds]),
+    [
+      ['a-1x2-h', 1.6],
+      ['a-ou-25', 1.9],
+      ['a-ou-35', 2.3],
+      ['a-ou-1h-15', 1.85],
+    ]
+  );
+  // Frozen headline shortlist, pick, price era and quality stay untouched.
+  assert.deepEqual(merged.markets, archived.markets);
+  assert.equal(merged.recommendedPickId, 'a-ou-25');
+  assert.equal(merged.pricedAt, archived.pricedAt);
+  assert.equal(merged.priceQuality, 'prematch');
+});
+
+test('market backfill never invents a historical pick for an unpriced archive', () => {
+  const archived = priced('a', {
+    markets: [],
+    recommendedPickId: '',
+    priceQuality: 'unknown',
+  });
+  const fresh = priced('a');
+
+  const [merged] = mergeArchivedMarketAdditions([archived], [fresh]);
+
+  assert.equal(merged, archived);
+  assert.equal(merged.recommendedPickId, '');
+  assert.equal(merged.priceQuality, 'unknown');
+});
+
+test('market backfill leaves fixtures the fresh feed did not quote untouched', () => {
+  const archived = priced('a');
+  const fresh = priced('b');
+
+  const [merged] = mergeArchivedMarketAdditions([archived], [fresh]);
+
+  assert.equal(merged, archived);
 });
