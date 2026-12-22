@@ -216,6 +216,11 @@ export function MatchdayMatchDetailDialog({
     selectedLegs.map((leg) => [leg.fixtureId, leg])
   );
   const heldLeg = selectedByFixture.get(source.id) ?? null;
+  // The ticket holds at most one market per match, so the dialog shows one
+  // selector: the row it points at is the leg already on the ticket.
+  const heldMarket = heldLeg
+    ? markets.find((market) => market.id === heldLeg.marketId) ?? null
+    : null;
 
   const blockedReason = (market: MarketOption): string | null => {
     if (!isPreMatchFixture(source)) {
@@ -372,30 +377,120 @@ export function MatchdayMatchDetailDialog({
               <p className="text-sm text-slate-500">
                 No priced markets were archived for this match.
               </p>
+            ) : onToggleMarket ? (
+              <div className="space-y-2">
+                <fieldset className="min-w-0">
+                  <legend className="mb-1 text-xs font-medium text-slate-600">
+                    One market per match · choosing another replaces the current
+                    pick
+                  </legend>
+                  <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                    {markets.map((market) => {
+                      const framework = market.framework;
+                      const checked = heldLeg?.marketId === market.id;
+                      const reason = blockedReason(market);
+                      const disabled = reason !== null && !checked;
+                      return (
+                        <li
+                          key={market.id}
+                          className={checked ? 'bg-emerald-50/70' : ''}
+                        >
+                          <label
+                            className={`flex items-center gap-3 px-3 py-2 ${
+                              disabled
+                                ? 'cursor-not-allowed opacity-60'
+                                : 'cursor-pointer hover:bg-slate-50'
+                            }`}
+                            title={
+                              reason ??
+                              (checked
+                                ? 'Selected for this match'
+                                : 'Select this market')
+                            }
+                          >
+                            <input
+                              type="radio"
+                              name={`matchday-market-${source.id}`}
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={() => onToggleMarket(source, market)}
+                              aria-label={`${homeTeam} v ${awayTeam}: ${market.label}`}
+                              className="h-4 w-4 shrink-0 border-slate-300 accent-emerald-700 disabled:opacity-40"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-medium text-slate-800">
+                                {market.label}
+                              </p>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                                <span>{market.marketType}</span>
+                                {framework && (
+                                  <FrameworkBadge
+                                    status={framework.status}
+                                    label={framework.status
+                                      .replace('_', ' ')
+                                      .toLowerCase()}
+                                  />
+                                )}
+                                {framework?.confidence && (
+                                  <span>{framework.confidence}</span>
+                                )}
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <p className="font-mono text-sm font-semibold tabular-nums text-slate-900">
+                                {formatOddsValue(market.odds, format)}
+                              </p>
+                              <p className="font-mono text-xs tabular-nums text-slate-500">
+                                {fmtPercent(
+                                  framework?.pModel !== null &&
+                                    framework?.pModel !== undefined
+                                    ? framework.pModel * 100
+                                    : market.fairProbability ??
+                                        market.impliedProbability,
+                                  0
+                                )}
+                                {framework?.edge !== null &&
+                                  framework?.edge !== undefined && (
+                                    <span className="ml-1.5 text-emerald-700">
+                                      {fmtFixed(framework.edge * 100, 1, {
+                                        sign: true,
+                                      })}
+                                    </span>
+                                  )}
+                              </p>
+                            </div>
+                            <SettlementLabel
+                              status={evaluateMarketSettlement(
+                                settlementFixture,
+                                market
+                              )}
+                              past
+                            />
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </fieldset>
+                {heldMarket && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleMarket(source, heldMarket)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                  >
+                    Remove {heldMarket.label} from the ticket
+                  </button>
+                )}
+              </div>
             ) : (
               <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
                 {markets.map((market) => {
                   const framework = market.framework;
-                  const checked = heldLeg?.marketId === market.id;
-                  const reason = onToggleMarket ? blockedReason(market) : null;
                   return (
                     <li
                       key={market.id}
-                      className={`flex items-center gap-3 px-3 py-2 ${
-                        checked ? 'bg-emerald-50/70' : ''
-                      }`}
+                      className="flex items-center gap-3 px-3 py-2"
                     >
-                      {onToggleMarket && (
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={reason !== null}
-                          onChange={() => onToggleMarket(source, market)}
-                          aria-label={`${homeTeam} v ${awayTeam}: ${market.label}`}
-                          title={reason ?? (checked ? 'Remove from ticket' : 'Add to ticket')}
-                          className="h-4 w-4 shrink-0 rounded border-slate-300 accent-emerald-700 disabled:opacity-40"
-                        />
-                      )}
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-slate-800">
                           {market.label}
@@ -424,13 +519,16 @@ export function MatchdayMatchDetailDialog({
                             framework?.pModel !== null &&
                               framework?.pModel !== undefined
                               ? framework.pModel * 100
-                              : market.fairProbability ?? market.impliedProbability,
+                              : market.fairProbability ??
+                                  market.impliedProbability,
                             0
                           )}
                           {framework?.edge !== null &&
                             framework?.edge !== undefined && (
                               <span className="ml-1.5 text-emerald-700">
-                                {fmtFixed(framework.edge * 100, 1, { sign: true })}
+                                {fmtFixed(framework.edge * 100, 1, {
+                                  sign: true,
+                                })}
                               </span>
                             )}
                         </p>

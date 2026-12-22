@@ -9,6 +9,12 @@ import type { AccaStrategy, MarketType } from './fixtures.ts';
 export type AiConfidenceBand = 'High' | 'Solid' | 'Moderate' | 'Speculative';
 export type AiRiskMode = 'conservative' | 'balanced' | 'aggressive';
 
+/**
+ * Hard ceiling for AI desk accumulators. Shared by the browser and the server
+ * so the copy, the request and the built ticket can never disagree.
+ */
+export const AI_MAX_ACCUMULATOR_LEGS = 3;
+
 /** Settled Brier evidence for one canonical selection. */
 export interface AiPickCalibration {
   settled: number;
@@ -60,7 +66,10 @@ export interface AiPick {
   ev: number;
   /** pStress × odds − 1, as a fraction. Used for ranking and staking. */
   evStress: number;
-  /** 0..100 composite score. Not a win probability. */
+  /**
+   * 0..100 score led by the stressed win probability, plus confidence and
+   * signal agreement. Not itself a win probability.
+   */
   aiScore: number;
   band: AiConfidenceBand;
   /** 0..1 internal confidence in the estimate, not a bet recommendation. */
@@ -111,7 +120,6 @@ export interface AiBriefingResponse {
     eligibleMarkets: number;
     excludedStarted: number;
     excludedNoModel: number;
-    excludedNegativeEv: number;
     cacheNote: string;
   };
   disclaimer: string;
@@ -124,7 +132,9 @@ export interface AiTicketLeg {
   homeTeam: string;
   awayTeam: string;
   competition: string;
+  country: string;
   kickoffTime: string;
+  kickoffTimestamp: number | null;
   label: string;
   marketType: MarketType;
   odds: number;
@@ -174,6 +184,26 @@ export interface AiPerformanceRow {
   profitUnits: number;
   avgOdds: number | null;
   avgAiScore: number | null;
+  /** Brier score of the model probability on fully decided picks. */
+  brierModel: number | null;
+  /** Brier score of the de-vigged market probability on the same picks. */
+  brierFair: number | null;
+}
+
+/** One row of the live-versus-replayed split. */
+export interface AiPerformanceSourceRow {
+  key: 'all' | 'live' | 'reconstructed';
+  label: string;
+  settled: number;
+  hitRate: number | null;
+  roiPct: number | null;
+  profitUnits: number;
+  /** Brier score of the model probability on fully decided picks. */
+  brierModel: number | null;
+  /** Brier score of the de-vigged market probability on the same picks. */
+  brierFair: number | null;
+  /** AUC of model-minus-market edge against the outcome; 0.5 is no skill. */
+  residualAuc: number | null;
 }
 
 export interface AiPerformanceResponse {
@@ -196,4 +226,6 @@ export interface AiPerformanceResponse {
   };
   /** Overall row first, then one row per model-score band. */
   rows: AiPerformanceRow[];
+  /** The same settled record split by snapshot origin. */
+  bySource: AiPerformanceSourceRow[];
 }

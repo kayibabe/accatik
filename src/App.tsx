@@ -1097,22 +1097,22 @@ export default function App() {
   /**
    * AI-desk picks are research selections, like Positive Reads. They fold into
    * the slip without the recommendation cap; one leg per fixture still holds.
+   * The desk stays put: the user opens Ticket Review when they are satisfied.
    */
   const handleApplyAiTicket = useCallback(
     (legs: AiTicketLeg[]) => {
       if (!viewSlate || legs.length === 0) return;
       const built = buildLegsFromRefs(
         viewSlate.fixtures,
-        legs.map((leg) => ({ fixtureId: leg.fixtureId, marketId: leg.marketId }))
+        legs.map((leg) => ({ fixtureId: leg.fixtureId, marketId: leg.marketId })),
+        { researchDesk: true }
       );
       if (built.length === 0) return;
       setMarketTier(null);
       setSlipOrigin('ai-desk');
       setSelectedLegs((prev) => mergeResearchLegs(prev, built));
-      navigate('slate');
-      selectSection('accumulator-ticket');
     },
-    [viewSlate, navigate, selectSection]
+    [viewSlate]
   );
 
   /**
@@ -1246,6 +1246,15 @@ export default function App() {
 
   const handleDeleteTicket = (ticketId: string) => {
     setSavedTickets((prev) => prev.filter((t) => t.id !== ticketId));
+  };
+
+  /** The archive-sync effect writes the changed slip back to its own key. */
+  const handleUpdateTicketStake = (ticketId: string, stake: number) => {
+    setSavedTickets((prev) =>
+      prev.map((ticket) =>
+        ticket.id === ticketId ? { ...ticket, stake } : ticket
+      )
+    );
   };
 
   /**
@@ -1535,6 +1544,7 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={navigate}
         savedCount={savedTickets.length}
+        ticketLegCount={isCurrentTicketSaved ? 0 : selectedLegs.length}
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
       />
@@ -1747,6 +1757,7 @@ export default function App() {
             onSectionChange={selectSection}
             onLoadTicket={handleLoadTicket}
             onDeleteTicket={handleDeleteTicket}
+            onUpdateTicketStake={handleUpdateTicketStake}
             onGoToSlate={() => navigate('slate')}
             onRefreshResults={handleRefreshSavedResults}
             onLoadMatchDetails={handleLoadMatchDetails}

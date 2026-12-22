@@ -105,7 +105,6 @@ function makeBriefing(generatedAt: string, odds: number): AiBriefingResponse {
       eligibleMarkets: 1,
       excludedStarted: 0,
       excludedNoModel: 0,
-      excludedNegativeEv: 0,
       cacheNote: '',
     },
     disclaimer: 'Research estimates, not certainties.',

@@ -55,6 +55,7 @@ interface SavedSlipsViewProps {
   onSectionChange: (id: string) => void;
   onLoadTicket: (ticket: SavedTicket) => void;
   onDeleteTicket: (ticketId: string) => void;
+  onUpdateTicketStake: (ticketId: string, stake: number) => void;
   onGoToSlate: () => void;
   onRefreshResults: (
     fixtureIds: string[],
@@ -80,6 +81,7 @@ export function SavedSlipsView({
   onSectionChange,
   onLoadTicket,
   onDeleteTicket,
+  onUpdateTicketStake,
   onGoToSlate,
   onRefreshResults,
   onLoadMatchDetails,
@@ -349,6 +351,7 @@ export function SavedSlipsView({
             onCopy={handleCopy}
             onLoad={onLoadTicket}
             onDelete={onDeleteTicket}
+            onUpdateStake={onUpdateTicketStake}
             hasCurrentTicket={hasCurrentTicket}
             onSelectMatch={handleSelectMatch}
           />

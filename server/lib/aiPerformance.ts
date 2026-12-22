@@ -1,6 +1,7 @@
 import type {
   AiPerformanceResponse,
   AiPerformanceRow,
+  AiPerformanceSourceRow,
   AiPick,
 } from '../../src/types/ai.ts';
 import type { SettlementStatus } from '../../src/types/fixtures.ts';
@@ -46,6 +47,9 @@ interface Tally {
   profitUnits: number;
   oddsSum: number;
   scoreSum: number;
+  brierModelSum: number;
+  brierFairSum: number;
+  brierCount: number;
 }
 
 const emptyTally = (): Tally => ({
@@ -56,6 +60,9 @@ const emptyTally = (): Tally => ({
   profitUnits: 0,
   oddsSum: 0,
   scoreSum: 0,
+  brierModelSum: 0,
+  brierFairSum: 0,
+  brierCount: 0,
 });
 
 const round = (value: number, digits: number): number => {
@@ -78,6 +85,13 @@ function addPick(tally: Tally, pick: AiPick, status: SettlementStatus): void {
   tally.profitUnits += metrics.netPnl;
   tally.oddsSum += pick.odds * metrics.stake;
   tally.scoreSum += pick.aiScore * metrics.stake;
+  // Brier only over fully decided picks: half results have no clean 0/1 outcome.
+  if (status === 'Win' || status === 'Lost') {
+    const outcome = status === 'Win' ? 1 : 0;
+    tally.brierModelSum += (pick.pModel - outcome) ** 2;
+    tally.brierFairSum += (pick.pFair - outcome) ** 2;
+    tally.brierCount += 1;
+  }
 }
 
 function toRow(key: string, label: string, tally: Tally): AiPerformanceRow {
@@ -97,12 +111,60 @@ function toRow(key: string, label: string, tally: Tally): AiPerformanceRow {
     profitUnits: round(tally.profitUnits, 2),
     avgOdds: tally.decided > 0 ? round(tally.oddsSum / tally.decided, 2) : null,
     avgAiScore: tally.decided > 0 ? round(tally.scoreSum / tally.decided, 1) : null,
+    brierModel:
+      tally.brierCount > 0 ? round(tally.brierModelSum / tally.brierCount, 4) : null,
+    brierFair:
+      tally.brierCount > 0 ? round(tally.brierFairSum / tally.brierCount, 4) : null,
+  };
+}
+
+interface EdgeOutcome {
+  edge: number;
+  win: 0 | 1;
+}
+
+/** Chance a random winner outranks a random loser on the given score. */
+function residualAuc(pairs: EdgeOutcome[]): number | null {
+  const positives = pairs.filter((pair) => pair.win === 1);
+  const negatives = pairs.filter((pair) => pair.win === 0);
+  if (positives.length === 0 || negatives.length === 0) return null;
+  let total = 0;
+  for (const positive of positives) {
+    for (const negative of negatives) {
+      total +=
+        positive.edge > negative.edge ? 1 : positive.edge === negative.edge ? 0.5 : 0;
+    }
+  }
+  return round(total / (positives.length * negatives.length), 4);
+}
+
+function toSourceRow(
+  key: AiPerformanceSourceRow['key'],
+  label: string,
+  tally: Tally,
+  auc: number | null
+): AiPerformanceSourceRow {
+  return {
+    key,
+    label,
+    settled: tally.decided,
+    hitRate: tally.decided > 0 ? round((tally.wins / tally.decided) * 100, 1) : null,
+    roiPct:
+      tally.decided > 0 ? round((tally.profitUnits / tally.decided) * 100, 1) : null,
+    profitUnits: round(tally.profitUnits, 2),
+    brierModel:
+      tally.brierCount > 0 ? round(tally.brierModelSum / tally.brierCount, 4) : null,
+    brierFair:
+      tally.brierCount > 0 ? round(tally.brierFairSum / tally.brierCount, 4) : null,
+    residualAuc: auc,
   };
 }
 
 interface ArchivedPick {
   dateIso: string;
   generatedAt: string;
+  updatedAt: string;
+  reconstructed: boolean;
   pick: AiPick;
 }
 
@@ -136,14 +198,35 @@ export async function computeAiPerformance(
       for (const pick of snapshot.picks) {
         const key = `${dateIso}|${pick.fixtureId}|${pick.marketId}`;
         const previous = byPick.get(key);
-        if (!previous || snapshot.generatedAt > previous.generatedAt) {
-          byPick.set(key, { dateIso, generatedAt: snapshot.generatedAt, pick });
+        // A replayed snapshot keeps the original decision time, so the write
+        // time breaks ties: a re-backfill after a model change must win over
+        // the older run instead of being silently ignored.
+        const newer =
+          !previous ||
+          snapshot.generatedAt > previous.generatedAt ||
+          (snapshot.generatedAt === previous.generatedAt &&
+            snapshot.updatedAt > previous.updatedAt);
+        if (newer) {
+          byPick.set(key, {
+            dateIso,
+            generatedAt: snapshot.generatedAt,
+            updatedAt: snapshot.updatedAt,
+            reconstructed: isBackfilledModelVersion(snapshot.modelVersion),
+            pick,
+          });
         }
       }
     }
   }
 
   const overall = emptyTally();
+  const live = emptyTally();
+  const replayed = emptyTally();
+  const edgeOutcomes: Record<'all' | 'live' | 'reconstructed', EdgeOutcome[]> = {
+    all: [],
+    live: [],
+    reconstructed: [],
+  };
   const bandTallies = new Map<string, Tally>(
     SCORE_BANDS.map((band) => [band.key, emptyTally()])
   );
@@ -175,8 +258,14 @@ export async function computeAiPerformance(
       }
     );
     addPick(overall, entry.pick, status);
+    addPick(entry.reconstructed ? replayed : live, entry.pick, status);
     const bandTally = bandTallies.get(scoreBandKey(entry.pick.aiScore));
     if (bandTally) addPick(bandTally, entry.pick, status);
+    if (status === 'Win' || status === 'Lost') {
+      const outcome: EdgeOutcome = { edge: entry.pick.edge, win: status === 'Win' ? 1 : 0 };
+      edgeOutcomes.all.push(outcome);
+      edgeOutcomes[entry.reconstructed ? 'reconstructed' : 'live'].push(outcome);
+    }
     if (status === 'Pending' || status === 'Live') pending += 1;
   }
 
@@ -205,5 +294,15 @@ export async function computeAiPerformance(
       reconstructed,
     },
     rows,
+    bySource: [
+      toSourceRow('all', 'All snapshots', overall, residualAuc(edgeOutcomes.all)),
+      toSourceRow('live', 'Live snapshots', live, residualAuc(edgeOutcomes.live)),
+      toSourceRow(
+        'reconstructed',
+        'Replayed snapshots',
+        replayed,
+        residualAuc(edgeOutcomes.reconstructed)
+      ),
+    ],
   };
 }

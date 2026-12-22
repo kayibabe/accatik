@@ -13,6 +13,7 @@ import {
   Ticket,
 } from 'lucide-react';
 import type { AccaStrategy } from '../types/fixtures.ts';
+import { AI_MAX_ACCUMULATOR_LEGS } from '../types/ai.ts';
 import type {
   AiAccumulatorResponse,
   AiBriefingResponse,
@@ -23,7 +24,7 @@ import type {
   AiTicketLeg,
 } from '../types/ai.ts';
 import { apiFetch } from '../utils/api.ts';
-import { fmtSignedPercent, fmtUnits } from '../utils/format.ts';
+import { fmtClockTime, fmtSignedPercent, fmtUnits } from '../utils/format.ts';
 import {
   makeSortHandler,
   sortRows,
@@ -67,6 +68,17 @@ const RISK_OPTIONS: Array<{ value: AiRiskMode; label: string }> = [
 
 const pct = (value: number, digits = 1): string => `${(value * 100).toFixed(digits)}%`;
 
+/** Actual contributing signals, not a fixed count: the book is not a model. */
+function signalCount(pick: AiPick): number {
+  const models = [
+    pick.signals.framework,
+    pick.signals.poisson,
+    pick.signals.provider,
+    pick.signals.bookFair,
+  ].filter((signal) => signal !== null).length;
+  return models + (pick.signals.historySample > 0 ? 1 : 0);
+}
+
 function toLeg(pick: AiPick): AiTicketLeg {
   return {
     fixtureId: pick.fixtureId,
@@ -74,7 +86,9 @@ function toLeg(pick: AiPick): AiTicketLeg {
     homeTeam: pick.homeTeam,
     awayTeam: pick.awayTeam,
     competition: pick.competition,
+    country: pick.country,
     kickoffTime: pick.kickoffTime,
+    kickoffTimestamp: pick.kickoffTimestamp,
     label: pick.label,
     marketType: pick.marketType,
     odds: pick.odds,
@@ -85,14 +99,8 @@ function toLeg(pick: AiPick): AiTicketLeg {
   };
 }
 
-/** The six numbers that decide one bet, kept together instead of scattered. */
-function DecisionChain({
-  pick,
-  avgClv,
-}: {
-  pick: AiPick | null;
-  avgClv: number | null;
-}) {
+/** The six numbers behind one estimate, kept together instead of scattered. */
+function DecisionChain({ pick }: { pick: AiPick | null }) {
   const calibration = pick?.calibration ?? null;
   const calibrationStatus = !calibration
     ? 'Unavailable'
@@ -110,36 +118,29 @@ function DecisionChain({
       tone: 'text-slate-900',
     },
     {
-      key: 'fair',
-      label: 'Fair price',
-      value: pick && pick.pFair > 0 ? (1 / pick.pFair).toFixed(2) : '—',
-      detail: pick ? `${pct(pick.pFair)} fair chance` : undefined,
+      key: 'market',
+      label: 'Market chance',
+      value: pick ? pct(pick.pFair) : '—',
+      detail: 'de-vigged book baseline',
       tone: 'text-slate-900',
       infoKey: 'fairProbability',
     },
     {
-      key: 'ev',
-      label: 'Stressed EV',
-      value: pick ? pct(pick.evStress) : '—',
-      detail: 'after uncertainty haircut',
-      tone: pick && pick.evStress > 0 ? 'text-emerald-700' : 'text-slate-600',
-      infoKey: 'ev',
-    },
-    {
-      key: 'stake',
-      label: 'Stake',
-      value: pick ? pct(pick.stakePct, 2) : '—',
-      detail: 'quarter-Kelly, capped at 2%',
+      key: 'model',
+      label: 'Model view',
+      value: pick ? pct(pick.pModel) : '—',
+      detail: pick ? `${pct(pick.pStress)} after stress haircut` : undefined,
       tone: 'text-slate-900',
-      infoKey: 'stake',
     },
     {
-      key: 'clv',
-      label: 'Avg CLV',
-      value: avgClv === null ? '—' : fmtSignedPercent(avgClv, 2),
-      detail: 'settled shadow tickets',
-      tone: avgClv === null ? 'text-slate-600' : pnlTone(avgClv),
-      infoKey: 'clv',
+      key: 'edge',
+      label: 'Model − market',
+      value: pick
+        ? `${pick.edge >= 0 ? '+' : ''}${(pick.edge * 100).toFixed(1)} pp`
+        : '—',
+      detail: 'positive means the model is above the book',
+      tone: 'text-slate-900',
+      infoKey: 'modelEdge',
     },
     {
       key: 'calibration',
@@ -151,12 +152,20 @@ function DecisionChain({
       tone: calibration?.status === 'poor' ? 'text-amber-700' : 'text-slate-900',
       infoKey: 'calibration',
     },
+    {
+      key: 'stake',
+      label: 'Stake',
+      value: pick ? pct(pick.stakePct, 2) : '—',
+      detail: 'quarter-Kelly, capped at 2%',
+      tone: 'text-slate-900',
+      infoKey: 'stake',
+    },
   ];
 
   return (
     <DataCard
       title="Decision chain"
-      subtitle="Price → fair price → stressed EV → stake → CLV → calibration, for the top-ranked pick"
+      subtitle="Price → market chance → model view → edge → calibration → stake, for the top-ranked pick"
     >
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
         {cells.map((cell) => (
@@ -183,14 +192,15 @@ function DecisionChain({
         <div className="mt-3 flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
           <span>
-            <strong>No bet.</strong> No priced selection cleared the stressed-EV gate.
-            Waiting for a better price or a clearer market is a valid decision.
+            <strong>No bet.</strong> No priced selection cleared the score bar.
+            An empty shortlist is a valid result, not a failure.
           </span>
         </div>
       ) : (
         <p className="mt-3 text-xs leading-relaxed text-slate-500">
-          CLV is measured after settlement. Calibration uses settled legs for this market;
-          an empty record is shown as unavailable, never as a pass.
+          The market is the baseline; the model view is an adjustment, and the
+          archive has not shown it beats the book. Calibration uses settled legs for
+          this market: an empty record is shown as unavailable, never as a pass.
         </p>
       )}
     </DataCard>
@@ -213,13 +223,14 @@ function AiPerformanceTable({ rows }: { rows: AiPerformanceRow[] }) {
         roi: (row) => row.roiPct,
         profit: (row) => row.profitUnits,
         avgScore: (row) => row.avgAiScore,
+        brier: (row) => row.brierModel,
       }),
     [rows, sort]
   );
 
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[520px] text-left text-sm">
+      <table className="w-full min-w-[620px] text-left text-sm">
         <caption className="sr-only">
           Archived AI Desk performance by model-score band
         </caption>
@@ -275,6 +286,15 @@ function AiPerformanceTable({ rows }: { rows: AiPerformanceRow[] }) {
               onSort={onSort}
               defaultDirection="desc"
               align="right"
+              className="py-2 pr-3 font-semibold"
+            />
+            <SortableTh
+              label="Brier model / market"
+              columnKey="brier"
+              sort={sort}
+              onSort={onSort}
+              defaultDirection="asc"
+              align="right"
               className="py-2 font-semibold"
             />
           </tr>
@@ -311,8 +331,13 @@ function AiPerformanceTable({ rows }: { rows: AiPerformanceRow[] }) {
               >
                 {fmtUnits(row.profitUnits)}
               </td>
-              <td className="py-2 text-right font-mono text-slate-700">
+              <td className="py-2 pr-3 text-right font-mono text-slate-700">
                 {row.avgAiScore === null ? '—' : row.avgAiScore.toFixed(1)}
+              </td>
+              <td className="py-2 text-right font-mono text-slate-700">
+                {row.brierModel === null || row.brierFair === null
+                  ? '—'
+                  : `${row.brierModel.toFixed(3)} / ${row.brierFair.toFixed(3)}`}
               </td>
             </tr>
           ))}
@@ -343,6 +368,7 @@ export function AiView({
   const [briefing, setBriefing] = useState<AiBriefingResponse | null>(null);
   const [ticket, setTicket] = useState<AiAccumulatorResponse | null>(null);
   const [ticketScore, setTicketScore] = useState<number | null>(null);
+  const [ticketRisk, setTicketRisk] = useState<AiRiskMode | null>(null);
   const [performance, setPerformance] = useState<AiPerformanceResponse | null>(null);
   const [performanceLoading, setPerformanceLoading] = useState(false);
   const [performanceError, setPerformanceError] = useState<string | null>(null);
@@ -392,6 +418,8 @@ export function AiView({
   // Rapid date/strategy/filter changes can leave older requests in flight.
   const loadRequestRef = useRef(0);
   const generateRequestRef = useRef(0);
+  /** Config key of the last automatic build, so a failure cannot retry forever. */
+  const autoAttemptRef = useRef<string | null>(null);
   useEffect(
     () => () => {
       loadRequestRef.current += 1;
@@ -400,31 +428,34 @@ export function AiView({
     []
   );
 
-  const payload = useMemo(
+  // Risk mode only shapes the slip, so it stays out of the briefing key:
+  // changing it must not refetch the analysis or discard the ranked list.
+  const briefingPayload = useMemo(
     () => ({
       dateIso: selectedDate,
       strategy,
       marketFilter,
       competitionFilter,
-      riskMode,
     }),
-    [selectedDate, strategy, marketFilter, competitionFilter, riskMode]
+    [selectedDate, strategy, marketFilter, competitionFilter]
   );
 
   const load = useCallback(async () => {
     const requestId = ++loadRequestRef.current;
     // A ticket built from an older briefing is no longer valid.
     generateRequestRef.current += 1;
+    autoAttemptRef.current = null;
     setBuilding(false);
     setLoading(true);
     setError(null);
     setTicket(null);
     setTicketScore(null);
+    setTicketRisk(null);
     try {
       const result = await apiFetch<AiBriefingResponse>('/api/ai/briefing', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(briefingPayload),
       });
       if (requestId !== loadRequestRef.current) return;
       setBriefing(result);
@@ -437,7 +468,7 @@ export function AiView({
     } finally {
       if (requestId === loadRequestRef.current) setLoading(false);
     }
-  }, [payload]);
+  }, [briefingPayload]);
 
   useEffect(() => {
     void load();
@@ -445,6 +476,7 @@ export function AiView({
 
   const generate = useCallback(async () => {
     const bar = minScore;
+    const mode = riskMode;
     const requestId = ++generateRequestRef.current;
     setBuilding(true);
     setError(null);
@@ -453,25 +485,28 @@ export function AiView({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          ...payload,
+          ...briefingPayload,
+          riskMode: mode,
           minScore: bar,
           targetOdds: minOdds,
-          maxLegs,
+          // The slip control can hold a saved shape wider than the AI ceiling.
+          maxLegs: Math.min(maxLegs, AI_MAX_ACCUMULATOR_LEGS),
         }),
       });
       if (requestId !== generateRequestRef.current) return;
       setTicketScore(bar);
+      setTicketRisk(mode);
       setTicket(built);
     } catch (err) {
       if (requestId !== generateRequestRef.current) return;
       setError({
         scope: 'generate',
-        message: err instanceof Error ? err.message : 'Could not build the AI accumulator.',
+        message: err instanceof Error ? err.message : 'Could not build the research slip.',
       });
     } finally {
       if (requestId === generateRequestRef.current) setBuilding(false);
     }
-  }, [payload, minScore, minOdds, maxLegs]);
+  }, [briefingPayload, riskMode, minScore, minOdds, maxLegs]);
 
   const loadPerformance = useCallback(async () => {
     setPerformanceLoading(true);
@@ -487,6 +522,11 @@ export function AiView({
     }
   }, []);
 
+  // The settled record is the page's own grade, so it loads with the page.
+  useEffect(() => {
+    void loadPerformance();
+  }, [loadPerformance]);
+
   const competitions = useMemo(() => {
     const names = new Set((briefing?.picks ?? []).map((pick) => pick.competition));
     return [...names].sort((a, b) => a.localeCompare(b));
@@ -497,14 +537,28 @@ export function AiView({
     [briefing, minScore]
   );
 
-  // A ticket built under a previous score bar is stale, even if it arrived
-  // after the slider moved, so it is hidden until regenerated at the new bar.
-  const visibleTicket = ticket !== null && ticketScore === minScore ? ticket : null;
+  // A ticket built under a previous score bar or risk mode is stale, even if
+  // it arrived after the control moved, so it stays hidden until regenerated.
+  const visibleTicket =
+    ticket !== null && ticketScore === minScore && ticketRisk === riskMode
+      ? ticket
+      : null;
+
+  // The desk builds its own slip once per loaded briefing: the buttons are the
+  // retry, not the only path. Control changes do not auto-rebuild, so dragging
+  // the score bar cannot fire a request (and an archive write) per step.
+  useEffect(() => {
+    if (!briefing || loading || building || picks.length === 0 || visibleTicket) return;
+    if (autoAttemptRef.current !== null) return;
+    autoAttemptRef.current = 'attempted';
+    void generate();
+  }, [briefing, loading, building, picks.length, visibleTicket, generate]);
 
   const metrics = useMemo(() => {
-    if (picks.length === 0) return { positiveEv: 0, avgEdge: 0, strong: 0 };
+    if (picks.length === 0) return { marketChance: 0, avgEdge: 0, strong: 0 };
     return {
-      positiveEv: picks.filter((pick) => pick.evStress > 0).length,
+      marketChance:
+        picks.reduce((sum, pick) => sum + pick.pFair, 0) / picks.length,
       avgEdge:
         picks.reduce((sum, pick) => sum + pick.edge, 0) / picks.length,
       strong: picks.filter((pick) => pick.band === 'High' || pick.band === 'Solid').length,
@@ -521,7 +575,7 @@ export function AiView({
     const lines = [
       `ACCATIK AI DESK · ${displayDate}`,
       `${visibleTicket.legs.length} legs · ${visibleTicket.totalOdds.toFixed(2)} odds · ` +
-        `${pct(visibleTicket.hitProbability)} model hit chance`,
+        `${pct(visibleTicket.hitProbability)} stressed hit chance`,
       ...visibleTicket.legs.map(
         (leg, index) =>
           `${index + 1}. ${leg.homeTeam} v ${leg.awayTeam} — ${leg.label} @ ${leg.odds.toFixed(2)}`
@@ -543,7 +597,7 @@ export function AiView({
         eyebrow="AI FOOTBALL ANALYTICS · FREE MODELS"
         title="AI Desk"
         scope="research"
-        description="A free local ensemble reads the slate, analytics, ROI research, simulated ledger and provenance, then ranks today's priced selections by stressed expected value. An optional free-tier language model adds plain-English notes only."
+        description="A free local ensemble reads the slate, analytics, ROI research, simulated ledger and provenance, then ranks today's priced selections by stressed win probability. An optional free-tier language model adds plain-English notes only."
         meta={<span className="font-mono">{displayDate} · {strategy} strategy</span>}
         actions={
           <>
@@ -570,9 +624,10 @@ export function AiView({
       <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900">
         <ShieldAlert className="h-5 w-5 shrink-0 text-amber-600" aria-hidden="true" />
         <p>
-          <strong>Estimates, not certainty.</strong> No model can know a result; the accumulator
-          assumes independent outcomes, so its combined hit chance is optimistic.{' '}
-          {researchCopy.wideSlip}
+          <strong>Estimates, not certainty.</strong> No model can know a result, and the
+          archived record has not shown this ensemble beating the market. Slip hit chances
+          assume independent outcomes, so they are optimistic. This desk is analysis and
+          slip construction, not a source of demonstrated edge. {researchCopy.wideSlip}
         </p>
       </div>
 
@@ -596,6 +651,32 @@ export function AiView({
           ))}
           {!briefing && loading && <LoadingState label="Reading workbench data…" count={6} />}
         </div>
+        {briefing && (
+          <div className="mt-3 border-t border-slate-100 pt-2.5 text-xs text-slate-500">
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              <span>
+                <strong className="text-slate-700">{briefing.diagnostics.fixturesScanned}</strong>{' '}
+                fixtures
+              </span>
+              <span>
+                <strong className="text-slate-700">{briefing.diagnostics.marketsScanned}</strong>{' '}
+                priced selections
+              </span>
+              <span>
+                <strong className="text-slate-700">{briefing.diagnostics.eligibleMarkets}</strong>{' '}
+                cleared the gates
+              </span>
+              <span>
+                excluded: {briefing.diagnostics.excludedStarted} started ·{' '}
+                {briefing.diagnostics.excludedNoModel} no model
+              </span>
+            </div>
+            <p className="mt-1">{briefing.diagnostics.cacheNote}</p>
+            <p className="mt-1 font-mono text-slate-400">
+              {briefing.modelVersion} · generated {fmtClockTime(briefing.generatedAt)}
+            </p>
+          </div>
+        )}
       </DataCard>
 
       <DataCard
@@ -638,7 +719,7 @@ export function AiView({
           </label>
           <label className="block">
             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Risk mode · ticket
+              Risk mode · slip
             </span>
             <select
               value={riskMode}
@@ -671,7 +752,7 @@ export function AiView({
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-              {building ? 'Building…' : 'Build AI accumulator'}
+              {building ? 'Building…' : 'Build research slip'}
             </button>
           </div>
         </div>
@@ -703,10 +784,35 @@ export function AiView({
         ) : (
           <div className="space-y-3">
             <p className="text-sm text-slate-600">
-              {performance.sample.dates} dates · {performance.sample.dedupedPicks} graded picks ·{' '}
+              {performance.modelVersion ?? 'all model versions'} · {performance.sample.dates} dates ·{' '}
+              {performance.sample.dedupedPicks} graded picks ·{' '}
               {performance.sample.settled} settled · {performance.sample.pending} pending ·{' '}
               {performance.sample.voids} void · {performance.sample.reconstructed} reconstructed
             </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {performance.bySource.map((row) => (
+                <div
+                  key={row.key}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
+                >
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    {row.label}
+                  </p>
+                  <p className="mt-1 font-mono text-sm font-bold text-slate-900">
+                    {row.settled} settled ·{' '}
+                    {row.hitRate === null ? '—' : `${row.hitRate.toFixed(1)}% hit`}
+                  </p>
+                  <p className={`font-mono text-xs ${pnlTone(row.roiPct ?? 0)}`}>
+                    {fmtSignedPercent(row.roiPct)} ROI · {fmtUnits(row.profitUnits)}
+                  </p>
+                  <p className="mt-0.5 font-mono text-xs text-slate-500">
+                    Brier {row.brierModel === null ? '—' : row.brierModel.toFixed(3)} /{' '}
+                    {row.brierFair === null ? '—' : row.brierFair.toFixed(3)} · edge AUC{' '}
+                    {row.residualAuc === null ? '—' : row.residualAuc.toFixed(3)}
+                  </p>
+                </div>
+              ))}
+            </div>
             {performance.sample.dedupedPicks === 0 ? (
               <p className="text-sm text-slate-500">
                 No AI Desk snapshots have been archived yet. Generate a briefing to start the record.
@@ -716,7 +822,10 @@ export function AiView({
             )}
             <p className="text-xs leading-relaxed text-slate-500">
               Each fixture/market is counted once per matchday using the newest archived snapshot.
-              Void markets are excluded from hit rate and ROI. Research record only, not a staking guarantee.
+              Void markets are excluded from hit rate and ROI. Brier scores compare the model view
+              with the de-vigged market on the same picks; lower is better. Replayed snapshots are
+              the backfill re-running the model on past slates, not what the desk showed live.
+              Research record only, not a staking guarantee.
             </p>
           </div>
         )}
@@ -726,12 +835,12 @@ export function AiView({
         <ErrorState
           title={
             error.scope === 'generate'
-              ? 'AI accumulator could not be built'
+              ? 'Research slip could not be built'
               : 'AI briefing could not be loaded'
           }
           description={error.message}
           onRetry={() => void (error.scope === 'generate' ? generate() : load())}
-          retryLabel={error.scope === 'generate' ? 'Retry building ticket' : 'Retry analysis'}
+          retryLabel={error.scope === 'generate' ? 'Retry building slip' : 'Retry analysis'}
         />
       )}
 
@@ -742,22 +851,21 @@ export function AiView({
           <MetricGrid>
             <MetricCard label="Picks above bar" value={String(picks.length)} detail={`of ${briefing.picks.length} eligible`} />
             <MetricCard
-              label="Positive EV picks"
-              value={String(metrics.positiveEv)}
-              detail={`${pct(picks.length > 0 ? metrics.positiveEv / picks.length : 0, 0)} of above-bar picks`}
-              tone={metrics.positiveEv > 0 ? 'text-emerald-700' : 'text-slate-600'}
-              infoKey="ev"
+              label="Avg market chance"
+              value={pct(metrics.marketChance)}
+              detail="de-vigged baseline across above-bar picks"
+              infoKey="fairProbability"
             />
             <MetricCard
-              label="Avg edge (pp)"
-              value={`${(metrics.avgEdge * 100).toFixed(1)} pp`}
-              detail="vs de-vigged price"
+              label="Avg model − market"
+              value={`${metrics.avgEdge >= 0 ? '+' : ''}${(metrics.avgEdge * 100).toFixed(1)} pp`}
+              detail="positive favours the model view"
               infoKey="modelEdge"
             />
             <MetricCard label="Quality bands" value={String(metrics.strong)} detail="high / solid estimates" />
           </MetricGrid>
 
-          <DecisionChain pick={picks[0] ?? null} avgClv={briefing.avgClv} />
+          <DecisionChain pick={picks[0] ?? null} />
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 items-start">
             <div className="lg:col-span-7 min-w-0 space-y-3">
@@ -772,7 +880,7 @@ export function AiView({
                       disabled={!canApplyTicket}
                       title={
                         canApplyTicket
-                          ? `Add all ${picks.length} visible picks to a wide research slip; the five-leg cap is not applied`
+                          ? `Add all ${picks.length} visible picks to a wide research slip; the three-leg recommendation cap is not applied`
                           : 'Load the matchday slate first'
                       }
                       className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
@@ -832,7 +940,12 @@ export function AiView({
                               <span className="font-mono font-semibold text-slate-900">@ {pick.odds.toFixed(2)}</span>
                             </p>
                           </div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {pick.frameworkStatus && pick.frameworkStatus !== 'QUALIFIED' && (
+                              <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-bold uppercase text-amber-800">
+                                Framework {pick.frameworkStatus.toLowerCase().replace(/_/g, ' ')}
+                              </span>
+                            )}
                             <span className={`rounded-full border px-2 py-0.5 text-xs font-bold uppercase ${frameworkTone(pick.frameworkStatus)}`}>
                               {pick.band}
                             </span>
@@ -844,23 +957,23 @@ export function AiView({
 
                         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                           <div className="rounded-lg bg-slate-50 px-2.5 py-2">
-                            <p className="text-xs text-slate-500">Model</p>
+                            <p className="text-xs text-slate-500">Market chance</p>
+                            <p className="font-mono text-sm font-bold text-slate-900">{pct(pick.pFair)}</p>
+                          </div>
+                          <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                            <p className="text-xs text-slate-500">Model view</p>
                             <p className="font-mono text-sm font-bold text-slate-900">{pct(pick.pModel)}</p>
                           </div>
                           <div className="rounded-lg bg-slate-50 px-2.5 py-2">
-                            <p className="text-xs text-slate-500">Fair price</p>
-                            <p className="font-mono text-sm font-bold text-slate-900">{pct(pick.pFair)}</p>
-                          </div>
-                          <div className="rounded-lg bg-emerald-50 px-2.5 py-2">
-                            <p className="text-xs text-emerald-700">Model edge (pp)</p>
-                            <p className="font-mono text-sm font-bold text-emerald-800">
+                            <p className="text-xs text-slate-500">Model − market</p>
+                            <p className="font-mono text-sm font-bold text-slate-900">
                               {pick.edge >= 0 ? '+' : ''}
                               {(pick.edge * 100).toFixed(1)} pp
                             </p>
                           </div>
-                          <div className="rounded-lg bg-emerald-50 px-2.5 py-2">
-                            <p className="text-xs text-emerald-700">EV %</p>
-                            <p className="font-mono text-sm font-bold text-emerald-800">{pct(pick.evStress)}</p>
+                          <div className="rounded-lg bg-slate-50 px-2.5 py-2">
+                            <p className="text-xs text-slate-500">Price check</p>
+                            <p className="font-mono text-sm font-bold text-slate-900">{pct(pick.evStress)}</p>
                           </div>
                         </div>
 
@@ -894,13 +1007,14 @@ export function AiView({
 
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                           <span className="text-xs text-slate-500">
-                            Suggested stake {pct(pick.stakePct, 2)} of bankroll · {pick.signals.poisson !== null ? '5' : '4'} signals
+                            Suggested stake {pct(pick.stakePct, 2)} of bankroll · {signalCount(pick)} signals · calibration{' '}
+                            {pick.calibration?.status ?? 'unavailable'}
                           </span>
                           <button
                             type="button"
                             onClick={() => onApplyTicket([toLeg(pick)])}
                             disabled={!canApplyTicket}
-                            title={canApplyTicket ? 'Add to a wide research slip; the five-leg cap is not applied' : 'Load the matchday slate first'}
+                            title={canApplyTicket ? 'Add to a wide research slip; the three-leg recommendation cap is not applied' : 'Load the matchday slate first'}
                             className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
                           >
                             Add to slip
@@ -910,13 +1024,21 @@ export function AiView({
                     ))}
                   </ol>
                 )}
+                {picks.length > 0 && (
+                  <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                    Includes markets the framework rejected on value when the ensemble
+                    disagrees; their confidence is haircut and they stay flagged. Hard data or
+                    price failures are excluded. The slip builder uses this same pool, subject
+                    to its risk mode and price floor.
+                  </p>
+                )}
               </DataCard>
             </div>
 
             <div className="lg:col-span-5 min-w-0 space-y-3">
               <DataCard
-                title="AI accumulator"
-                subtitle="Correlation-aware, capped at five legs"
+                title="Research slip builder"
+                subtitle="Auto-built from the picks above the bar · capped at three legs · construction only"
                 actions={
                   visibleTicket ? (
                     <button
@@ -932,8 +1054,12 @@ export function AiView({
               >
                 {!visibleTicket ? (
                   <EmptyState
-                    title="No ticket generated yet"
-                    description="The builder searches small leg combinations, rejects low-confidence estimates and penalises shared competitions. It ranks by stressed EV, not by the biggest odds."
+                    title="No research slip yet"
+                    description={
+                      picks.length === 0
+                        ? 'No pick clears the score bar, so there is nothing to combine. Lower the bar or widen the market filter.'
+                        : 'The desk builds this automatically from the picks above the bar. The builder searches small leg combinations, rejects low-confidence estimates and penalises shared competitions.'
+                    }
                     action={
                       <button
                         type="button"
@@ -941,13 +1067,13 @@ export function AiView({
                         disabled={building || picks.length === 0}
                         className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
                       >
-                        {building ? 'Building…' : 'Generate with AI'}
+                        {building ? 'Building…' : 'Build now'}
                       </button>
                     }
                   />
                 ) : visibleTicket.legs.length === 0 ? (
                   <EmptyState
-                    title="The model declined to build a ticket"
+                    title="The builder declined to make a slip"
                     description={visibleTicket.reason}
                   />
                 ) : (
@@ -966,7 +1092,7 @@ export function AiView({
 
                     <div className="grid grid-cols-2 gap-2">
                       <div className="rounded-lg border border-slate-200 p-2.5">
-                        <p className="text-xs text-slate-500">Model hit chance</p>
+                        <p className="text-xs text-slate-500">Stressed hit chance</p>
                         <p className="font-mono text-lg font-bold text-slate-900">{pct(visibleTicket.hitProbability)}</p>
                       </div>
                       <div className="rounded-lg border border-slate-200 p-2.5">
@@ -974,8 +1100,8 @@ export function AiView({
                         <p className="font-mono text-lg font-bold text-slate-900">{pct(visibleTicket.breakEvenProbability)}</p>
                       </div>
                       <div className="rounded-lg border border-slate-200 p-2.5">
-                        <p className="text-xs text-slate-500">Stressed EV</p>
-                        <p className={`font-mono text-lg font-bold ${visibleTicket.evStress > 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                        <p className="text-xs text-slate-500">Stressed EV · price check</p>
+                        <p className="font-mono text-lg font-bold text-slate-900">
                           {pct(visibleTicket.evStress)}
                         </p>
                       </div>
@@ -1027,7 +1153,7 @@ export function AiView({
                         type="button"
                         onClick={() => onApplyTicket(visibleTicket.legs)}
                         disabled={!canApplyTicket}
-                        title={canApplyTicket ? 'Load into a wide research slip; the five-leg cap is not applied' : 'Load the matchday slate first'}
+                        title={canApplyTicket ? 'Load into a wide research slip; the three-leg recommendation cap is not applied' : 'Load the matchday slate first'}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
                       >
                         <Ticket className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1039,11 +1165,15 @@ export function AiView({
                         className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                       >
                         {copied ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Clipboard className="h-3.5 w-3.5" aria-hidden="true" />}
-                        {copied ? 'Copied' : 'Copy ticket'}
+                        {copied ? 'Copied' : 'Copy slip'}
                       </button>
                     </div>
                   </div>
                 )}
+                <p className="mt-4 border-t border-slate-100 pt-3 text-xs leading-relaxed text-slate-500">
+                  Construction only: the archived record has not shown an edge over the market,
+                  so this slip is a research object, not a recommendation.
+                </p>
               </DataCard>
 
               <DataCard title="How the free models work" subtitle="Why picks rank the way they do">
@@ -1051,14 +1181,15 @@ export function AiView({
                   <p className="flex gap-2">
                     <Filter className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
                     When signals disagree, the estimate is pulled toward the market and the confidence
-                    band falls. Ranking uses <strong>stressed EV</strong>, not hit rate, because a high
-                    win rate at short odds can still lose money.
+                    band falls. The score is led by the <strong>stressed win probability</strong>, with
+                    confidence and agreement as tie-breakers; stressed EV is shown as a price check,
+                    not as the ranking.
                   </p>
                   <p className="flex gap-2">
                     <Layers3 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
-                    The generated accumulator is capped at five legs from separate matches, penalises
+                    The generated research slip is capped at three legs from separate matches, penalises
                     shared competitions, and sizes stakes with quarter-Kelly capped at 2% per pick and
-                    1% per ticket.
+                    1% per slip.
                   </p>
                   <p className="flex gap-2">
                     <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
@@ -1070,6 +1201,10 @@ export function AiView({
           </div>
         </>
       ) : null}
+
+      {briefing && (
+        <p className="text-xs leading-relaxed text-slate-500">{briefing.disclaimer}</p>
+      )}
     </section>
   );
 }

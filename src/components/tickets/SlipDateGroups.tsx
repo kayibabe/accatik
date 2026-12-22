@@ -17,6 +17,7 @@ interface SlipDateGroupsProps {
   onCopy: (ticket: SavedTicket) => void;
   onLoad: (ticket: SavedTicket) => void;
   onDelete: (ticketId: string) => void;
+  onUpdateStake: (ticketId: string, stake: number) => void;
   hasCurrentTicket: boolean;
   onSelectMatch: (ticket: SavedTicket, legs: AccaLeg[]) => void;
 }
@@ -31,6 +32,7 @@ export function SlipDateGroups({
   onCopy,
   onLoad,
   onDelete,
+  onUpdateStake,
   hasCurrentTicket,
   onSelectMatch,
 }: SlipDateGroupsProps) {
@@ -58,6 +60,7 @@ export function SlipDateGroups({
                 onCopy={onCopy}
                 onLoad={onLoad}
                 onDelete={onDelete}
+                onUpdateStake={onUpdateStake}
                 hasCurrentTicket={hasCurrentTicket}
                 onSelectMatch={onSelectMatch}
               />

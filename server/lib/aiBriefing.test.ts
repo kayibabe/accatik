@@ -285,13 +285,12 @@ test('briefing scores only eligible pre-match selections and keeps provenance', 
     narratives: { 'eligible:eligible-1x2-h': 'Free-tier plain-English note.' },
   });
 
-  assert.equal(briefing.picks.length, 1);
+  assert.equal(briefing.picks.length, 2);
   assert.equal(briefing.diagnostics.fixturesScanned, 5);
   assert.equal(briefing.diagnostics.marketsScanned, 4);
-  assert.equal(briefing.diagnostics.eligibleMarkets, 1);
+  assert.equal(briefing.diagnostics.eligibleMarkets, 2);
   assert.equal(briefing.diagnostics.excludedStarted, 1);
   assert.equal(briefing.diagnostics.excludedNoModel, 1);
-  assert.equal(briefing.diagnostics.excludedNegativeEv, 1);
 
   const pick = briefing.picks[0];
   assert.equal(pick.fixtureId, 'eligible');
@@ -299,9 +298,32 @@ test('briefing scores only eligible pre-match selections and keeps provenance', 
   assert.ok(pick.signals.poisson !== null);
   assert.ok(pick.signals.provider !== null);
   assert.equal(pick.narrative, 'Free-tier plain-English note.');
-  assert.match(pick.reasons.join(' '), /Stressed EV/);
+  assert.match(pick.reasons.join(' '), /Price check/);
+
+  // EV is a diagnostic now: a negative-EV selection stays visible but ranks low.
+  const negative = briefing.picks.find((item) => item.fixtureId === 'negative');
+  assert.ok(negative);
+  assert.ok(negative.evStress < 0);
+  assert.ok(negative.aiScore < pick.aiScore);
   assert.ok(briefing.inputs.some((input) => input.page === 'AI Models'));
   assert.match(briefing.disclaimer, /Research and decision support only/);
+});
+
+test('the model score follows win probability, not raw EV', () => {
+  // The longshot has the larger EV because EV grows with the price, but the
+  // archive showed that ordering ranked winners backwards.
+  const briefing = buildBriefing(
+    briefingBase([
+      assessedFixture('likely', { odds: 2.2, pModel: 0.46, pStress: 0.5 }),
+      assessedFixture('longshot', { odds: 6, pModel: 0.55, pStress: 0.4 }),
+    ])
+  );
+  const byId = new Map(briefing.picks.map((pick) => [pick.fixtureId, pick]));
+  const likely = byId.get('likely');
+  const longshot = byId.get('longshot');
+  assert.ok(likely && longshot);
+  assert.ok(longshot.evStress > likely.evStress);
+  assert.ok(likely.aiScore > longshot.aiScore);
 });
 
 test('historical ROI is read as percentage points and reported without rescaling', () => {
@@ -550,6 +572,40 @@ test('accumulator respects risk bands, fixture uniqueness and competition caps',
   });
   assert.equal(sameFixture.legs.length, 0);
   assert.match(sameFixture.reason, /No qualifying selections/);
+});
+
+test('the slip builder draws from the same list as the desk', () => {
+  const rejected = aiPick({
+    fixtureId: 'rejected',
+    marketId: 'rejected-1x2-h',
+    competition: 'League A',
+    odds: 2.2,
+    pStress: 0.55,
+    frameworkStatus: 'REJECTED',
+  });
+  const qualified = aiPick({
+    fixtureId: 'qualified',
+    marketId: 'qualified-1x2-h',
+    competition: 'League B',
+    odds: 2,
+    pStress: 0.56,
+    band: 'Solid',
+    aiScore: 76,
+  });
+
+  const ticket = buildAiAccumulator({
+    dateIso: '2026-11-22',
+    picks: [rejected, qualified],
+    targetOdds: 3,
+    maxLegs: 2,
+    riskMode: 'conservative',
+  });
+
+  assert.deepEqual(ticket.legs.map((leg) => leg.fixtureId).sort(), [
+    'qualified',
+    'rejected',
+  ]);
+  assert.ok(ticket.risks.some((risk) => risk.includes('framework-rejected')));
 });
 
 test('the model-score bar keeps accumulator legs inside the visible shortlist', () => {

@@ -160,7 +160,6 @@ function makeBriefing(generatedAt: string, modelVersion: string, topOdds: number
       eligibleMarkets: 4,
       excludedStarted: 0,
       excludedNoModel: 0,
-      excludedNegativeEv: 0,
       cacheNote: '',
     },
     disclaimer: 'Research estimates, not certainties.',
@@ -193,6 +192,13 @@ test('grades archived picks by model-score band with one row per fixture/market'
   assert.equal(overall.hitRate, 66.7);
   assert.equal(overall.profitUnits, 4);
   assert.equal(overall.roiPct, 133.3);
+  assert.equal(overall.brierModel, 0.2358);
+  assert.equal(overall.brierFair, 0.2571);
+
+  const live = report.bySource.find((item) => item.key === 'live');
+  const replayed = report.bySource.find((item) => item.key === 'reconstructed');
+  assert.equal(live?.settled, 3);
+  assert.equal(replayed?.settled, 0);
 
   const top = row(report, 'score-90');
   assert.equal(top.settled, 1);
@@ -207,6 +213,42 @@ test('grades archived picks by model-score band with one row per fixture/market'
   assert.equal(low.settled, 1);
   assert.equal(low.profitUnits, -1);
   assert.equal(low.roiPct, -100);
+});
+
+test('replayed snapshots are split from live ones', async (t) => {
+  await useDataDirs(t);
+  await recordAiBriefing(
+    scope,
+    makeBriefing('2026-11-24T08:00:00.000Z', 'v1+backfill', 2)
+  );
+
+  const report = await computeAiPerformance();
+
+  const live = report.bySource.find((item) => item.key === 'live');
+  const replayed = report.bySource.find((item) => item.key === 'reconstructed');
+  assert.equal(live?.settled, 0);
+  assert.equal(replayed?.settled, 3);
+  assert.equal(replayed?.roiPct, 66.7);
+});
+
+test('a newer write wins when a replayed snapshot keeps its decision time', async (t) => {
+  await useDataDirs(t);
+  const generatedAt = '2026-11-24T08:00:00.000Z';
+  await recordAiBriefing(
+    scope,
+    makeBriefing(generatedAt, 'v1', 2),
+    Date.parse('2026-11-24T10:00:00.000Z')
+  );
+  await recordAiBriefing(
+    scope,
+    makeBriefing(generatedAt, 'v2', 4),
+    Date.parse('2026-11-24T11:00:00.000Z')
+  );
+
+  const report = await computeAiPerformance();
+
+  assert.equal(report.sample.dedupedPicks, 4);
+  assert.equal(row(report, 'overall').profitUnits, 4);
 });
 
 test('model-version and date filters narrow the archived sample', async (t) => {

@@ -12,6 +12,7 @@ type Root = ReturnType<typeof createRoot>;
 
 const originalFetch = globalThis.fetch;
 let mounted: { container: HTMLElement; root: Root } | null = null;
+let calls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
 
 function jsonResponse(data: unknown): Response {
   return {
@@ -51,7 +52,7 @@ function makePick(fixtureId: string, aiScore: number) {
     confidence: 0.7,
     disagreement: 0.04,
     stakePct: 0.01,
-    frameworkStatus: 'Solid',
+    frameworkStatus: 'QUALIFIED',
     frameworkConfidence: '0.7',
     calibration: null,
     signals: {
@@ -81,14 +82,17 @@ const briefing = {
   competitionFilter: 'all',
   summary: 'Three eligible picks before the model-score bar.',
   inputs: [],
-  picks: [makePick('a', 79), makePick('b', 65), makePick('c', 55)],
+  picks: [
+    makePick('a', 79),
+    { ...makePick('b', 65), frameworkStatus: 'REJECTED' },
+    makePick('c', 55),
+  ],
   diagnostics: {
     fixturesScanned: 10,
     marketsScanned: 30,
     eligibleMarkets: 3,
     excludedStarted: 0,
     excludedNoModel: 0,
-    excludedNegativeEv: 0,
     cacheNote: '',
   },
   disclaimer: 'Research estimates, not certainties.',
@@ -111,6 +115,77 @@ const ticket = {
   risks: [],
   rejected: [],
   disclaimer: 'Research estimates, not certainties.',
+};
+
+const performance = {
+  generatedAt: '2026-11-24T09:00:00.000Z',
+  fromDateIso: null,
+  toDateIso: null,
+  modelVersion: null,
+  sample: {
+    snapshots: 2,
+    dates: 1,
+    archivedPicks: 9,
+    dedupedPicks: 4,
+    settled: 3,
+    wins: 2,
+    losses: 1,
+    voids: 0,
+    pending: 1,
+    reconstructed: 1,
+  },
+  rows: [
+    {
+      key: 'overall',
+      label: 'All AI Desk picks',
+      settled: 3,
+      wins: 2,
+      losses: 1,
+      voids: 0,
+      hitRate: 66.7,
+      roiPct: 12.5,
+      profitUnits: 0.5,
+      avgOdds: 2.4,
+      avgAiScore: 70,
+      brierModel: 0.21,
+      brierFair: 0.19,
+    },
+  ],
+  bySource: [
+    {
+      key: 'all',
+      label: 'All snapshots',
+      settled: 3,
+      hitRate: 66.7,
+      roiPct: 12.5,
+      profitUnits: 0.5,
+      brierModel: 0.21,
+      brierFair: 0.19,
+      residualAuc: 0.52,
+    },
+    {
+      key: 'live',
+      label: 'Live snapshots',
+      settled: 2,
+      hitRate: 50,
+      roiPct: -10,
+      profitUnits: -0.2,
+      brierModel: 0.22,
+      brierFair: 0.2,
+      residualAuc: 0.48,
+    },
+    {
+      key: 'reconstructed',
+      label: 'Replayed snapshots',
+      settled: 1,
+      hitRate: 100,
+      roiPct: 70,
+      profitUnits: 0.7,
+      brierModel: 0.19,
+      brierFair: 0.18,
+      residualAuc: 0.6,
+    },
+  ],
 };
 
 async function renderAiView() {
@@ -149,6 +224,19 @@ async function click(container: HTMLElement, label: string) {
   });
 }
 
+async function selectOption(container: HTMLElement, index: number, value: string) {
+  const select = container.querySelectorAll('select')[index];
+  assert.ok(select, `expected select #${index}`);
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLSelectElement.prototype,
+    'value'
+  )?.set;
+  await act(async () => {
+    setter?.call(select, value);
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+}
+
 async function setScoreBar(container: HTMLElement, value: number) {
   const slider = container.querySelector('input[type="range"]');
   assert.ok(slider, 'expected the model-score slider');
@@ -163,8 +251,19 @@ async function setScoreBar(container: HTMLElement, value: number) {
 }
 
 beforeEach(() => {
-  globalThis.fetch = async (input) => {
+  calls = [];
+  globalThis.fetch = async (input, init) => {
     const url = input instanceof URL ? input.href : typeof input === 'string' ? input : input.url;
+    let body: Record<string, unknown> | null = null;
+    if (init?.body) {
+      try {
+        body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      } catch {
+        body = null;
+      }
+    }
+    calls.push({ url, body });
+    if (url.includes('/api/ai/performance')) return jsonResponse(performance) as Response;
     return jsonResponse(url.includes('/api/ai/accumulator') ? ticket : briefing) as Response;
   };
 });
@@ -186,11 +285,13 @@ test('the ranked-picks summary and add-to-slip buttons follow the score bar', as
   assert.match(text(), /2 selections clear the model-score bar of 60/);
   assert.equal(buttons(container, 'Add to slip').length, 2);
   assert.match(text(), /Picks above bar\s*2\s*of 3 eligible/);
+  assert.match(text(), /Framework rejected/);
 
   await setScoreBar(container, 70);
   assert.match(text(), /1 selections clear the model-score bar of 70/);
   assert.equal(buttons(container, 'Add to slip').length, 1);
   assert.match(text(), /Picks above bar\s*1\s*of 3 eligible/);
+  assert.doesNotMatch(text(), /Framework rejected/);
 
   await setScoreBar(container, 90);
   assert.match(text(), /No priced selection .* clears the model-score bar of 90/);
@@ -198,13 +299,72 @@ test('the ranked-picks summary and add-to-slip buttons follow the score bar', as
   assert.equal(buttons(container, 'Lower threshold to 40').length, 1);
 });
 
-test('a ticket built at an older score bar is hidden after the bar moves', async () => {
+test('the model controls drive the briefing and slip requests', async () => {
+  const container = await renderAiView();
+  calls = [];
+
+  await selectOption(container, 0, '1X2');
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.url.includes('/api/ai/briefing') && call.body?.marketFilter === '1X2'
+    ),
+    'the market select refetches the briefing'
+  );
+
+  calls = [];
+  await selectOption(container, 2, 'conservative');
+  assert.ok(
+    !calls.some((call) => call.url.includes('/api/ai/briefing')),
+    'risk mode only shapes the slip, so it must not refetch the briefing'
+  );
+
+  await setScoreBar(container, 70);
+  calls = [];
+  await click(container, 'Build research slip');
+
+  const build = calls.find((call) => call.url.includes('/api/ai/accumulator'));
+  assert.ok(build, 'the button requests a slip');
+  assert.equal(build.body?.riskMode, 'conservative');
+  assert.equal(build.body?.minScore, 70);
+  assert.equal(build.body?.maxLegs, 3);
+  assert.equal(build.body?.targetOdds, 2.5);
+});
+
+test('settled history loads with the page and splits live from replayed', async () => {
+  const container = await renderAiView();
+  const text = container.textContent ?? '';
+
+  assert.match(text, /Live snapshots/);
+  assert.match(text, /Replayed snapshots/);
+  assert.match(text, /0\.210 \/ 0\.190/);
+  assert.match(text, /edge AUC 0\.480/);
+});
+
+test('the coverage strip reports what the models actually read', async () => {
+  const container = await renderAiView();
+  const text = container.textContent ?? '';
+
+  assert.match(text, /10\s*fixtures/);
+  assert.match(text, /30\s*priced selections/);
+  assert.match(text, /3\s*cleared the gates/);
+  assert.match(text, /test · generated 10:00/);
+});
+
+test('the slip generates itself once the briefing lands', async () => {
   const container = await renderAiView();
 
-  await click(container, 'Generate with AI');
+  const built = calls.find((call) => call.url.includes('/api/ai/accumulator'));
+  assert.ok(built, 'mount builds a slip without a click');
+  assert.equal(built.body?.minScore, 60);
+  assert.equal(buttons(container, 'Regenerate').length, 1);
+});
+
+test('a slip built at an older score bar is hidden after the bar moves', async () => {
+  const container = await renderAiView();
   assert.equal(buttons(container, 'Regenerate').length, 1);
 
   await setScoreBar(container, 70);
   assert.equal(buttons(container, 'Regenerate').length, 0);
-  assert.equal(buttons(container, 'Generate with AI').length, 1);
+  assert.equal(buttons(container, 'Build now').length, 1);
 });

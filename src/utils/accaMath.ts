@@ -463,6 +463,14 @@ export interface BuildLegsFromRefsOptions {
    * rejected. Exact refs are required (no fallback to another market).
    */
   marketPriced?: boolean;
+  /**
+   * AI Desk research legs. The desk already applied the ticket policy and
+   * re-evaluated framework value-rejections with its own signals, so the
+   * legacy framework-QUALIFIED gate does not apply here either. Barred
+   * selections and missing de-vigged prices are still refused, and exact refs
+   * are required.
+   */
+  researchDesk?: boolean;
 }
 
 export function buildLegsFromRefs(
@@ -488,9 +496,11 @@ export function buildLegsFromRefs(
         : fixture.markets.find((m) => m.id === fixture.recommendedPickId) ??
           fixture.markets[0]);
     if (!market) continue;
-    // Cached slates and AI-desk legs follow the same fair, selection and
-    // framework-qualified admission policy as every other new ticket leg.
-    if (options.marketPriced) {
+    // Cached slates follow the full fair, selection and framework-qualified
+    // admission policy. Market-tier and AI-desk legs come from builders that
+    // already did their own framework re-evaluation, so only the selection
+    // policy and the de-vigged price floor still apply to them.
+    if (options.marketPriced || options.researchDesk) {
       if (!isTicketAllowed(market, fixture)) continue;
       if (
         typeof market.fairProbability !== 'number' ||

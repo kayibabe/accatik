@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, FolderOpen, Trash2 } from 'lucide-react';
+import { Check, Copy, FolderOpen, Trash2, X } from 'lucide-react';
 import type {
   AccaLeg,
   Fixture,
@@ -31,6 +31,8 @@ interface SavedTicketCardProps {
   onCopy: (ticket: SavedTicket) => void;
   onLoad: (ticket: SavedTicket) => void;
   onDelete: (ticketId: string) => void;
+  /** Rewrites the archived stake; the archive write follows the state change. */
+  onUpdateStake: (ticketId: string, stake: number) => void;
   /** Whether loading this slip would replace picks already in the builder. */
   hasCurrentTicket: boolean;
   /** Opens the archived day-of-pick detail for every pick on one match. */
@@ -66,11 +68,22 @@ export function SavedTicketCard({
   onCopy,
   onLoad,
   onDelete,
+  onUpdateStake,
   hasCurrentTicket,
   onSelectMatch,
 }: SavedTicketCardProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmLoad, setConfirmLoad] = useState(false);
+  const [editingStake, setEditingStake] = useState(false);
+  const [stakeDraft, setStakeDraft] = useState('');
+
+  const commitStake = () => {
+    const parsed = Number(stakeDraft);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      onUpdateStake(ticket.id, Math.round(parsed * 100) / 100);
+    }
+    setEditingStake(false);
+  };
   const fixtureMap = new Map(pool.map((fixture) => [fixture.id, fixture]));
   const isSettled =
     settlement.status === 'Win' ||
@@ -212,9 +225,53 @@ export function SavedTicketCard({
         </div>
         <div>
           <span className="text-slate-500">Stake: </span>
-          <span className="font-semibold text-slate-900">
-            {fmtMwk(ticket.stake)}
-          </span>
+          {editingStake ? (
+            <span className="inline-flex items-center gap-1">
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                autoFocus
+                value={stakeDraft}
+                aria-label={`Stake for ${ticket.name}`}
+                onChange={(event) => setStakeDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') commitStake();
+                  if (event.key === 'Escape') setEditingStake(false);
+                }}
+                className="w-20 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-right font-mono text-sm"
+              />
+              <button
+                type="button"
+                onClick={commitStake}
+                aria-label="Save stake"
+                className="rounded p-0.5 text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingStake(false)}
+                aria-label="Cancel stake edit"
+                className="rounded p-0.5 text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setStakeDraft(ticket.stake.toFixed(2));
+                setEditingStake(true);
+              }}
+              aria-label={`Edit stake for ${ticket.name}`}
+              title="Edit stake"
+              className="font-semibold text-slate-900 underline decoration-dotted underline-offset-2 hover:text-emerald-700 cursor-pointer"
+            >
+              {fmtMwk(ticket.stake)}
+            </button>
+          )}
         </div>
         <div>
           <span className="text-slate-500">

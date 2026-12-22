@@ -2343,12 +2343,12 @@ export async function getAiAccumulator(
           { riskMode: request.riskMode, targetOdds, maxLegs, minScore },
           ticket
         ),
-      'AI accumulator snapshot'
+      'research slip snapshot'
     );
     return ok(ticket);
   } catch (error) {
-    console.error('Error building AI accumulator:', error);
-    return fail(500, errorMessage(error, 'Could not build the AI accumulator.'));
+    console.error('Error building research slip:', error);
+    return fail(500, errorMessage(error, 'Could not build the research slip.'));
   }
 }
 

@@ -16,6 +16,8 @@ interface SideMenuProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   savedCount: number;
+  /** Legs on the working ticket; zero once that ticket is archived. */
+  ticketLegCount: number;
   open: boolean;
   onClose: () => void;
 }
@@ -35,6 +37,7 @@ export function SideMenu({
   activeTab,
   onSelectTab,
   savedCount,
+  ticketLegCount,
   open,
   onClose,
 }: SideMenuProps) {
@@ -146,6 +149,18 @@ export function SideMenu({
                       }`}
                     >
                       {savedCount}
+                    </span>
+                  )}
+                  {item.id === 'acca' && ticketLegCount > 0 && (
+                    <span
+                      title={`${ticketLegCount} legs on the current ticket`}
+                      className={`ml-auto rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
+                        isActive
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {ticketLegCount}
                     </span>
                   )}
                 </button>

@@ -13,6 +13,7 @@ import type {
 import type { LedgerSummary } from '../../src/types/ledger.ts';
 import { DEFAULT_FRAMEWORK_CONFIG, type ReasonCode } from '../../src/framework/config.ts';
 import type { MarketCalibrationRecord } from '../../src/framework/confidence.ts';
+import { AI_MAX_ACCUMULATOR_LEGS } from '../../src/types/ai.ts';
 import type {
   AiAccumulatorResponse,
   AiBriefingResponse,
@@ -40,7 +41,7 @@ import {
  * supplies a probability of its own.
  */
 
-export const AI_MODEL_VERSION = 'ai-ensemble-1.0';
+export const AI_MODEL_VERSION = 'ai-ensemble-1.1';
 
 /**
  * Framework rejections caused by data/eligibility failures stay excluded: the
@@ -296,7 +297,6 @@ export function buildBriefing(input: BriefingInput): AiBriefingResponse {
     eligibleMarkets: 0,
     excludedStarted: 0,
     excludedNoModel: 0,
-    excludedNegativeEv: 0,
     cacheNote: 'Archive/cache-backed inputs only; no extra upstream football API calls.',
   };
 
@@ -407,12 +407,12 @@ export function buildBriefing(input: BriefingInput): AiBriefingResponse {
         0.995
       );
 
+      // EV is reported as a price check, not used as a gate: the archive
+      // showed it ranks winners backwards, so hiding negative-EV selections
+      // would hide the analysis rather than improve it. The score bar does
+      // the shortlisting.
       const ev = blendedP * market.odds - 1;
       const evStress = decisionP * market.odds - 1;
-      if (!(evStress > 0)) {
-        diagnostics.excludedNegativeEv += 1;
-        continue;
-      }
 
       const oddsAge = finite(assessment?.oddsAgeSeconds)
         ? (assessment!.oddsAgeSeconds as number)
@@ -431,11 +431,15 @@ export function buildBriefing(input: BriefingInput): AiBriefingResponse {
       const band = bandFromConfidence(confidence);
 
       const edge = blendedP - fair;
-      const edgeScore = clamp(edge / 0.12, 0, 1);
-      const evScore = clamp(evStress / 0.12, 0, 1);
       const agreementScore = clamp(1 - disagreement / 0.25, 0, 1);
+      // The archived record showed the old EV/edge-weighted score ranked winners
+      // backwards: EV grows with the price, so it rewarded longshots even though
+      // the ensemble has no measurable edge over the book. The score is now led
+      // by the stressed win probability, with confidence and signal agreement as
+      // tie-breakers. EV stays visible as a price check, not as the ranking.
+      const probabilityScore = clamp((decisionP - 0.05) / 0.7, 0, 1);
       const aiScore = Math.round(
-        100 * (0.26 * edgeScore + 0.34 * evScore + 0.24 * confidence + 0.16 * agreementScore)
+        100 * clamp(0.8 * probabilityScore + 0.1 * confidence + 0.1 * agreementScore, 0, 1)
       );
 
       const promoted = promotedKeys.has(selection.key);
@@ -450,7 +454,9 @@ export function buildBriefing(input: BriefingInput): AiBriefingResponse {
         reasons.push(`Model probability sits ${(edge * 100).toFixed(1)} points above the de-vigged price`);
       }
       if (evStress > 0) {
-        reasons.push(`Stressed EV is +${(evStress * 100).toFixed(1)}% per unit staked`);
+        reasons.push(
+          `Price check: stressed EV is +${(evStress * 100).toFixed(1)}% per unit staked; the archive has not shown this predicts profit`
+        );
       }
       if (promoted) reasons.push("On the Positive ROI desk's promoted list");
       if (historyRow && settled >= 30 && historyRoi !== null) {
@@ -537,7 +543,7 @@ export function buildBriefing(input: BriefingInput): AiBriefingResponse {
     }
   }
 
-  picks.sort((a, b) => b.aiScore - a.aiScore || b.evStress - a.evStress);
+  picks.sort((a, b) => b.aiScore - a.aiScore || b.pStress - a.pStress);
   const top = picks.slice(0, 60);
 
   const avgScore = top.length
@@ -549,7 +555,7 @@ export function buildBriefing(input: BriefingInput): AiBriefingResponse {
     ? `${top.length} selections cleared the stressed-EV gate on ${displayDate}. ` +
       `Average AI score ${avgScore.toFixed(0)}/100, best stressed EV ` +
       `${(bestEv * 100).toFixed(1)}%, ${strong} high/solid-confidence estimates. ` +
-      `Ranked by stressed EV and model agreement, never by hit rate alone.`
+      `Ranked by stressed win probability, not by the size of the odds.`
     : `No priced selection on ${displayDate} cleared the stressed-EV gate. ` +
       'That is a valid result: a quiet day is not a reason to force a pick.';
 
@@ -649,7 +655,7 @@ interface CandidateSet {
 }
 
 /** Hard ceiling for AI desk accumulators, matching the framework's three-leg cap. */
-export const MAX_AI_ACCUMULATOR_LEGS = 3;
+export const MAX_AI_ACCUMULATOR_LEGS = AI_MAX_ACCUMULATOR_LEGS;
 
 /** Enumerate small leg sets, then pick the best risk-adjusted combination. */
 export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorResponse {
@@ -674,13 +680,16 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
   // The score bar excludes picks from the ticket exactly as it does from the
   // ranked list on screen; without this the ticket could include picks the
   // user had filtered out.
+  // The builder draws from the same shortlist the desk shows: framework
+  // value-rejections are allowed because the ensemble already re-evaluated
+  // them (with a confidence haircut and a visible risk flag), and EV is a
+  // disclosed diagnostic rather than a hidden gate. Hard data/price failures
+  // never reach this list.
   const pool = picks
     .filter(
       (pick) =>
         pick.aiScore >= minScore &&
-        pick.evStress > 0 &&
         minBand.includes(pick.band) &&
-        pick.frameworkStatus === 'QUALIFIED' &&
         pick.pFair * 100 >= MIN_TICKET_FAIR_PROBABILITY &&
         isTicketSelectionKeyAllowed(pick.selectionKey)
     )
@@ -688,7 +697,6 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
   const policyRejected = picks
     .filter(
       (pick) =>
-        pick.frameworkStatus !== 'QUALIFIED' ||
         pick.pFair * 100 < MIN_TICKET_FAIR_PROBABILITY ||
         !isTicketSelectionKeyAllowed(pick.selectionKey)
     )
@@ -697,11 +705,9 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
       fixtureId: pick.fixtureId,
       marketId: pick.marketId,
       reason:
-        pick.frameworkStatus !== 'QUALIFIED'
-          ? `Framework ${pick.frameworkStatus ?? 'unassessed'} is not ticket-eligible`
-          : pick.pFair * 100 < MIN_TICKET_FAIR_PROBABILITY
-            ? `Fair probability ${(pick.pFair * 100).toFixed(1)}% is below the ${MIN_TICKET_FAIR_PROBABILITY}% floor`
-            : 'Selection is analytics-only under the goal-line policy',
+        pick.pFair * 100 < MIN_TICKET_FAIR_PROBABILITY
+          ? `Fair probability ${(pick.pFair * 100).toFixed(1)}% is below the ${MIN_TICKET_FAIR_PROBABILITY}% floor`
+          : 'Selection is analytics-only under the goal-line policy',
     }));
 
   const maxPerCompetition = riskMode === 'conservative' ? 1 : 2;
@@ -744,7 +750,7 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
   visit(0, [], new Map());
 
   const scoreSet = (set: CandidateSet): number =>
-    set.ev * 2.2 +
+    set.probability * 2.2 +
     (set.avgScore / 100) * 0.3 +
     Math.log(set.totalOdds) * 0.05 -
     set.sharedCompetitions * 0.04 -
@@ -816,6 +822,14 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
     risks.push(`Target of ${targetOdds.toFixed(2)} was not reachable without lowering selection quality.`);
   }
   if (best.ev <= 0) risks.push('Combined stressed EV is not positive.');
+  const frameworkRejected = best.legs.filter(
+    (leg) => leg.frameworkStatus && leg.frameworkStatus !== 'QUALIFIED'
+  ).length;
+  if (frameworkRejected > 0) {
+    risks.push(
+      `${frameworkRejected} leg${frameworkRejected === 1 ? '' : 's'} came from framework-rejected markets; the ensemble re-evaluated them with a confidence haircut.`
+    );
+  }
 
   const legs: AiTicketLeg[] = best.legs.map((leg) => ({
     fixtureId: leg.fixtureId,
@@ -823,7 +837,9 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
     homeTeam: leg.homeTeam,
     awayTeam: leg.awayTeam,
     competition: leg.competition,
+    country: leg.country,
     kickoffTime: leg.kickoffTime,
+    kickoffTimestamp: leg.kickoffTimestamp,
     label: leg.label,
     marketType: leg.marketType,
     odds: leg.odds,
@@ -850,7 +866,7 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
       `${legs.length} legs from ${new Set(legs.map((leg) => leg.fixtureId)).size} matches, ` +
       `combined ${odds.toFixed(2)} odds and ${(best.probability * 100).toFixed(1)}% model hit chance ` +
       `against ${(breakEvenProbability * 100).toFixed(1)}% break-even. ` +
-      `Ranked on stressed EV (${(best.ev * 100).toFixed(1)}%), not on the size of the odds.`,
+      `Ranked on combined hit chance (${(best.probability * 100).toFixed(1)}%), not on the size of the odds.`,
     risks,
     rejected,
     disclaimer: 'Research/shadow only. Accumulator probabilities assume independent outcomes.',

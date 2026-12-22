@@ -25,5 +25,5 @@ export function aiPicksSummary(
   return `${picks.length} selections clear the ${gate} on ${displayDate}. ` +
     `Average AI score ${avgScore.toFixed(0)}/100, best stressed EV ` +
     `${(bestEv * 100).toFixed(1)}%, ${strong} high/solid-confidence estimates. ` +
-    'Ranked by stressed EV and model agreement, never by hit rate alone.';
+    'Ranked by stressed win probability, not by the size of the odds.';
 }

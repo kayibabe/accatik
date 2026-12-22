@@ -5,7 +5,7 @@ import { computeAiPerformance } from '../server/lib/aiPerformance.ts';
  * Offline report for the archived AI Desk history.
  *
  *   npm run ai:performance
- *   npm run ai:performance -- 2026-11-01 2026-11-30 ai-ensemble-1.0
+ *   npm run ai:performance -- 2026-11-01 2026-11-30 ai-ensemble-1.1
  *   npm run ai:performance -- --from=2026-11-01 --to=2026-11-30
  *
  * The archive is written by normal AI Desk requests, so run this after the

@@ -821,6 +821,68 @@ test('a slip saved here never overwrites a slip another tab saved', async () => 
   );
 });
 
+test('the Ticket Review tab counts working legs until the ticket is saved', async () => {
+  const container = await renderApp();
+  await waitForSaveReady(container);
+
+  const tabText = () =>
+    navButton(container, 'Ticket Review')?.textContent?.trim() ?? '';
+  assert.match(tabText(), /^Ticket Review[1-9]\d*$/);
+
+  await click(requireButton(container, 'Save Slip'));
+  await waitForSaved(container);
+
+  assert.equal(tabText(), 'Ticket Review');
+});
+
+test('a saved slip stake is editable and persists', async () => {
+  const container = await renderApp();
+  await waitForSaveReady(container);
+  await click(requireButton(container, 'Save Slip'));
+  await waitForSaved(container);
+
+  const savedMenu = navButton(container, 'Saved Slips');
+  assert.ok(savedMenu, 'expected the Saved Slips menu item');
+  await click(savedMenu);
+
+  let edit: HTMLButtonElement | null = null;
+  await waitFor(() => {
+    edit = container.querySelector<HTMLButtonElement>(
+      'button[aria-label^="Edit stake for"]'
+    );
+    return edit !== null;
+  }, 'the editable stake');
+  await click(edit as unknown as HTMLButtonElement);
+
+  const input = container.querySelector<HTMLInputElement>(
+    'input[aria-label^="Stake for"]'
+  );
+  assert.ok(input, 'expected the stake input');
+  const setter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    'value'
+  )?.set;
+  await act(async () => {
+    setter?.call(input, '5');
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+
+  const save = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Save stake"]'
+  );
+  assert.ok(save, 'expected the stake save button');
+  await click(save);
+
+  await waitFor(
+    () => (container.textContent ?? '').includes('MK 5.00'),
+    'the updated stake'
+  );
+  const keys = archiveKeys();
+  assert.equal(keys.length, 1);
+  const stored = JSON.parse(localStorage.getItem(keys[0]) ?? '{}') as SavedTicket;
+  assert.equal(stored.stake, 5);
+});
+
 test('a slip another tab deletes is removed from this tab too', async () => {
   // Captured before render: the board fixes its matchday when it first renders.
   const today = todayIso();

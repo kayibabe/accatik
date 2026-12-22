@@ -406,6 +406,45 @@ test('legs are built from refs without duplicating a fixture', () => {
   assert.equal(legs[0].bookmaker, 'Bet365');
 });
 
+test('research-desk refs skip the framework gate but keep the ticket policy', () => {
+  const base = qualified(makeMarket('f1-1x2-h', 2.2, '1X2', 'Home FC Win', 'Bet365'));
+  const rejected = {
+    ...base,
+    framework: { ...base.framework!, status: 'REJECTED' as const },
+  };
+  const fixture = makeFixture({
+    id: 'f1',
+    recommendedPickId: 'f1-1x2-h',
+    markets: [rejected],
+  });
+  const refs = [{ fixtureId: 'f1', marketId: 'f1-1x2-h' }];
+
+  // The legacy path still refuses a framework rejection.
+  assert.equal(buildLegsFromRefs([fixture], refs).length, 0);
+  assert.equal(
+    buildLegsFromRefs([fixture], refs, { researchDesk: true }).length,
+    1
+  );
+
+  const barredFixture = makeFixture({
+    id: 'f2',
+    markets: [
+      {
+        ...makeMarket('f2-goals-u0.5', 1.05, 'Goals', 'Under 0.5'),
+        fairProbability: 95,
+      },
+    ],
+  });
+  assert.equal(
+    buildLegsFromRefs(
+      [barredFixture],
+      [{ fixtureId: 'f2', marketId: 'f2-goals-u0.5' }],
+      { researchDesk: true }
+    ).length,
+    0
+  );
+});
+
 test('finished score labels are past tense and never repeat the score', () => {
   assert.equal(
     getFixtureResultLabel(makeFixture({ id: 'a', score: { home: 2, away: 1 } })),
