@@ -119,6 +119,25 @@ test('a result is only claimed once the match has settled', () => {
   assert.equal(gradeNoteOutcome(fx, fx.modelAdvice, false), null);
 });
 
+test('a combination line is not graded as its first half', () => {
+  const combo = fixture({
+    markets: markets(),
+    score: { home: 2, away: 1 },
+    modelAdvice:
+      'Combo Double chance : Home FC or draw and -3.5 goals',
+  });
+
+  assert.equal(resolveGradedSelection(combo, combo.modelAdvice), null);
+  assert.equal(gradeNoteOutcome(combo, combo.modelAdvice, true), null);
+
+  // Two alternative bets joined by "and" are a combination too.
+  const twoBets = fixture({
+    markets: markets(),
+    modelAdvice: 'Double chance : Home FC or draw and Over 1.5 Goals',
+  });
+  assert.equal(gradeNoteOutcome(twoBets, twoBets.modelAdvice, true), null);
+});
+
 test('advice that names no bet is never given a result', () => {
   const fx = fixture({
     markets: [],

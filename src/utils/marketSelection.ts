@@ -38,6 +38,37 @@ export function isHalfGoalSelectionKey(key: string): boolean {
   return /^GOALS-(?:1H|2H)-/.test(key);
 }
 
+/**
+ * Goal lines the selection lists show: the standard half-ball ladder
+ * (0.5, 1.5, 2.5, ...).
+ *
+ * Quarter lines (x.25 / x.75) split a stake across two outcomes and integer
+ * lines can push, so both settle as half results or voids. They stay in the
+ * archive, in settlement and in analytics; only the desk's selection lists
+ * hide them.
+ */
+export function isListedGoalLine(line: number): boolean {
+  return Number.isFinite(line) && Math.round(line * 100) % 100 === 50;
+}
+
+/** True for a goal selection on a line the selection lists hide. */
+export function isHiddenGoalSelectionKey(key: string): boolean {
+  const match = /^GOALS-(?:(?:1H|2H)-)?[OU](\d+(?:\.\d+)?)$/.exec(key);
+  if (!match) return false;
+  return !isListedGoalLine(Number(match[1]));
+}
+
+/** True when this priced market is a hidden goal line. */
+export function isHiddenGoalMarket(
+  market: Pick<MarketOption, 'id' | 'label' | 'marketType'>,
+  fixture?: Pick<Fixture, 'homeTeam' | 'awayTeam'>
+): boolean {
+  if (market.marketType !== 'Goals') return false;
+  return isHiddenGoalSelectionKey(
+    resolveMarketSelection(market, fixture).key
+  );
+}
+
 function goalPeriodFromLabel(label: string): '1H' | '2H' | null {
   if (/\b(?:first|1st)\s+half\b/i.test(label)) return '1H';
   if (/\b(?:second|2nd)\s+half\b/i.test(label)) return '2H';

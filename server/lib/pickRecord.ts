@@ -23,18 +23,38 @@ import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
 const MAX_SAMPLE_DATES = 30;
 const RECORD_TTL_MS = 10 * 60 * 1000;
 
-type Tally = Pick<PickRecordEntry, 'settled' | 'wins' | 'losses' | 'voids'>;
+interface Tally {
+  settled: number;
+  wins: number;
+  losses: number;
+  voids: number;
+  /** Risked stake at flat 1u, excluding voids and pushed halves. */
+  stake: number;
+  /** Return on the risked stake at the frozen price. */
+  returns: number;
+}
 
-const emptyTally = (): Tally => ({ settled: 0, wins: 0, losses: 0, voids: 0 });
+const emptyTally = (): Tally => ({
+  settled: 0,
+  wins: 0,
+  losses: 0,
+  voids: 0,
+  stake: 0,
+  returns: 0,
+});
 
-function record(tally: Tally, status: SettlementStatus): void {
-  const metrics = marketSettlementMetrics(status, 1);
+function record(tally: Tally, status: SettlementStatus, odds: number): void {
+  const metrics = marketSettlementMetrics(status, odds, 1);
   if (metrics.settled === 0) return;
   tally.settled += metrics.settled;
   tally.wins += metrics.wins;
   tally.losses += metrics.losses;
   tally.voids += metrics.voids;
+  tally.stake += metrics.stake;
+  tally.returns += metrics.returns;
 }
+
+const round1 = (value: number): number => Math.round(value * 10) / 10;
 
 function toEntry(
   key: PickRecordEntry['key'],
@@ -45,8 +65,15 @@ function toEntry(
   return {
     key,
     label,
-    ...tally,
-    hitRate: decided > 0 ? Math.round((tally.wins / decided) * 1000) / 10 : null,
+    settled: tally.settled,
+    wins: tally.wins,
+    losses: tally.losses,
+    voids: tally.voids,
+    hitRate: decided > 0 ? round1((tally.wins / decided) * 100) : null,
+    roi:
+      tally.stake > 0
+        ? round1(((tally.returns - tally.stake) / tally.stake) * 100)
+        : null,
   };
 }
 
@@ -88,14 +115,26 @@ export async function computePickRecords(
 
       sampleFixtures += 1;
       usedDate = true;
-      record(angle, evaluateMarketSettlement(fixture, angleMarket));
+      record(
+        angle,
+        evaluateMarketSettlement(fixture, angleMarket),
+        angleMarket.odds
+      );
       const coverMarket = resolveFeaturedPick(fixture, strategy, 'cover');
       if (coverMarket) {
-        record(cover, evaluateMarketSettlement(fixture, coverMarket));
+        record(
+          cover,
+          evaluateMarketSettlement(fixture, coverMarket),
+          coverMarket.odds
+        );
       }
       const noteMarket = resolveFeaturedPick(fixture, strategy, 'note');
       if (noteMarket) {
-        record(note, evaluateMarketSettlement(fixture, noteMarket));
+        record(
+          note,
+          evaluateMarketSettlement(fixture, noteMarket),
+          noteMarket.odds
+        );
       }
     }
     if (usedDate) sampleDates += 1;

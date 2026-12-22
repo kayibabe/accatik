@@ -4,6 +4,9 @@ import { makeFixture, makeMarket } from './testFactories.ts';
 import {
   compareSelections,
   groupMarketsByPeriod,
+  isHiddenGoalMarket,
+  isHiddenGoalSelectionKey,
+  isListedGoalLine,
   MARKET_PERIOD_LABELS,
   MARKET_SELECTION_CATALOG,
   resolveMarketSelection,
@@ -296,5 +299,41 @@ test('selections sort by market then by betting order', () => {
       'BTTS-NO',
       'DNB-2',
     ]
+  );
+});
+
+test('only the half-ball goal ladder is listed', () => {
+  for (const line of [0.5, 1.5, 2.5, 3.5, 4.5]) {
+    assert.equal(isListedGoalLine(line), true, `${line} is a listed line`);
+  }
+  for (const line of [0.75, 1, 1.25, 1.75, 2, 2.25, 2.75, 3, 3.25, 4]) {
+    assert.equal(isListedGoalLine(line), false, `${line} is hidden`);
+  }
+});
+
+test('hidden goal lines are recognised from their canonical key', () => {
+  assert.equal(isHiddenGoalSelectionKey('GOALS-O2.5'), false);
+  assert.equal(isHiddenGoalSelectionKey('GOALS-U1.5'), false);
+  assert.equal(isHiddenGoalSelectionKey('GOALS-O0.75'), true);
+  assert.equal(isHiddenGoalSelectionKey('GOALS-U1'), true);
+  assert.equal(isHiddenGoalSelectionKey('GOALS-O1.25'), true);
+  assert.equal(isHiddenGoalSelectionKey('GOALS-O4'), true);
+  assert.equal(isHiddenGoalSelectionKey('GOALS-1H-U0.5'), false);
+  assert.equal(isHiddenGoalSelectionKey('GOALS-2H-O2.25'), true);
+  assert.equal(isHiddenGoalSelectionKey('BTTS-YES'), false);
+});
+
+test('hidden goal markets are found by id or label, never for other families', () => {
+  assert.equal(
+    isHiddenGoalMarket(makeMarket('1001-ou-075', 1.9, 'Goals', 'Over 0.75 Goals')),
+    true
+  );
+  assert.equal(
+    isHiddenGoalMarket(makeMarket('1001-ou-u25', 1.8, 'Goals', 'Under 2.5 Goals')),
+    false
+  );
+  assert.equal(
+    isHiddenGoalMarket(makeMarket('1001-btts-yes', 1.8, 'BTTS', 'Both teams to score')),
+    false
   );
 });

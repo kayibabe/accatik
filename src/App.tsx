@@ -8,7 +8,10 @@ import { DatePickerControl } from './components/DatePickerControl.tsx';
 import { FixtureBoard } from './components/FixtureBoard.tsx';
 import { AccaTicketSlip } from './components/AccaTicketSlip.tsx';
 import { ErrorState, LoadingState } from './components/ui/States.tsx';
-import { TabNav } from './components/ui/TabNav.tsx';
+import { MatchdayDesk } from './components/slate/MatchdayDesk.tsx';
+import { MatchDetailProvider } from './components/fixtures/MatchDetailProvider.tsx';
+import { OddsFormatProvider } from './components/ui/OddsFormat.tsx';
+import type { SlateDeskSection } from './utils/slateDesk.ts';
 
 // Secondary views are loaded on demand so the matchday slate stays the small,
 // immediate entry point. Shared types and slate helpers remain in the shell.
@@ -38,6 +41,7 @@ const AiView = lazy(() =>
 );
 import type { AiTicketLeg } from './types/ai.ts';
 import type { PositiveReadPick } from './types/analytics.ts';
+import type { MatchDetailResponse } from './types/matchDetail.ts';
 import type {
   AccaLeg,
   AccaStrategy,
@@ -46,13 +50,17 @@ import type {
   Fixture,
   GroundingSource,
   MarketOption,
+  MarketTicketTierId,
   SavedTicket,
 } from './types/fixtures.ts';
 import {
   buildLegsFromRefs,
   calculateTotalOdds,
 } from './utils/accaMath.ts';
-import { completeAccaToTargetOdds } from './utils/accaEngine.ts';
+import {
+  buildAccaToTargetOdds,
+  OPEN_ENDED_LEGS,
+} from './utils/accaEngine.ts';
 import { isTicketAllowed } from './utils/marketPolicy.ts';
 import {
   eligiblePositiveReadPicks,
@@ -79,7 +87,15 @@ import {
 import { ticketDateIso, UNKNOWN_TICKET_MATCHDAY } from './utils/savedTicketGroups.ts';
 import { apiFetch } from './utils/api.ts';
 import { describeStrategy } from './utils/strategy.ts';
-import type { TicketShape } from './utils/ticketShapes.ts';
+import {
+  describeMarketTicketTier,
+  isMarketTicketTierId,
+} from './utils/marketAcca.ts';
+import { TICKET_SHAPES, type TicketShape } from './utils/ticketShapes.ts';
+import {
+  DEFAULT_TICKET_MIN_ODDS,
+  nearestTicketTarget,
+} from './utils/ticketControls.ts';
 import { isPreMatchFixture } from './utils/priceQuality.ts';
 import {
   loadSlateFilterState,
@@ -145,28 +161,50 @@ interface SlateControls {
   strategy: AccaStrategy;
   minOdds: number;
   maxLegs: number;
+  marketTier: MarketTicketTierId | null;
 }
 
 function loadSlateControls(): SlateControls {
   const defaults: SlateControls = {
     strategy: 'balanced',
-    minOdds: 2.8,
+    minOdds: DEFAULT_TICKET_MIN_ODDS,
     maxLegs: 3,
+    marketTier: null,
   };
   try {
     const raw = localStorage.getItem(SLATE_CONTROLS_STORAGE_KEY);
     if (!raw) return defaults;
     const saved = JSON.parse(raw) as Record<string, unknown>;
+    const marketTier = isMarketTicketTierId(saved.marketTier)
+      ? saved.marketTier
+      : null;
+    // Market-tier presets own their strategy/target/leg cap; restoring a tier
+    // must restore the same shape it was saved with.
+    if (marketTier) {
+      const shape = TICKET_SHAPES.find(
+        (candidate) => candidate.marketTier === marketTier
+      );
+      if (shape) {
+        return {
+          strategy: shape.strategy,
+          minOdds: shape.targetOdds,
+          maxLegs: shape.maxLegs ?? defaults.maxLegs,
+          marketTier,
+        };
+      }
+    }
     return {
       strategy: isAccaStrategy(saved.strategy) ? saved.strategy : defaults.strategy,
-      minOdds:
+      minOdds: nearestTicketTarget(
         typeof saved.minOdds === 'number' && Number.isFinite(saved.minOdds)
           ? saved.minOdds
-          : defaults.minOdds,
+          : defaults.minOdds
+      ),
       maxLegs:
         typeof saved.maxLegs === 'number' && Number.isFinite(saved.maxLegs)
           ? Math.max(2, Math.min(saved.maxLegs, MAX_RECOMMENDED_LEGS))
           : defaults.maxLegs,
+      marketTier: null,
     };
   } catch {
     return defaults;
@@ -190,9 +228,13 @@ function getClientLocalIsoDate(): string {
   }).format(new Date());
 }
 
-/** Trim engine output to the structural guard, preserving explicit locks. */
+/**
+ * Keep engine output intact. Leg count is decided by the target and the
+ * qualified pool; the structural guard only advises on the slip, it no longer
+ * trims here. Locks are still preserved by the guard's ordering rule.
+ */
 function guardLegs(legs: AccaLeg[]): AccaLeg[] {
-  return guardTicket(legs, { preserveLocked: true }).legs;
+  return guardTicket(legs, { preserveLocked: true, keepAllLegs: true }).legs;
 }
 
 export default function App() {
@@ -218,7 +260,18 @@ export default function App() {
   const [strategy, setStrategy] = useState<AccaStrategy>(initialControls.strategy);
   const [minOdds, setMinOdds] = useState<number>(initialControls.minOdds);
   const [maxLegs, setMaxLegs] = useState<number>(initialControls.maxLegs);
+  const [marketTier, setMarketTier] = useState<MarketTicketTierId | null>(
+    initialControls.marketTier
+  );
   const [stake, setStake] = useState<number>(1);
+  /**
+   * How far the last auto-build got: idle when it reached the target (or was
+   * never short), exhausted when the qualified pool ran out, and
+   * research-exhausted when even the non-qualified override ran out.
+   */
+  const [boostState, setBoostState] = useState<
+    'idle' | 'exhausted' | 'research-exhausted'
+  >('idle');
 
   const [slate, setSlate] = useState<DailySlateResponse | null>(null);
   // A response for a different matchday must never reach a view, the date bar
@@ -283,8 +336,8 @@ export default function App() {
 
   // Slate controls are read at fetch time from a ref so loading a cached slate
   // does not add them as refetch dependencies.
-  const slateControlsRef = useRef({ strategy, minOdds, maxLegs });
-  slateControlsRef.current = { strategy, minOdds, maxLegs };
+  const slateControlsRef = useRef({ strategy, minOdds, maxLegs, marketTier });
+  slateControlsRef.current = { strategy, minOdds, maxLegs, marketTier };
 
   const [fixtureSnapshots, setFixtureSnapshots] = useState<FixtureSnapshots>(() =>
     loadFixtureSnapshots()
@@ -332,7 +385,10 @@ export default function App() {
       if (state.date) setSelectedDate(state.date);
       if (state.preset) {
         setFilterPreset(state.preset);
-        if (state.preset !== 'custom') setFilters(presetFilters(state.preset));
+        const preset = state.preset;
+        if (preset !== 'custom') {
+          setFilters((current) => presetFilters(preset, current));
+        }
       }
       setActiveSection(state.section);
       pendingSectionRef.current = state.section ?? null;
@@ -429,7 +485,9 @@ export default function App() {
   const applyFilterPreset = useCallback((id: SlateFilterPresetSelection) => {
     setFilterPreset(id);
     savePresetPreference(id);
-    if (id !== 'custom') setFilters(presetFilters(id));
+    if (id !== 'custom') {
+      setFilters((current) => presetFilters(id, current));
+    }
   }, []);
 
   const handleFiltersChange = useCallback(
@@ -500,20 +558,21 @@ export default function App() {
   }, [filters]);
 
   useEffect(() => {
-    persistSlateControls({ strategy, minOdds, maxLegs });
-  }, [strategy, minOdds, maxLegs]);
+    persistSlateControls({ strategy, minOdds, maxLegs, marketTier });
+  }, [strategy, minOdds, maxLegs, marketTier]);
 
   const applySlateResponse = useCallback(
     (
       typed: DailySlateResponse,
       targetStrategy: AccaStrategy,
       targetMinOdds: number,
-      targetMaxLegs: number
+      targetMarketTier: MarketTicketTierId | null = null
     ) => {
       prefRecomputedSlateRef.current = '';
       setSlate(typed);
       setSlateRefreshKey((key) => key + 1);
       setSlipOrigin('slate');
+      setBoostState('idle');
       setFixtureSnapshots((prev) =>
         withSnapshot(
           prev,
@@ -525,18 +584,28 @@ export default function App() {
 
       const initialLegs = buildLegsFromRefs(
         typed.fixtures,
-        typed.recommendedLegIds
+        typed.recommendedLegIds,
+        { marketPriced: Boolean(targetMarketTier || typed.marketTier) }
       );
-      setSelectedLegs(
-        guardLegs(
-          completeAccaToTargetOdds(
-            typed.fixtures,
-            initialLegs,
-            targetMinOdds,
-            targetStrategy,
-            Math.min(targetMaxLegs, MAX_RECOMMENDED_LEGS)
-          )
-        )
+      // Market-priced tiers are already fully built by the server; running
+      // the legacy fair-floor/framework completion would silently drop legs.
+      if (targetMarketTier || typed.marketTier) {
+        setSelectedLegs(initialLegs);
+        setBoostState('idle');
+        return;
+      }
+      const built = buildAccaToTargetOdds(
+        typed.fixtures,
+        initialLegs,
+        targetMinOdds,
+        targetStrategy,
+        OPEN_ENDED_LEGS
+      );
+      setSelectedLegs(guardLegs(built.legs));
+      // The recommended slip is built open-ended too: a shortfall here means
+      // the pool is already exhausted, so Boost must not promise more.
+      setBoostState(
+        !built.reached && built.poolExhausted ? 'exhausted' : 'idle'
       );
     },
     []
@@ -549,7 +618,8 @@ export default function App() {
       targetMinOdds: number,
       targetMaxLegs: number,
       forceRefresh = false,
-      recapturePrices = false
+      recapturePrices = false,
+      targetMarketTier: MarketTicketTierId | null = null
     ) => {
       // A rapid date change cancels the previous request instead of merely
       // ignoring its response after it has consumed server work.
@@ -562,6 +632,7 @@ export default function App() {
         strategy: targetStrategy,
         minOdds: targetMinOdds,
         maxLegs: targetMaxLegs,
+        marketTier: targetMarketTier,
       };
       const cached = forceRefresh
         ? null
@@ -575,7 +646,7 @@ export default function App() {
           cached,
           targetStrategy,
           targetMinOdds,
-          targetMaxLegs
+          targetMarketTier
         );
         return;
       }
@@ -595,6 +666,7 @@ export default function App() {
             strategy: targetStrategy,
             minOdds: targetMinOdds,
             maxLegs: targetMaxLegs,
+            marketTier: targetMarketTier ?? undefined,
             forceRefresh,
             recapturePrices,
           }),
@@ -603,7 +675,12 @@ export default function App() {
         if (requestId !== requestIdRef.current) return;
 
         writeCachedSlate(targetDate, typed, cacheControls);
-        applySlateResponse(typed, targetStrategy, targetMinOdds, targetMaxLegs);
+        applySlateResponse(
+          typed,
+          targetStrategy,
+          targetMinOdds,
+          targetMarketTier
+        );
       } catch (err) {
         if (requestId === requestIdRef.current) {
           setErrorMessage(
@@ -633,7 +710,9 @@ export default function App() {
       controls.strategy,
       controls.minOdds,
       controls.maxLegs,
-      false
+      false,
+      false,
+      controls.marketTier
     );
   }, [fetchSlateForDate, selectedDate]);
 
@@ -643,6 +722,7 @@ export default function App() {
     const key = `${viewSlate.date}:${viewSlate.cachedAt}`;
     if (prefRecomputedSlateRef.current === key) return;
     prefRecomputedSlateRef.current = key;
+    setBoostState('idle');
 
     // applySlateResponse always clears the key above, so this effect is the
     // one place a landing slate writes legs — which makes it the one place a
@@ -663,24 +743,38 @@ export default function App() {
 
     const initialLegs = buildLegsFromRefs(
       viewSlate.fixtures,
-      viewSlate.recommendedLegIds
+      viewSlate.recommendedLegIds,
+      { marketPriced: marketTier !== null }
     );
-    setSelectedLegs(
-      guardLegs(
-        completeAccaToTargetOdds(
-          viewSlate.fixtures,
-          initialLegs,
-          minOdds,
-          strategy,
-          Math.min(maxLegs, MAX_RECOMMENDED_LEGS)
-        )
-      )
-    );
-  }, [viewSlate, strategy, minOdds, maxLegs]);
+    if (marketTier) {
+      setSelectedLegs(initialLegs);
+      setBoostState('idle');
+    } else {
+      const built = buildAccaToTargetOdds(
+        viewSlate.fixtures,
+        initialLegs,
+        minOdds,
+        strategy,
+        OPEN_ENDED_LEGS
+      );
+      setSelectedLegs(guardLegs(built.legs));
+      setBoostState(
+        !built.reached && built.poolExhausted ? 'exhausted' : 'idle'
+      );
+    }
+  }, [viewSlate, strategy, minOdds, marketTier]);
 
   const handleChangeDate = (nextDate: string) => {
     setSelectedDate(nextDate);
-    fetchSlateForDate(nextDate, strategy, minOdds, maxLegs, false);
+    fetchSlateForDate(
+      nextDate,
+      strategy,
+      minOdds,
+      maxLegs,
+      false,
+      false,
+      marketTier
+    );
   };
 
   /** Scanner rows on another matchday: load that board so the leg can be added. */
@@ -689,86 +783,144 @@ export default function App() {
     navigate('slate');
   };
 
+  const resetMarketTierSelection = useCallback(() => {
+    if (!marketTier) return;
+    // The slate response must belong to this tier; if a request is still in
+    // flight (or the user switched before it landed), refetch instead of
+    // restoring another mode's recommended legs.
+    if (!viewSlate || viewSlate.marketTier !== marketTier) {
+      fetchSlateForDate(
+        selectedDate,
+        strategy,
+        minOdds,
+        maxLegs,
+        false,
+        false,
+        marketTier
+      );
+      return;
+    }
+    setSlipOrigin('slate');
+    setSelectedLegs(
+      buildLegsFromRefs(viewSlate.fixtures, viewSlate.recommendedLegIds, {
+        marketPriced: true,
+      })
+    );
+  }, [
+    marketTier,
+    viewSlate,
+    fetchSlateForDate,
+    selectedDate,
+    strategy,
+    minOdds,
+    maxLegs,
+  ]);
+
   // Explicitly unfreezes the selected matchday: fresh odds, a new capture
   // stamp, and picks rebuilt from that book. Ordinary refreshes never do this.
   const handleRecapturePrices = () => {
     if (isRecapturing) return;
-    fetchSlateForDate(selectedDate, strategy, minOdds, maxLegs, true, true);
+    fetchSlateForDate(
+      selectedDate,
+      strategy,
+      minOdds,
+      maxLegs,
+      true,
+      true,
+      marketTier
+    );
+  };
+
+  /** Applies a build and remembers how much room Boost still has. */
+  const applyBuild = (
+    built: ReturnType<typeof buildAccaToTargetOdds>,
+    mode: 'qualified' | 'research' = 'qualified'
+  ) => {
+    setSelectedLegs(guardLegs(built.legs));
+    if (built.reached) {
+      setBoostState('idle');
+      return;
+    }
+    if (mode === 'research') {
+      setBoostState(built.poolExhausted ? 'research-exhausted' : 'exhausted');
+      return;
+    }
+    setBoostState(built.poolExhausted ? 'exhausted' : 'idle');
   };
 
   const handleChangeStrategy = (nextStrategy: AccaStrategy) => {
     setStrategy(nextStrategy);
+    setMarketTier(null);
     setSlipOrigin('slate');
     if (viewSlate && viewSlate.fixtures.length > 0) {
       const locked = selectedLegs.filter((l) => l.locked);
-      const rebuilt = guardLegs(
-        completeAccaToTargetOdds(
+      applyBuild(
+        buildAccaToTargetOdds(
           viewSlate.fixtures,
           locked,
           minOdds,
           nextStrategy,
-          maxLegs
+          OPEN_ENDED_LEGS
         )
       );
-      setSelectedLegs(rebuilt);
     } else {
+      setBoostState('idle');
       fetchSlateForDate(selectedDate, nextStrategy, minOdds, maxLegs, false);
     }
   };
 
   const handleChangeMinOdds = (nextMinOdds: number) => {
     setMinOdds(nextMinOdds);
+    setMarketTier(null);
     setSlipOrigin('slate');
     if (viewSlate && viewSlate.fixtures.length > 0) {
-      const updated = guardLegs(
-        completeAccaToTargetOdds(
+      applyBuild(
+        buildAccaToTargetOdds(
           viewSlate.fixtures,
           selectedLegs,
           nextMinOdds,
           strategy,
-          maxLegs
+          OPEN_ENDED_LEGS
         )
       );
-      setSelectedLegs(updated);
-    }
-  };
-
-  const handleChangeMaxLegs = (nextMaxLegs: number) => {
-    const cappedMaxLegs = Math.min(nextMaxLegs, MAX_RECOMMENDED_LEGS);
-    setMaxLegs(cappedMaxLegs);
-    setSlipOrigin('slate');
-    if (viewSlate && viewSlate.fixtures.length > 0) {
-      const updated = guardLegs(
-        completeAccaToTargetOdds(
-          viewSlate.fixtures,
-          selectedLegs,
-          minOdds,
-          strategy,
-          cappedMaxLegs
-        )
-      );
-      setSelectedLegs(updated);
     }
   };
 
   const handleApplyShape = (shape: TicketShape) => {
-    const cappedMaxLegs = Math.min(shape.maxLegs, MAX_RECOMMENDED_LEGS);
+    const nextMarketTier = shape.marketTier ?? null;
     setStrategy(shape.strategy);
     setMinOdds(shape.targetOdds);
-    setMaxLegs(cappedMaxLegs);
+    // Model shapes are open-ended; only a fixed market-priced portfolio
+    // carries its own leg budget.
+    if (shape.maxLegs !== undefined) {
+      setMaxLegs(Math.min(shape.maxLegs, MAX_RECOMMENDED_LEGS));
+    }
+    setMarketTier(nextMarketTier);
     setSlipOrigin('slate');
 
+    if (nextMarketTier) {
+      // Market-priced tiers come from the server's shared portfolio builder.
+      setBoostState('idle');
+      fetchSlateForDate(
+        selectedDate,
+        shape.strategy,
+        shape.targetOdds,
+        shape.maxLegs ?? maxLegs,
+        false,
+        false,
+        nextMarketTier
+      );
+      return;
+    }
     if (!viewSlate) return;
     const locked = selectedLegs.filter((leg) => leg.locked);
-    setSelectedLegs(
-      guardLegs(
-        completeAccaToTargetOdds(
-          viewSlate.fixtures,
-          locked,
-          shape.targetOdds,
-          shape.strategy,
-          cappedMaxLegs
-        )
+    applyBuild(
+      buildAccaToTargetOdds(
+        viewSlate.fixtures,
+        locked,
+        shape.targetOdds,
+        shape.strategy,
+        OPEN_ENDED_LEGS
       )
     );
   };
@@ -788,9 +940,6 @@ export default function App() {
       const existing = prev.find((l) => l.fixtureId === fixture.id);
       if (existing && existing.marketId === market.id) {
         return prev.filter((l) => l.fixtureId !== fixture.id);
-      }
-      if (!existing && prev.length >= Math.min(maxLegs, MAX_RECOMMENDED_LEGS)) {
-        return prev;
       }
 
       const nextLeg: AccaLeg = {
@@ -817,16 +966,21 @@ export default function App() {
       }
       return [...prev, nextLeg];
     });
+    // A manual pick changes the ticket, so a previous "pool exhausted" note
+    // may no longer describe it.
+    setBoostState('idle');
   };
 
   const handleRemoveLeg = (fixtureId: string) => {
     setSelectedLegs((prev) => prev.filter((l) => l.fixtureId !== fixtureId));
+    setBoostState('idle');
   };
 
   /** Empties the ticket without touching the saved-slip archive. */
   const handleClearLegs = () => {
     setSelectedLegs([]);
     setSlipOrigin('slate');
+    setBoostState('idle');
   };
 
   const handleToggleLock = (fixtureId: string) => {
@@ -839,21 +993,52 @@ export default function App() {
 
   const handleAutoCompleteToTarget = () => {
     if (!viewSlate) return;
+    if (marketTier) {
+      resetMarketTierSelection();
+      return;
+    }
     setSlipOrigin('slate');
-    setSelectedLegs((prev) =>
-      guardLegs(
-        completeAccaToTargetOdds(
-          viewSlate.fixtures,
-          prev,
-          minOdds,
-          strategy,
-          maxLegs
-        )
+    applyBuild(
+      buildAccaToTargetOdds(
+        viewSlate.fixtures,
+        selectedLegs,
+        minOdds,
+        strategy,
+        OPEN_ENDED_LEGS
       )
     );
   };
 
+  /**
+   * Explicit research override: once the qualified pool is exhausted, admit
+   * assessed markets that failed the framework gate to reach the target. The
+   * ticket labels every such leg as research, never as a recommendation.
+   */
+  const handleResearchBoost = () => {
+    if (!viewSlate) return;
+    if (marketTier) {
+      resetMarketTierSelection();
+      return;
+    }
+    setSlipOrigin('slate');
+    applyBuild(
+      buildAccaToTargetOdds(
+        viewSlate.fixtures,
+        selectedLegs,
+        minOdds,
+        strategy,
+        OPEN_ENDED_LEGS,
+        { allowUnqualified: true }
+      ),
+      'research'
+    );
+  };
+
   const handleRebuildUnlocked = () => {
+    if (marketTier) {
+      resetMarketTierSelection();
+      return;
+    }
     if (!viewSlate) return;
     setSlipOrigin('slate');
     const locked = selectedLegs.filter((l) => l.locked);
@@ -867,15 +1052,13 @@ export default function App() {
       ...viewSlate.fixtures.filter((f) => unlockedIds.has(f.id)),
     ];
 
-    setSelectedLegs(
-      guardLegs(
-        completeAccaToTargetOdds(
-          rotatedFixtures,
-          locked,
-          minOdds,
-          strategy,
-          maxLegs
-        )
+    applyBuild(
+      buildAccaToTargetOdds(
+        rotatedFixtures,
+        locked,
+        minOdds,
+        strategy,
+        OPEN_ENDED_LEGS
       )
     );
   };
@@ -883,35 +1066,29 @@ export default function App() {
   const handleResetRecommended = () => {
     if (!viewSlate) return;
     setSlipOrigin('slate');
+    if (marketTier) {
+      resetMarketTierSelection();
+      return;
+    }
     const recommended = buildLegsFromRefs(
       viewSlate.fixtures,
       viewSlate.recommendedLegIds
     );
-    setSelectedLegs(
-      guardLegs(
-        completeAccaToTargetOdds(
-          viewSlate.fixtures,
-          recommended,
-          minOdds,
-          strategy,
-          maxLegs
-        )
+    applyBuild(
+      buildAccaToTargetOdds(
+        viewSlate.fixtures,
+        recommended,
+        minOdds,
+        strategy,
+        OPEN_ENDED_LEGS
       )
     );
-  };
-
-  /**
-   * Manual escape hatch: a user can click past the cap, but the slip offers a
-   * single action that returns to the structurally sound shape.
-   */
-  const handleTrimToRecommended = () => {
-    setSlipOrigin('slate');
-    setSelectedLegs((prev) => guardLegs(prev));
   };
 
   /** Pick Selection's audited shortlist enters the same slip as slate picks. */
   const handleApplyPickGuideLegs = (legs: AccaLeg[]) => {
     if (legs.length === 0) return;
+    setMarketTier(null);
     setSlipOrigin('slate');
     setSelectedLegs(guardLegs(legs));
     navigate('acca');
@@ -929,6 +1106,7 @@ export default function App() {
         legs.map((leg) => ({ fixtureId: leg.fixtureId, marketId: leg.marketId }))
       );
       if (built.length === 0) return;
+      setMarketTier(null);
       setSlipOrigin('ai-desk');
       setSelectedLegs((prev) => mergeResearchLegs(prev, built));
       navigate('slate');
@@ -946,6 +1124,7 @@ export default function App() {
   const handleAddPositiveReadPicks = useCallback((picks: PositiveReadPick[]): number => {
     const eligible = eligiblePositiveReadPicks(picks);
     if (eligible.length === 0) return 0;
+    setMarketTier(null);
     setSlipOrigin('positive-reads');
     setSelectedLegs((prev) => mergePositiveReadPicks(prev, eligible));
     return eligible.length;
@@ -1001,6 +1180,7 @@ export default function App() {
       stake: ticketStake,
       totalOdds,
       legs: selectedLegs,
+      ...(marketTier ? { marketTier } : {}),
     };
 
     // Same selections, matchday and stake: the bet is already archived, so
@@ -1017,6 +1197,24 @@ export default function App() {
     setSlipOrigin(originFromTicketName(ticket.name) ?? 'slate');
     setStake(ticket.stake);
     setSelectedLegs(ticket.legs);
+    setBoostState('idle');
+
+    // Restore the saved slip's disclosure mode so a market-priced ticket keeps
+    // its honest margin verdict after reload, and a legacy slip is not
+    // mislabeled as a tier pick while market mode happens to be selected.
+    const ticketMarketTier = isMarketTicketTierId(ticket.marketTier)
+      ? ticket.marketTier
+      : null;
+    const ticketShape = ticketMarketTier
+      ? TICKET_SHAPES.find((shape) => shape.marketTier === ticketMarketTier) ??
+        null
+      : null;
+    setMarketTier(ticketMarketTier);
+    if (ticketShape) {
+      setStrategy(ticketShape.strategy);
+      setMinOdds(ticketShape.targetOdds);
+      if (ticketShape.maxLegs !== undefined) setMaxLegs(ticketShape.maxLegs);
+    }
 
     const targetDate = ticketDateIso(ticket);
     // A slip with no readable date has no matchday to move the board to, so
@@ -1031,7 +1229,15 @@ export default function App() {
       // slate's own picks and saving cannot stamp today's date on them.
       pendingLoadedTicketRef.current = ticket;
       if (selectedDate !== targetDate) setSelectedDate(targetDate);
-      fetchSlateForDate(targetDate, strategy, minOdds, maxLegs, false);
+      fetchSlateForDate(
+        targetDate,
+        ticketShape?.strategy ?? strategy,
+        ticketShape?.targetOdds ?? minOdds,
+        ticketShape?.maxLegs ?? maxLegs,
+        false,
+        false,
+        ticketMarketTier
+      );
     }
 
     navigate('slate');
@@ -1178,10 +1384,12 @@ export default function App() {
    * was actually built from.
    */
   const handleLoadMatchDetails = useCallback(
-    async (dateIso: string, fixtureIds: string[]): Promise<Fixture[]> => {
-      if (!dateIso || fixtureIds.length === 0) return [];
+    async (dateIso: string, fixtureIds: string[]): Promise<MatchDetailResponse> => {
+      if (!dateIso || fixtureIds.length === 0) {
+        return { dateIso, capturedAt: null, fixtures: [], packages: [] };
+      }
 
-      const data = await apiFetch<{ fixtures: Fixture[] }>(
+      const data = await apiFetch<MatchDetailResponse>(
         '/api/fixtures/detail',
         {
           method: 'POST',
@@ -1190,7 +1398,12 @@ export default function App() {
         }
       );
 
-      return Array.isArray(data?.fixtures) ? data.fixtures : [];
+      return {
+        dateIso: data?.dateIso ?? dateIso,
+        capturedAt: data?.capturedAt ?? null,
+        fixtures: Array.isArray(data?.fixtures) ? data.fixtures : [],
+        packages: Array.isArray(data?.packages) ? data.packages : [],
+      };
     },
     []
   );
@@ -1249,7 +1462,9 @@ export default function App() {
 
   // Derived from current state, never from the last server payload, so the
   // Curated Acca heading always matches the strategy actually applied to the legs.
-  const strategyCopy = describeStrategy(strategy, minOdds);
+  const strategyCopy = marketTier
+    ? describeMarketTicketTier(marketTier)
+    : describeStrategy(strategy, minOdds);
 
   // Outer page gutters are centralized in src/index.css (`--page-gutter*`,
   // `--page-menu-width*` and `--page-menu-gap*`). Tune them there to resize
@@ -1265,23 +1480,34 @@ export default function App() {
     activeTab === 'roi-research' ||
     activeTab === 'saved';
 
-  // Board, shortlist and ticket are separate Slate pages. Unknown legacy
-  // section anchors keep the board; the ticket shares the same App-owned legs.
-  const slateSections = [
-    { id: 'board', label: 'Board' },
-    { id: 'pick-shortlist', label: 'Pick Shortlist' },
-    { id: 'accumulator-ticket', label: 'Accumulator Ticket' },
-  ] as const;
-  const slateSection: (typeof slateSections)[number]['id'] =
-    activeSection === 'pick-shortlist'
-      ? 'pick-shortlist'
-      : activeSection === 'accumulator-ticket'
-        ? 'accumulator-ticket'
-        : 'board';
+  // The desk has three working pages plus the ticket. Legacy section links
+  // (board, pick-shortlist) keep landing on the page that replaced them.
+  const slateSection: SlateDeskSection =
+    activeSection === 'accumulator-ticket'
+      ? 'accumulator-ticket'
+      : activeSection === 'picks' || activeSection === 'pick-shortlist'
+        ? 'picks'
+        : activeSection === 'fixtures' || activeSection === 'board'
+          ? 'fixtures'
+          : 'dashboard';
   const showGlobalSlateState = !viewSlate && (isLoading || Boolean(errorMessage));
   const blockSlateDependentTab = showGlobalSlateState && !slateIndependentTab;
 
   return (
+    <OddsFormatProvider>
+    <MatchDetailProvider
+      onLoadMatchDetails={handleLoadMatchDetails}
+      fallbackDateIso={selectedDate}
+      selectedLegs={selectedLegs}
+      onToggleMarket={handleToggleMarket}
+      onOpenTicket={() => {
+        navigate('slate');
+        selectSection('accumulator-ticket');
+      }}
+      canTicketFixture={(fixture) =>
+        viewSlate?.fixtures.some((entry) => entry.id === fixture.id) ?? false
+      }
+    >
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <a href="#main-content" className="skip-link">
         Skip to main content
@@ -1289,7 +1515,17 @@ export default function App() {
       <TopBar
         activeTab={activeTab}
         onSelectTab={navigate}
-        onRefresh={() => fetchSlateForDate(selectedDate, strategy, minOdds, maxLegs, true)}
+        onRefresh={() =>
+          fetchSlateForDate(
+            selectedDate,
+            strategy,
+            minOdds,
+            maxLegs,
+            true,
+            false,
+            marketTier
+          )
+        }
         isLoading={isLoading}
         onToggleMenu={() => setMenuOpen((open) => !open)}
         isMenuOpen={menuOpen}
@@ -1305,21 +1541,26 @@ export default function App() {
 
       {/* Universal Matchday Date Bar across all views */}
       <div className="sticky top-16 z-30 bg-white border-b border-slate-200 sm:ml-[var(--page-menu-width)] lg:ml-[var(--page-menu-width-lg)]">
-        <div className="page-inset-guest py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-            <span className="font-semibold text-slate-900">
-              Matchday Schedule
+        <div className="page-inset-guest py-2.5 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-2 overflow-hidden text-sm text-slate-600">
+            <span className="shrink-0 font-semibold text-slate-900">
+              Matchday
             </span>
-            <span aria-hidden="true" className="text-slate-300">
+            <span aria-hidden="true" className="shrink-0 text-slate-300">
               ·
             </span>
-            <span className="font-mono text-slate-700 tabular-nums">
+            <span className="truncate font-mono text-slate-700 tabular-nums">
               {viewSlate?.displayDate || selectedDate}
             </span>
-            <span aria-hidden="true" className="text-slate-300">
+            <span
+              aria-hidden="true"
+              className="hidden shrink-0 text-slate-300 lg:inline"
+            >
               ·
             </span>
-            <span>{viewSlate?.timezoneLabel || 'CAT (GMT+2) Kickoff Times'}</span>
+            <span className="hidden truncate lg:inline">
+              {viewSlate?.timezoneLabel || 'CAT (GMT+2) Kickoff Times'}
+            </span>
           </div>
 
           <DateNavigator
@@ -1352,7 +1593,15 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() =>
-                      fetchSlateForDate(selectedDate, strategy, minOdds, maxLegs, true)
+                      fetchSlateForDate(
+                        selectedDate,
+                        strategy,
+                        minOdds,
+                        maxLegs,
+                        true,
+                        false,
+                        marketTier
+                      )
                     }
                     className="whitespace-nowrap font-semibold underline cursor-pointer"
                   >
@@ -1401,7 +1650,15 @@ export default function App() {
                   </>
                 }
                 onRetry={() =>
-                  fetchSlateForDate(selectedDate, strategy, minOdds, maxLegs, true)
+                  fetchSlateForDate(
+                    selectedDate,
+                    strategy,
+                    minOdds,
+                    maxLegs,
+                    true,
+                    false,
+                    marketTier
+                  )
                 }
                 retryLabel="Retry Loading Slate"
               />
@@ -1419,7 +1676,17 @@ export default function App() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => fetchSlateForDate(selectedDate, strategy, minOdds, maxLegs, true)}
+                    onClick={() =>
+                      fetchSlateForDate(
+                        selectedDate,
+                        strategy,
+                        minOdds,
+                        maxLegs,
+                        true,
+                        false,
+                        marketTier
+                      )
+                    }
                     className="font-semibold underline whitespace-nowrap cursor-pointer"
                   >
                     Retry
@@ -1495,52 +1762,28 @@ export default function App() {
         ) : viewSlate ? (
           <>
             {activeTab === 'slate' && (
-              <div className="space-y-6">
-                <TabNav
-                  items={slateSections}
-                  activeId={slateSection}
-                  onSelect={selectSection}
-                  label="Slate pages"
-                />
-                {slateSection === 'pick-shortlist' ? (
-                  <PickGuideView
-                    fixtures={viewSlate.fixtures}
-                    strategy={strategy}
-                    slateGuard={viewSlate.ticketGuard}
-                    onGoToSlate={() => selectSection('board')}
-                    onApplyLegs={handleApplyPickGuideLegs}
-                  />
-                ) : slateSection === 'accumulator-ticket' ? (
-                  <section
-                    aria-label="Accumulator ticket page"
-                    className="mx-auto w-full max-w-4xl"
-                  >
-                    <AccaTicketSlip
-                      legs={selectedLegs}
-                      fixtures={viewSlate.fixtures}
-                      minOdds={minOdds}
-                      maxLegs={maxLegs}
-                      strategy={strategy}
-                      displayDate={viewSlate.displayDate}
-                      framework={viewSlate.framework}
-                      stake={stake}
-                      onChangeStake={setStake}
-                      onChangeStrategy={handleChangeStrategy}
-                      onChangeMinOdds={handleChangeMinOdds}
-                      onChangeMaxLegs={handleChangeMaxLegs}
-                      onApplyShape={handleApplyShape}
-                      onRemoveLeg={handleRemoveLeg}
-                      onToggleLock={handleToggleLock}
-                      onAutoCompleteToTarget={handleAutoCompleteToTarget}
-                      onRebuildUnlocked={handleRebuildUnlocked}
-                      onResetRecommended={handleResetRecommended}
-                      onTrimToRecommended={handleTrimToRecommended}
-                      onClearAll={handleClearLegs}
-                      onSaveTicket={handleSaveTicket}
-                      isTicketSaved={isCurrentTicketSaved}
-                    />
-                  </section>
-                ) : (
+              <MatchdayDesk
+                slate={viewSlate}
+                strategy={strategy}
+                filters={filters}
+                onFiltersChange={handleFiltersChange}
+                activeSection={slateSection}
+                onSectionChange={selectSection}
+                slateHeaderProps={{
+                  selectedDate,
+                  todayDate,
+                  dataProvider: viewSlate.dataProvider || 'API-Football Pro',
+                  slateSource: viewSlate.slateSource,
+                  capturedAt: viewSlate.capturedAt,
+                  isFetchingDate: isLoading,
+                  isRecapturing,
+                  onRecapturePrices: handleRecapturePrices,
+                }}
+                selectedLegs={selectedLegs}
+                onToggleMarket={handleToggleMarket}
+                onClearLegs={handleClearLegs}
+                onOpenAnalytics={() => navigate('analytics')}
+                boardView={
                   <section aria-label="Matchday board" className="w-full min-w-0">
                     <FixtureBoard
                       fixtures={viewSlate.fixtures}
@@ -1555,6 +1798,7 @@ export default function App() {
                       selectedLegs={selectedLegs}
                       strategy={strategy}
                       frameworkSlate={viewSlate.framework}
+                      refereeSummaries={viewSlate.refereeSummaries}
                       onToggleMarket={handleToggleMarket}
                       deepAnalyses={deepAnalyses}
                       analyzingIds={analyzingIds}
@@ -1568,8 +1812,43 @@ export default function App() {
                       }
                     />
                   </section>
-                )}
-              </div>
+                }
+                shortlistView={
+                  <PickGuideView
+                    fixtures={viewSlate.fixtures}
+                    strategy={strategy}
+                    slateGuard={viewSlate.ticketGuard}
+                    onGoToSlate={() => selectSection('dashboard')}
+                    onApplyLegs={handleApplyPickGuideLegs}
+                  />
+                }
+                ticketView={
+                  <AccaTicketSlip
+                    legs={selectedLegs}
+                    fixtures={viewSlate.fixtures}
+                    minOdds={minOdds}
+                    strategy={strategy}
+                    marketTier={marketTier}
+                    displayDate={viewSlate.displayDate}
+                    framework={viewSlate.framework}
+                    stake={stake}
+                    onChangeStake={setStake}
+                    onChangeStrategy={handleChangeStrategy}
+                    onChangeMinOdds={handleChangeMinOdds}
+                    onApplyShape={handleApplyShape}
+                    onRemoveLeg={handleRemoveLeg}
+                    onToggleLock={handleToggleLock}
+                    onAutoCompleteToTarget={handleAutoCompleteToTarget}
+                    onRebuildUnlocked={handleRebuildUnlocked}
+                    onResetRecommended={handleResetRecommended}
+                    onClearAll={handleClearLegs}
+                    onSaveTicket={handleSaveTicket}
+                    isTicketSaved={isCurrentTicketSaved}
+                    boostState={boostState}
+                    onResearchBoost={handleResearchBoost}
+                  />
+                }
+              />
             )}
 
             {activeTab === 'acca' && (
@@ -1581,6 +1860,7 @@ export default function App() {
                 legs={selectedLegs}
                 fixtures={viewSlate.fixtures}
                 framework={viewSlate.framework}
+                marketTier={marketTier}
                 minOdds={minOdds}
                 stake={stake}
                 onGoToSlate={() => navigate('slate')}
@@ -1610,5 +1890,7 @@ export default function App() {
         </div>
       </footer>
     </div>
+    </MatchDetailProvider>
+    </OddsFormatProvider>
   );
 }

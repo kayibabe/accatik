@@ -10,6 +10,7 @@ import {
   getFixtureMatchResultSummary,
   getFixtureResultLabel,
   marketSettlementMetrics,
+  tallySettlements,
 } from './accaMath.ts';
 import { makeFixture, makeLeg, makeMarket } from './testFactories.ts';
 import type { MarketOption } from '../types/fixtures.ts';
@@ -427,6 +428,29 @@ test('finished score labels are past tense and never repeat the score', () => {
     ),
     '2H'
   );
+});
+
+test('settlement tally counts wins, losses, voids and open picks', () => {
+  assert.deepEqual(
+    tallySettlements([
+      'Win',
+      'Half Win',
+      'Lost',
+      'Half Loss',
+      'Void',
+      'Live',
+      'Pending',
+    ]),
+    { won: 2, lost: 2, voided: 1, live: 1, pending: 1, decided: 5 }
+  );
+  assert.deepEqual(tallySettlements([]), {
+    won: 0,
+    lost: 0,
+    voided: 0,
+    live: 0,
+    pending: 0,
+    decided: 0,
+  });
 });
 
 test('match result summary is human readable', () => {

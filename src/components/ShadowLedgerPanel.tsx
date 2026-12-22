@@ -5,29 +5,35 @@ import type { LedgerBreakdownRow, LedgerSummary } from '../types/ledger.ts';
 import { apiFetch } from '../utils/api.ts';
 import {
   fmtCount,
-  fmtOdds,
   fmtPercent,
   fmtSignedPercent,
 } from '../utils/format.ts';
+import { formatOddsValue } from '../utils/oddsFormat.ts';
 import {
+  SORT_ASC,
   SORT_DESC,
-  makeSortHandler,
   sortRows,
   type SortAccessors,
   type SortState,
 } from '../utils/tableSort.ts';
 import { pnlTone } from '../utils/uiTone.ts';
-import { shadowLedgerNote } from '../utils/researchCopy.ts';
+import { simulatedLedgerNote } from '../utils/researchCopy.ts';
 import {
   selectShadowRoiShortlist,
   SHADOW_ROI_SHORTLIST,
 } from '../utils/shadowRoiFilter.ts';
-import { DataTable, type DataTableColumn } from './ui/DataTable.tsx';
 import { DataStatus } from './ui/DataStatus.tsx';
 import { InfoHint } from './ui/DataCard.tsx';
+import { OddsFormatToggle, useOddsFormat } from './ui/OddsFormat.tsx';
+import {
+  RecordField,
+  RecordList,
+  RecordRow,
+  RecordSortControl,
+  type RecordSortChoice,
+} from './ui/RecordList.tsx';
 import { EmptyState } from './ui/States.tsx';
 import { recordLabel } from './performance/format.ts';
-import { SortHeaderButton, SortStatus } from './performance/SortHeaderButton.tsx';
 
 const SHORTLIST_RULE =
   `ROI ≥ ${SHADOW_ROI_SHORTLIST.minRoiPct}% · ` +
@@ -69,6 +75,17 @@ const VARIANT_ACCESSORS: SortAccessors<LedgerBreakdownRow> = {
   avgOdds: (row) => row.avgOdds,
 };
 
+const VARIANT_SORT_CHOICES: ReadonlyArray<RecordSortChoice> = [
+  { key: 'roi', label: 'ROI', defaultDirection: SORT_DESC },
+  { key: 'label', label: 'Variant', defaultDirection: SORT_ASC },
+  { key: 'tickets', label: 'Tickets', defaultDirection: SORT_DESC },
+  { key: 'record', label: 'Record (W-L-V)', defaultDirection: SORT_DESC },
+  { key: 'hitRate', label: 'Hit rate', defaultDirection: SORT_DESC },
+  { key: 'breakEven', label: 'Break-even', defaultDirection: SORT_DESC },
+  { key: 'avgClv', label: 'Avg CLV', defaultDirection: SORT_DESC },
+  { key: 'avgOdds', label: 'Avg odds', defaultDirection: SORT_DESC },
+];
+
 /**
  * Server-side record of the engine's own tickets.
  *
@@ -77,6 +94,7 @@ const VARIANT_ACCESSORS: SortAccessors<LedgerBreakdownRow> = {
  * cannot be cherry-picked after the fact.
  */
 export function ShadowLedgerPanel() {
+  const format = useOddsFormat();
   const [summary, setSummary] = useState<LedgerSummary | null>(null);
   const [selectedDateIso, setSelectedDateIso] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -87,7 +105,6 @@ export function ShadowLedgerPanel() {
     key: 'roi',
     direction: SORT_DESC,
   });
-  const handleVariantSort = makeSortHandler(setVariantSort, SORT_DESC);
   const shortlistedVariants = useMemo(
     () => (summary ? selectShadowRoiShortlist(summary.byVariant) : []),
     [summary]
@@ -99,141 +116,6 @@ export function ShadowLedgerPanel() {
     variantSort,
     VARIANT_ACCESSORS
   );
-
-  const columns: DataTableColumn<LedgerBreakdownRow>[] = [
-    {
-      key: 'label',
-      header: (
-        <SortHeaderButton
-          label="Variant"
-          columnKey="label"
-          sort={variantSort}
-          onSort={handleVariantSort}
-        />
-      ),
-      cell: (row) => <span className="font-medium text-slate-800">{row.label}</span>,
-      priority: 'primary',
-    },
-    {
-      key: 'tickets',
-      header: (
-        <SortHeaderButton
-          label="Tickets"
-          columnKey="tickets"
-          sort={variantSort}
-          onSort={handleVariantSort}
-          align="right"
-        />
-      ),
-      cell: (row) => fmtCount(row.tickets),
-      align: 'right',
-      priority: 'secondary',
-    },
-    {
-      key: 'record',
-      header: (
-        <SortHeaderButton
-          label="W-L-V"
-          columnKey="record"
-          sort={variantSort}
-          onSort={handleVariantSort}
-          align="right"
-        />
-      ),
-      cell: (row) => recordLabel(row.won, row.lost, row.voided),
-      align: 'right',
-      priority: 'tertiary',
-    },
-    {
-      key: 'hitRate',
-      header: (
-        <SortHeaderButton
-          label="Hit"
-          columnKey="hitRate"
-          sort={variantSort}
-          onSort={handleVariantSort}
-          align="right"
-        />
-      ),
-      cell: (row) => (
-        <span className="font-semibold text-slate-800">{fmtPercent(row.hitRate)}</span>
-      ),
-      align: 'right',
-      priority: 'primary',
-    },
-    {
-      key: 'breakEven',
-      header: (
-        <SortHeaderButton
-          label="Break-even"
-          columnKey="breakEven"
-          sort={variantSort}
-          onSort={handleVariantSort}
-          align="right"
-        />
-      ),
-      cell: (row) => fmtPercent(row.breakEvenHitRate),
-      align: 'right',
-      priority: 'tertiary',
-    },
-    {
-      key: 'roi',
-      header: (
-        <SortHeaderButton
-          label="ROI"
-          columnKey="roi"
-          sort={variantSort}
-          onSort={handleVariantSort}
-          align="right"
-        />
-      ),
-      cell: (row) => (
-        <span
-          className={`font-semibold ${
-            row.roi === null ? 'text-slate-600' : pnlTone(row.roi)
-          }`}
-        >
-          {fmtSignedPercent(row.roi)}
-        </span>
-      ),
-      align: 'right',
-      priority: 'primary',
-    },
-    {
-      key: 'avgClv',
-      header: (
-        <SortHeaderButton
-          label="Avg CLV"
-          columnKey="avgClv"
-          sort={variantSort}
-          onSort={handleVariantSort}
-          align="right"
-        />
-      ),
-      cell: (row) => (
-        <span className={row.avgClv === null ? 'text-slate-600' : pnlTone(row.avgClv)}>
-          {fmtSignedPercent(row.avgClv)}
-        </span>
-      ),
-      align: 'right',
-      priority: 'secondary',
-    },
-    {
-      key: 'avgOdds',
-      header: (
-        <SortHeaderButton
-          label="Avg odds"
-          columnKey="avgOdds"
-          sort={variantSort}
-          onSort={handleVariantSort}
-          align="right"
-        />
-      ),
-      cell: (row) => fmtOdds(row.avgOdds > 0 ? row.avgOdds : null),
-      align: 'right',
-      priority: 'tertiary',
-    },
-  ];
 
   const load = useCallback(async () => {
     const requestId = ++requestIdRef.current;
@@ -249,7 +131,7 @@ export function ShadowLedgerPanel() {
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
       setError(
-        err instanceof Error ? err.message : 'Could not load the shadow ledger.'
+        err instanceof Error ? err.message : 'Could not load the simulated ledger.'
       );
     } finally {
       if (requestId === requestIdRef.current) setIsLoading(false);
@@ -262,36 +144,48 @@ export function ShadowLedgerPanel() {
     void load();
   }, [load]);
 
+  const dateRange =
+    summary && summary.availableDates.length > 0
+      ? `${summary.availableDates[summary.availableDates.length - 1]} – ${
+          summary.availableDates[0]
+        }`
+      : null;
+
   return (
     <section
-      aria-label="Shadow ticket ledger"
+      aria-label="Simulated ticket ledger"
       className="rounded-xl border border-slate-200 bg-white overflow-hidden"
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
         <div>
-          <h2 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-slate-500">
+          <h2 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-wide text-slate-600">
             <BarChart3 className="h-4 w-4" aria-hidden="true" />
-            Shadow Ticket Ledger
+            Simulated ticket ledger
           </h2>
-          <p className="mt-0.5 max-w-2xl text-sm text-slate-500">
-            Every ticket the engine would have built. {shadowLedgerNote()} Only
-            prices captured before kickoff are used; tickets the EV gate would
-            not recommend stay in the ledger so the gate itself can be graded.
+          <p className="mt-0.5 max-w-2xl text-sm text-slate-600">
+            Every ticket the model would have built, recorded as a simulated
+            tracked pick. {simulatedLedgerNote()} Only prices recorded before
+            kickoff are used; tickets the value gate would not recommend stay
+            in the ledger so the gate itself can be graded. This is a research
+            record, not betting advice.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={isLoading}
-          aria-label="Refresh Ledger"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          <span>{isLoading ? 'Refreshing…' : 'Refresh Ledger'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <OddsFormatToggle />
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={isLoading}
+            aria-label="Refresh ledger"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-60 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{isLoading ? 'Refreshing…' : 'Refresh ledger'}</span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -316,7 +210,7 @@ export function ShadowLedgerPanel() {
             <DatePickerControl
               value={selectedDateIso}
               onChange={setSelectedDateIso}
-              label="Ledger matchday"
+              label="Simulated ledger matchday"
               variant="field"
               size="sm"
               allowEmpty
@@ -330,10 +224,14 @@ export function ShadowLedgerPanel() {
           >
             All days
           </button>
-          <span className="text-xs text-slate-500 font-mono tabular-nums">
+          <span className="text-xs text-slate-600 font-mono tabular-nums">
             {selectedDateIso
               ? `Scoped to ${selectedDateIso}`
-              : `Inception to date${summary ? ` · ${fmtCount(summary.availableDates.length)} days recorded` : ''}`}
+              : `Inception to date${
+                  summary
+                    ? ` · ${fmtCount(summary.availableDates.length)} days recorded`
+                    : ''
+                }${dateRange ? ` · ${dateRange}` : ''}`}
           </span>
         </div>
         {summary && summary.availableDates.length > 0 && (
@@ -369,7 +267,7 @@ export function ShadowLedgerPanel() {
       ) : selectedDateIso && summary.tickets === 0 ? (
         <EmptyState
           className="!border-0"
-          title={`No shadow tickets for ${selectedDateIso}`}
+          title={`No tracked picks for ${selectedDateIso}`}
           description="Pick another matchday or return to the inception-to-date scorecard."
           action={
             <button
@@ -384,8 +282,8 @@ export function ShadowLedgerPanel() {
       ) : summary.tickets === 0 ? (
         <EmptyState
           className="!border-0"
-          title="No shadow tickets recorded yet"
-          description="Open a matchday with scheduled fixtures. The server will start recording every strategy and leg budget automatically."
+          title="No tracked picks recorded yet"
+          description="Open a matchday with scheduled fixtures. Every strategy and leg budget is recorded automatically."
         />
       ) : (
         <>
@@ -414,7 +312,10 @@ export function ShadowLedgerPanel() {
           </div>
 
           <div className="px-4 py-3">
-            <DataStatus source="Settled archive" />
+            <DataStatus
+              source="Settled simulated ledger"
+              capturedAt={summary.updatedAt}
+            />
           </div>
 
           <div className="px-3 pb-3">
@@ -422,7 +323,11 @@ export function ShadowLedgerPanel() {
               <SummaryItem
                 label="Record"
                 value={recordLabel(summary.won, summary.lost, summary.voided)}
-                detail={`${fmtCount(summary.tickets)} tickets · ${fmtCount(summary.live + summary.pending)} open`}
+                detail={`${fmtCount(summary.tickets)} tickets · ${fmtCount(
+                  summary.decided
+                )} decided · ${fmtCount(
+                  summary.live + summary.pending
+                )} open (${fmtCount(summary.pending)} pending)`}
               />
               <SummaryItem
                 label="Hit rate"
@@ -432,19 +337,30 @@ export function ShadowLedgerPanel() {
               <SummaryItem
                 label="Break-even"
                 value={fmtPercent(summary.breakEvenHitRate)}
-                detail={`Needed at ${fmtOdds(summary.avgOdds)} avg odds`}
+                detail={`Needed at ${formatOddsValue(
+                  summary.avgOdds > 0 ? summary.avgOdds : null,
+                  format
+                )} avg odds`}
+              />
+              <SummaryItem
+                label="Avg odds"
+                value={formatOddsValue(
+                  summary.avgOdds > 0 ? summary.avgOdds : null,
+                  format
+                )}
+                detail="Stake-weighted average odds of decided tickets"
               />
               <SummaryItem
                 label="ROI"
                 value={fmtSignedPercent(summary.roi)}
-                detail="Flat stake · void excluded"
+                detail="Flat 1u stake · voids excluded"
                 tone={summary.roi === null ? 'text-slate-600' : pnlTone(summary.roi)}
                 infoKey="roi"
               />
               <SummaryItem
                 label="Avg CLV"
                 value={fmtSignedPercent(summary.avgClv)}
-                detail="Placed price vs closing"
+                detail="Recorded price vs closing"
                 tone={summary.avgClv === null ? 'text-slate-600' : pnlTone(summary.avgClv)}
                 infoKey="clv"
               />
@@ -452,75 +368,114 @@ export function ShadowLedgerPanel() {
           </div>
 
           <div className="space-y-2 border-t border-slate-200 px-3 py-3">
-            <SortStatus sort={variantSort} label="variant table" />
-            <DataTable
-              columns={columns}
-              rows={sortedVariants}
-              rowKey={(row) => row.key}
-              caption="Shadow ledger performance by variant"
-              minWidth="min-w-[720px]"
-              compact
-              details={(row) => (
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-                  <div>
-                    <dt className="text-slate-600">Tickets</dt>
-                    <dd className="font-mono text-slate-700">{fmtCount(row.tickets)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-600">Record (W-L-V)</dt>
-                    <dd className="font-mono text-slate-700">
-                      {recordLabel(row.won, row.lost, row.voided)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-600">Hit rate</dt>
-                    <dd className="font-mono text-slate-700">{fmtPercent(row.hitRate)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-600">Break-even</dt>
-                    <dd className="font-mono text-slate-700">
-                      {fmtPercent(row.breakEvenHitRate)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-slate-600">Avg odds</dt>
-                    <dd className="font-mono text-slate-700">
-                      {fmtOdds(row.avgOdds > 0 ? row.avgOdds : null)}
-                    </dd>
-                  </div>
-                </dl>
-              )}
-              empty={
-                <div className="px-4 py-8 text-center text-sm text-slate-500">
-                  No variant currently meets {SHORTLIST_RULE}.
-                  {shortlistOnly && (
-                    <button
-                      type="button"
-                      onClick={() => setShortlistOnly(false)}
-                      className="ml-1 font-semibold text-emerald-700 underline cursor-pointer"
-                    >
-                      Show all variants
-                    </button>
-                  )}
-                </div>
-              }
-            />
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <p className="text-xs font-semibold text-slate-700">
+                Performance by strategy variant
+              </p>
+              <RecordSortControl
+                value={variantSort.key ?? 'roi'}
+                direction={variantSort.direction}
+                choices={VARIANT_SORT_CHOICES}
+                onChange={(key, direction) => setVariantSort({ key, direction })}
+              />
+            </div>
+            {sortedVariants.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
+                No variant currently meets {SHORTLIST_RULE}.
+                {shortlistOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setShortlistOnly(false)}
+                    className="ml-1 font-semibold text-emerald-700 underline cursor-pointer"
+                  >
+                    Show all variants
+                  </button>
+                )}
+              </div>
+            ) : (
+              <RecordList ariaLabel="Simulated ledger performance by strategy variant">
+                {sortedVariants.map((row) => (
+                  <RecordRow key={row.key} data-variant-row>
+                    <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                      <p className="min-w-0 break-words font-semibold text-slate-800">
+                        {row.label}
+                      </p>
+                      <span
+                        className={`font-mono text-sm font-semibold tabular-nums ${
+                          row.roi === null ? 'text-slate-600' : pnlTone(row.roi)
+                        }`}
+                      >
+                        {fmtSignedPercent(row.roi)}
+                      </span>
+                    </div>
+                    <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3 xl:grid-cols-6">
+                      <RecordField label="Tickets">
+                        <span className="font-mono text-xs tabular-nums text-slate-700">
+                          {fmtCount(row.tickets)}
+                        </span>
+                      </RecordField>
+                      <RecordField label="Record (W-L-V)">
+                        <span className="font-mono text-xs tabular-nums text-slate-700">
+                          {recordLabel(row.won, row.lost, row.voided)}
+                        </span>
+                      </RecordField>
+                      <RecordField label="Hit rate">
+                        <span className="font-mono text-xs font-semibold tabular-nums text-slate-800">
+                          {fmtPercent(row.hitRate)}
+                        </span>
+                      </RecordField>
+                      <RecordField label="Break-even">
+                        <span className="font-mono text-xs tabular-nums text-slate-700">
+                          {fmtPercent(row.breakEvenHitRate)}
+                        </span>
+                      </RecordField>
+                      <RecordField label="Avg CLV">
+                        <span
+                          className={`font-mono text-xs tabular-nums ${
+                            row.avgClv === null
+                              ? 'text-slate-600'
+                              : pnlTone(row.avgClv)
+                          }`}
+                        >
+                          {fmtSignedPercent(row.avgClv)}
+                        </span>
+                      </RecordField>
+                      <RecordField label="Avg odds">
+                        <span className="font-mono text-xs tabular-nums text-slate-700">
+                          {formatOddsValue(
+                            row.avgOdds > 0 ? row.avgOdds : null,
+                            format
+                          )}
+                        </span>
+                      </RecordField>
+                    </dl>
+                  </RecordRow>
+                ))}
+              </RecordList>
+            )}
           </div>
 
-          <div className="border-t border-amber-100 bg-amber-50/60 px-4 py-2 text-xs leading-relaxed text-amber-800">
-            Research only — these rankings are a monitoring aid, not betting
-            signals.{shortlistOnly ? ' Small samples make the shortlist noisy.' : ''}
+          <div className="border-t border-amber-100 bg-amber-50/60 px-4 py-2 text-xs leading-relaxed text-amber-900">
+            Simulated only — tracked picks use a flat 1u stake at recorded
+            pre-match prices and are never placed with a bookmaker. Research
+            record, not betting advice.{' '}
+            {shortlistOnly ? 'Small samples make the shortlist noisy.' : ''}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs text-slate-600">
             <span>
               {summary.byPriceQuality
-                .map((row) => `${row.label}: ${row.tickets}`)
+                .map((row) => `${row.label}: ${fmtCount(row.tickets)}`)
                 .join(' · ')}
             </span>
             <span className="font-mono tabular-nums">
               {summary.dateIso ? `${summary.dateIso} · ` : 'All days · '}
-              Updated {new Date(summary.updatedAt).toLocaleString('en-GB')}
+              Updated{' '}
+              {new Date(summary.updatedAt).toLocaleString('en-GB', {
+                dateStyle: 'medium',
+                timeStyle: 'short',
+                timeZone: 'Africa/Blantyre',
+              })}
             </span>
           </div>
         </>

@@ -138,3 +138,58 @@ export function AdvancedFilters({
     </div>
   );
 }
+
+interface LeagueChipsProps {
+  competitions: ReadonlyArray<{ name: string; count: number }>;
+  value: readonly string[];
+  onToggle: (name: string) => void;
+  onClear: () => void;
+  className?: string;
+}
+
+/**
+ * Multi-select competition scope, shared by the board and the register.
+ * One control, one state: a league picked on either page survives a switch.
+ */
+export function LeagueChips({
+  competitions,
+  value,
+  onToggle,
+  onClear,
+  className = '',
+}: LeagueChipsProps) {
+  const chipClass = (active: boolean) =>
+    `shrink-0 rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+      active
+        ? 'bg-slate-900 text-white'
+        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+    }`;
+
+  return (
+    <div
+      role="group"
+      aria-label="Filter by competition"
+      className={`flex items-center gap-1.5 overflow-x-auto pb-0.5 ${className}`}
+    >
+      <button
+        type="button"
+        onClick={onClear}
+        aria-pressed={value.length === 0}
+        className={chipClass(value.length === 0)}
+      >
+        All Competitions
+      </button>
+      {competitions.map((competition) => (
+        <button
+          key={competition.name}
+          type="button"
+          onClick={() => onToggle(competition.name)}
+          aria-pressed={value.includes(competition.name)}
+          className={chipClass(value.includes(competition.name))}
+        >
+          {competition.name} ({competition.count})
+        </button>
+      ))}
+    </div>
+  );
+}

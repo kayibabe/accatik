@@ -14,6 +14,12 @@ import {
   settlePendingResults,
 } from './resultSettlement.ts';
 import { readLedger, recordShadowTickets } from './ticketLedger.ts';
+import {
+  buildDecisionRecords,
+  clearDecisionLogCache,
+  readDecisionFile,
+  writeDecisionRecords,
+} from './frameworkDecisionLog.ts';
 
 const HOUR = 1000 * 60 * 60;
 const NOW = Date.UTC(2026, 10, 17, 20, 0);
@@ -54,9 +60,10 @@ interface TempEnv {
   archive: string;
   scans: string;
   ledger: string;
+  decisions: string;
 }
 
-/** Isolates archive, scan and ledger paths so a test never touches real data. */
+/** Isolates archive, scan, ledger and decision paths from real data. */
 async function withTempDirs<T>(
   run: (env: TempEnv) => Promise<T>
 ): Promise<T> {
@@ -65,27 +72,35 @@ async function withTempDirs<T>(
     archive: path.join(root, 'slates'),
     scans: path.join(root, 'o25-scans'),
     ledger: path.join(root, 'ledger'),
+    decisions: path.join(root, 'framework-decisions'),
   };
   const previous = {
     archive: process.env.MATCHSLIP_ARCHIVE_DIR,
     scans: process.env.MATCHSLIP_O25_SCAN_DIR,
     ledger: process.env.MATCHSLIP_LEDGER_DIR,
+    decisions: process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR,
   };
   process.env.MATCHSLIP_ARCHIVE_DIR = env.archive;
   process.env.MATCHSLIP_O25_SCAN_DIR = env.scans;
   process.env.MATCHSLIP_LEDGER_DIR = env.ledger;
+  process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = env.decisions;
   resetSettlementCooldowns();
+  clearDecisionLogCache();
 
   try {
     return await run(env);
   } finally {
     resetSettlementCooldowns();
+    clearDecisionLogCache();
     if (previous.archive === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
     else process.env.MATCHSLIP_ARCHIVE_DIR = previous.archive;
     if (previous.scans === undefined) delete process.env.MATCHSLIP_O25_SCAN_DIR;
     else process.env.MATCHSLIP_O25_SCAN_DIR = previous.scans;
     if (previous.ledger === undefined) delete process.env.MATCHSLIP_LEDGER_DIR;
     else process.env.MATCHSLIP_LEDGER_DIR = previous.ledger;
+    if (previous.decisions === undefined)
+      delete process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;
+    else process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = previous.decisions;
     await fs.rm(root, { recursive: true, force: true });
   }
 }
@@ -157,6 +172,51 @@ test('a live match settles in the archive without replacing frozen prices', asyn
 
     assert.equal(published.length, 1);
     assert.equal(published[0].status, 'Finished');
+  });
+});
+
+test('the sweep writes the final outcome onto the system-pick decision', async () => {
+  await withTempDirs(async () => {
+    await writeArchivedSlate({
+      dateIso: DATE,
+      capturedAt: '2026-11-17T16:00:00.000Z',
+      updatedAt: '2026-11-17T16:00:00.000Z',
+      fixtures: [liveFixture('1001')],
+    });
+
+    const decisionFixture = makeFixture({
+      id: '1001',
+      matchDateIso: DATE,
+      status: 'Scheduled',
+      statusShort: 'NS',
+      score: { home: null, away: null },
+      kickoffTimestamp: NOW + HOUR,
+      markets: [
+        qualified(makeMarket('1001-ou-25', 1.9, 'Goals', 'Over 2.5 Goals')),
+      ],
+    });
+    await writeDecisionRecords(
+      DATE,
+      buildDecisionRecords([decisionFixture], NOW),
+      NOW
+    );
+
+    const result = await settlePendingResults({
+      nowMs: NOW,
+      force: true,
+      settleTickets: false,
+      settleScans: false,
+      fetchFixtures: async () => [finishedFixture('1001')],
+    });
+
+    assert.equal(result.settledOutcomes, 1);
+    clearDecisionLogCache();
+    const file = await readDecisionFile(DATE, NOW + 1000);
+    assert.equal(file?.decisions[0].outcome?.settlement, 'Win');
+    assert.deepEqual(file?.decisions[0].outcome?.score, {
+      home: 2,
+      away: 1,
+    });
   });
 });
 

@@ -503,7 +503,12 @@ export function toFixture(
     status === 'Finished'
       ? raw.score?.fulltime?.away ?? raw.goals?.away ?? null
       : raw.goals?.away ?? null;
-  const roundPrefix = raw.league.round ? `${raw.league.round} · ` : '';
+  // "Regular Season - 14" is feed vocabulary; a reader wants "Round 14".
+  const round = raw.league.round ?? '';
+  const roundMatch = /^Regular Season - (\d+)$/.exec(round);
+  const roundPrefix = round
+    ? `${roundMatch ? `Round ${roundMatch[1]}` : round} · `
+    : '';
   const priceQuality: Fixture['priceQuality'] =
     markets.length === 0
       ? 'unknown'
@@ -517,27 +522,27 @@ export function toFixture(
   if (awaitingResult) {
     tacticalSummary =
       markets.length > 0
-        ? `${roundPrefix}Kickoff passed (${kickoffTime}) — official final score has not yet been reported by the API-Football feed for this fixture. The frozen ${bookmakerName || 'bookmaker'} prices are listed below for reference.`
-        : `${roundPrefix}Kickoff passed (${kickoffTime}) — official score has not yet been published by the API-Football feed for this fixture.`;
+        ? `${roundPrefix}Kickoff has passed (${kickoffTime}) and the data provider has not published a final score yet. The frozen ${bookmakerName || 'bookmaker'} prices stay below for reference.`
+        : `${roundPrefix}Kickoff has passed (${kickoffTime}) and no final score has been published yet.`;
   } else if (status === 'Finished' && homeScore !== null && awayScore !== null) {
     tacticalSummary =
       markets.length > 0
-        ? `${roundPrefix}Full-time score ${homeScore}-${awayScore} recorded. Each market button below shows its Win, Lost, or Void settlement outcome.`
-        : `${roundPrefix}Full-time score ${homeScore}-${awayScore} recorded on API-Football.`;
+        ? `${roundPrefix}Full-time score ${homeScore}-${awayScore}. Each market below shows its result: Win, Lost or Void.`
+        : `${roundPrefix}Full-time score ${homeScore}-${awayScore}.`;
   } else if (status === 'Live' && homeScore !== null && awayScore !== null) {
     tacticalSummary =
       markets.length > 0
-        ? `${roundPrefix}Live in play (${raw.fixture?.status?.short || 'LIVE'} ${homeScore}-${awayScore}). ${bookmakerName || 'Bookmaker'} pre-match lines shown below.`
-        : `${roundPrefix}Live in play (${raw.fixture?.status?.short || 'LIVE'} ${homeScore}-${awayScore}).`;
+        ? `${roundPrefix}Live: ${raw.fixture?.status?.short || 'LIVE'} ${homeScore}-${awayScore}. Pre-match ${bookmakerName || 'bookmaker'} lines are shown below.`
+        : `${roundPrefix}Live: ${raw.fixture?.status?.short || 'LIVE'} ${homeScore}-${awayScore}.`;
   } else if (status === 'Live') {
-    tacticalSummary = `${roundPrefix}Live in play (${
+    tacticalSummary = `${roundPrefix}Live (${
       raw.fixture?.status?.short || 'LIVE'
-    }) — scoreline not yet published by the feed.`;
+    }) — the provider has not published the scoreline yet.`;
   } else {
     tacticalSummary =
       markets.length > 0
-        ? `${roundPrefix}Pre-match ${bookmakerName || 'bookmaker'} prices loaded. Open the brief for API-Football predictions, H2H, and team news.`
-        : `${roundPrefix}Scheduled on this matchday list. Open the brief to inspect predictions or team news.`;
+        ? `${roundPrefix}Pre-match prices from ${bookmakerName || 'the bookmaker'}. Open the brief for the provider's predictions, head-to-head record and team news.`
+        : `${roundPrefix}No prices for this match yet. Open the brief to check predictions or team news.`;
   }
 
   return {
@@ -565,6 +570,9 @@ export function toFixture(
       halftimeAway: raw.score?.halftime?.away ?? null,
     },
     venue: venueParts.join(', ') || raw.league.country,
+    round: raw.league.round || undefined,
+    referee: raw.fixture.referee?.trim() || undefined,
+    elapsed: raw.fixture.status?.elapsed ?? null,
     formHome: '—',
     formAway: '—',
     tacticalSummary,

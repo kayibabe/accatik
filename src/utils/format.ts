@@ -92,6 +92,22 @@ export function fmtCount(
   }).format(Math.round(value));
 }
 
+/** Short capture clock time in matchday time, e.g. `05:46`, or an em dash. */
+export function fmtClockTime(
+  value: string | null | undefined,
+  options: FormatLocaleOptions = {}
+): string {
+  if (!value) return '—';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return '—';
+  return new Intl.DateTimeFormat(options.locale ?? 'en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: options.timeZone ?? 'Africa/Blantyre',
+  }).format(parsed);
+}
+
 /** Short date (or an em dash) for compact data-status strips. */
 export function fmtShortDate(
   value: string | null | undefined,

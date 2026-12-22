@@ -131,7 +131,7 @@ test('market calibration uses settled prematch model probabilities once per sele
 
   const calibration = computeMarketCalibration(ledger, fixtures);
 
-  assert.deepEqual(calibration['1X2-H'], { settled: 2, brier: 0.065 });
+  assert.deepEqual(calibration['1X2-H'], { settled: 2, brier: 0.065, roi: 0.05 });
   assert.deepEqual(Object.keys(calibration), ['1X2-H']);
 });
 

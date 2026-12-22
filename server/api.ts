@@ -32,6 +32,8 @@ import type {
   AiRiskMode,
 } from '../src/types/ai.ts';
 import type { LedgerSummary } from '../src/types/ledger.ts';
+import type { MatchDetailPackage } from '../src/types/matchDetail.ts';
+import type { RefereeHistoryDetail } from '../src/types/referee.ts';
 import { buildRecommendedAcca } from '../src/utils/accaEngine.ts';
 import { appendFeaturedPickSnapshots } from '../src/utils/featuredPickSnapshot.ts';
 import { evaluateAccumulator } from '../src/framework/accumulator.ts';
@@ -40,6 +42,12 @@ import {
   guardTicket,
 } from '../src/utils/ticketGuard.ts';
 import { describeStrategy, isAccaStrategy } from '../src/utils/strategy.ts';
+import {
+  buildMarketTicketPortfolio,
+  describeMarketTicketTier,
+  isMarketTicketTierId,
+  marketTicketSummary,
+} from '../src/utils/marketAcca.ts';
 import { normalizeTicketControls } from '../src/utils/ticketControls.ts';
 import { resolveAnalystNoteMarket } from '../src/utils/analystNote.ts';
 import {
@@ -78,6 +86,18 @@ import {
 import { getMarketCalibration } from './lib/marketCalibration.ts';
 import { applyFrameworkSlateControls } from './lib/frameworkSlate.ts';
 import { hydrateFromDecisionLog } from './lib/decisionReplay.ts';
+import { readDecisionFile } from './lib/frameworkDecisionLog.ts';
+import { buildMatchDetailPackage } from './lib/matchDetail.ts';
+import {
+  cardsForecastForFixture,
+  readCardsModel,
+} from './lib/cardsModel.ts';
+import {
+  attachKnownReferees,
+  readRefereeDetail,
+  readRefereeIdentities,
+  readRefereeSummaries,
+} from './lib/refereeHistory.ts';
 import { readRoiRegistry } from './lib/roiRegistry.ts';
 import {
   applySlateToLedger,
@@ -1056,11 +1076,17 @@ export async function getTodayFixtures(
         : getTodayIsoDate();
 
     const minOdds = parseTargetOdds(source.minOdds);
-    const maxLegs = parseMaxLegs(source.maxLegs);
 
     const strategy = isAccaStrategy(source.strategy)
       ? source.strategy
       : 'balanced';
+
+    // Optional market-priced tier (QwantEj-style likely-winners builder).
+    // Unknown values fall back to the model/edge strategy path so a stale
+    // client can never send the slate down a half-configured branch.
+    const marketTier = isMarketTicketTierId(source.marketTier)
+      ? source.marketTier
+      : null;
 
     // Recapture is an explicit force: it must bypass the client/server slate
     // caches and replace even prices frozen after kickoff.
@@ -1081,6 +1107,11 @@ export async function getTodayFixtures(
     if (loaded.timings) Object.assign(timings, loaded.timings);
     // Shallow copies: prediction enrichment writes to these, not to the cache.
     let fixtures = loaded.fixtures.map((fixture) => ({ ...fixture }));
+
+    // Referee names captured after an archive was written live in the identity
+    // cache. Joining them here keeps older matchdays informative and lets the
+    // next archive write persist the name onto the fixture.
+    fixtures = attachKnownReferees(fixtures, await readRefereeIdentities());
 
     // Framework decision layer: attach one assessment per scheduled fixture
     // before any pick or accumulator is built. Unassessed fixtures keep the
@@ -1120,15 +1151,24 @@ export async function getTodayFixtures(
         controlled.caps.remainingWeeklyExposureUnits,
     };
 
-    const rawLegs = buildRecommendedAcca(fixtures, minOdds, strategy, maxLegs);
-    // Structural gate: the headline ticket is capped at five legs (two when
-    // the average price is ultra-short) and is never labelled recommended when
-    // the de-vigged chance sits below the price's break-even rate.
+    const marketTicket = marketTier
+      ? buildMarketTicketPortfolio(fixtures, { nowMs: decisionTime })[marketTier]
+      : null;
+    const rawLegs = marketTier
+      ? marketTicket?.legs ?? []
+      : buildRecommendedAcca(fixtures, minOdds, strategy);
+    // Structural gate: the slip is open-ended, so the whole target-driven ticket
+    // is graded rather than trimmed. The guard withholds the "recommended" label
+    // when the de-vigged chance sits below the price's break-even rate or when
+    // the leg count compounds more margin than the evidence supports.
+    // Market-priced tier tickets already have a fixed shape and disclose their
+    // negative EV rather than being dropped by the edge/fair-floor gate.
     const guard = guardTicket(rawLegs, {
-      maxLegs: Math.min(maxLegs, MAX_RECOMMENDED_LEGS),
+      keepAllLegs: true,
+      ...(marketTier ? { marketTier } : {}),
     });
     const legs = guard.legs;
-    const accaCheck = frameworkAccumulatorCheck(legs);
+    const accaCheck = marketTier ? null : frameworkAccumulatorCheck(legs);
     const frameworkRejected =
       accaCheck !== null && accaCheck.status !== 'QUALIFIED';
     const guardReason = frameworkRejected
@@ -1235,32 +1275,73 @@ export async function getTodayFixtures(
       });
     }
 
+    // Card-market base rates are derived, not archived: join them onto the
+    // served copy after the archive write, alongside closing quotes.
+    const cardsModel = await readCardsModel();
+    if (cardsModel) {
+      fixtures = fixtures.map((fixture) => ({
+        ...fixture,
+        cardsForecast: cardsForecastForFixture(cardsModel, fixture),
+      }));
+    }
+
     const recommendedLegIds: RecommendedPickRef[] = legs.map((leg) => ({
       fixtureId: leg.fixtureId,
       marketId: leg.marketId,
     }));
 
-    const strategyCopy = describeStrategy(strategy, minOdds);
+    const strategyCopy = marketTier
+      ? describeMarketTicketTier(marketTier)
+      : describeStrategy(strategy, minOdds);
+
+    const refereeSummaries = Object.fromEntries(
+      await readRefereeSummaries([
+        ...new Set(
+          fixtures
+            .map((fixture) => fixture.referee?.trim())
+            .filter((name): name is string => Boolean(name))
+        ),
+      ])
+    );
 
     return ok({
       date: requestedDate,
       displayDate: formatDisplayDate(requestedDate),
       timezoneLabel: 'CAT (GMT+2) Kickoff Times',
       dataProvider: 'API-Football Pro',
-      strategy,
+      // Market-priced tiers ride the "Most Likely" strategy label; the tier
+      // itself travels in `marketTier` and in the ticket summary.
+      strategy: marketTier ? 'probability' : strategy,
       minOdds,
       strategyName: strategyCopy.title,
       strategySummary: strategyCopy.summary,
       fixtures,
       recommendedLegIds,
+      ...(marketTier
+        ? {
+            marketTier,
+            ...(marketTicket
+              ? { marketTicket: marketTicketSummary(marketTicket) }
+              : {}),
+          }
+        : {}),
       ticketGuard: {
         recommended: guard.recommended && !frameworkRejected,
         reason: guardReason,
         originalLegCount: guard.originalLegCount,
         trimmedCount: guard.trimmedCount,
         economics: guard.economics,
+        ...(guard.marketPriced
+          ? {
+              marketPriced: true,
+              marketTier: guard.marketTier,
+              marketLabel: guard.marketLabel,
+              averageMargin: guard.averageMargin,
+            }
+          : {}),
       },
       framework: summarizeFrameworkSlate(fixtures, frameworkCaps),
+      refereeSummaries,
       sources: SOURCE_LINKS(requestedDate),
       cachedAt: new Date().toISOString(),
       slateSource: loaded.source,
@@ -1387,7 +1468,17 @@ export function parseMatchDetailRequest(body: unknown): MatchDetailRequest | nul
 
 export async function getMatchDetail(
   body: unknown
-): Promise<ApiResult<{ dateIso: string; capturedAt: string | null; fixtures: Fixture[] } | ErrorBody>> {
+): Promise<
+  ApiResult<
+    | {
+        dateIso: string;
+        capturedAt: string | null;
+        fixtures: Fixture[];
+        packages: MatchDetailPackage[];
+      }
+    | ErrorBody
+  >
+> {
   const request = parseMatchDetailRequest(body);
   if (!request) {
     return fail(
@@ -1423,14 +1514,78 @@ export async function getMatchDetail(
       ];
     });
 
+    // Referee names captured after an archive was written live in the identity
+    // cache, so join them before the package reads `fixture.referee`.
+    const identities = await readRefereeIdentities();
+    const withReferees = attachKnownReferees(fixtures, identities);
+
+    // Slate archives deliberately strip framework output. Replay the durable
+    // decisions before packaging, including scheduled fixtures: this surface
+    // has no live assessment to fall back on.
+    const decisionFile = await readDecisionFile(request.dateIso);
+    const hydrated = await hydrateFromDecisionLog(
+      withReferees,
+      request.dateIso,
+      Date.now(),
+      { includeScheduled: true }
+    );
+    const capturedAt = archived?.capturedAt ?? null;
+    const refereeNames = [
+      ...new Set(
+        hydrated
+          .map((fixture) => fixture.referee?.trim())
+          .filter((name): name is string => Boolean(name))
+      ),
+    ];
+    const refereeSummaries = await readRefereeSummaries(refereeNames);
+    const cardsModel = await readCardsModel();
+    const packages = hydrated.map((fixture) =>
+      buildMatchDetailPackage(fixture, {
+        capturedAt,
+        decisionSource: decisionFile ? 'decision-log' : 'none',
+        refereeHistory: fixture.referee
+          ? refereeSummaries.get(fixture.referee) ?? null
+          : null,
+        cardsForecast: cardsModel
+          ? cardsForecastForFixture(cardsModel, fixture)
+          : null,
+      })
+    );
+
     return ok({
       dateIso: request.dateIso,
-      capturedAt: archived?.capturedAt ?? null,
-      fixtures,
+      capturedAt,
+      fixtures: hydrated,
+      packages,
     });
   } catch (error) {
     console.error('Error reading archived match detail:', error);
     return fail(500, 'Could not read the archived matchday.');
+  }
+}
+
+/** Validates the bounded `{ name }` body used by the referee drill-down. */
+export function parseRefereeDetailRequest(body: unknown): string | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+
+  const name = (body as { name?: unknown }).name;
+  if (typeof name !== 'string') return null;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 120) return null;
+  return trimmed;
+}
+
+export async function getRefereeDetail(
+  body: unknown
+): Promise<ApiResult<RefereeHistoryDetail | ErrorBody>> {
+  const name = parseRefereeDetailRequest(body);
+  if (!name) return fail(400, 'A referee name is required.');
+
+  try {
+    return ok(await readRefereeDetail(name));
+  } catch (error) {
+    console.error('Error reading referee history:', error);
+    return fail(500, 'Could not read the referee history.');
   }
 }
 
@@ -1535,17 +1690,17 @@ export async function analyzeFixture(
     const keyFactors: string[] = [];
     if (pct) {
       keyFactors.push(
-        `Outcome probability split: ${homeTeam} ${pct.home || '-'}, Draw ${pct.draw || '-'}, ${awayTeam} ${pct.away || '-'}.`
+        `Provider's chances: ${homeTeam} ${pct.home || '-'}, Draw ${pct.draw || '-'}, ${awayTeam} ${pct.away || '-'}.`
       );
     }
     if (pred?.comparison?.form) {
       keyFactors.push(
-        `Recent form rating: ${homeTeam} ${pred.comparison.form.home || '-'} vs ${awayTeam} ${pred.comparison.form.away || '-'}.`
+        `Recent form: ${homeTeam} ${pred.comparison.form.home || '-'} vs ${awayTeam} ${pred.comparison.form.away || '-'}.`
       );
     }
     if (pred?.comparison?.att && pred?.comparison?.def) {
       keyFactors.push(
-        `Attacking / Defensive index: ${homeTeam} (${pred.comparison.att.home || '-'} att / ${pred.comparison.def.home || '-'} def) vs ${awayTeam} (${pred.comparison.att.away || '-'} att / ${pred.comparison.def.away || '-'} def).`
+        `Attack and defence: ${homeTeam} (${pred.comparison.att.home || '-'} attack / ${pred.comparison.def.home || '-'} defence) vs ${awayTeam} (${pred.comparison.att.away || '-'} attack / ${pred.comparison.def.away || '-'} defence).`
       );
     }
     if (Array.isArray(pred?.h2h) && pred.h2h.length > 0) {
@@ -1556,7 +1711,7 @@ export async function analyzeFixture(
             `${m.teams?.home?.name || 'Home'} ${m.goals?.home ?? '-'}-${m.goals?.away ?? '-'} ${m.teams?.away?.name || 'Away'}`
         )
         .join(' · ');
-      keyFactors.push(`Recent H2H: ${recentH2H}.`);
+      keyFactors.push(`Last meetings: ${recentH2H}.`);
     }
 
     const teamNews =
@@ -1568,14 +1723,14 @@ export async function analyzeFixture(
                 `${inj.player?.name || 'Player'} (${inj.team?.name || 'Squad'}: ${inj.player?.reason || inj.player?.type || 'Unavailable'})`
             )
             .join('; ')
-        : 'No injuries or suspensions currently flagged for this fixture in API-Football.';
+        : 'No injuries or suspensions reported for this match.';
 
     const result: DeepAnalysisResponse = {
       fixtureId,
       summary:
         comment ||
         advice ||
-        `API-Football statistical breakdown for ${homeTeam} vs ${awayTeam}.`,
+        `Data provider's statistical breakdown for ${homeTeam} vs ${awayTeam}.`,
       keyFactors,
       teamNews,
       bestAngle:
@@ -1622,6 +1777,10 @@ export async function getPickRecords(
  * Inception-to-date hit rate, net P&L and ROI for featured picks and for every
  * individual market on the archived board. Same strategy awareness as the
  * board's pick records, but across the full archive and with flat-stake money.
+ *
+ * Prices are strict prematch quotes by default: an in-play price settled
+ * against the final score is not a bet anyone could have placed, so it must
+ * not move a performance figure. Pass `prematchOnly: false` for the raw slice.
  */
 export async function getPickAnalytics(
   body: unknown
@@ -1632,8 +1791,9 @@ export async function getPickAnalytics(
       : {};
   const strategy = isAccaStrategy(source.strategy) ? source.strategy : 'balanced';
   const force = source.force === true;
+  const prematchOnly = source.prematchOnly !== false;
   try {
-    return ok(await computePickAnalytics(strategy, force));
+    return ok(await computePickAnalytics(strategy, force, { prematchOnly }));
   } catch (error) {
     console.error('Error computing pick analytics:', error);
     return fail(500, errorMessage(error, 'Failed to build pick analytics.'));

@@ -9,7 +9,10 @@ import {
 } from '../../utils/format.ts';
 import { FEATURED_SOURCE_TONE } from '../../utils/featuredPickLabels.ts';
 import { frameworkStatusLabel } from '../../utils/frameworkCopy.ts';
-import { researchCopy, shadowLedgerNote } from '../../utils/researchCopy.ts';
+import {
+  researchCopy,
+  simulatedLedgerNote,
+} from '../../utils/researchCopy.ts';
 import { frameworkTone } from '../../utils/uiTone.ts';
 import {
   SORT_ASC,
@@ -32,6 +35,7 @@ import { MarketLabelText } from '../ui/MarketLabel.tsx';
 import { EmptyState, InlineLoading } from '../ui/States.tsx';
 import { SettlementLabel } from '../SettlementLabel.tsx';
 import { SortableTh } from '../SortableTh.tsx';
+import { useMatchDetail } from '../fixtures/MatchDetailProvider.tsx';
 
 export type PickFilter = 'all' | 'qualified' | 'promoted';
 
@@ -174,14 +178,14 @@ export function PositiveRoiOverview({
           left short rather than padded. Bookmaker margins compound with every
           leg, so no ticket here is presented as positive-EV or recommended.
           Flat staking and exposure caps still apply. Closing line value is
-          tracked in the shadow ledger, not on this screen.
-          <InfoHint infoKey="clv" /> {shadowLedgerNote()}
+          tracked in the simulated ledger, not on this screen.
+          <InfoHint infoKey="clv" /> {simulatedLedgerNote()}
         </p>
       </div>
 
       <DataStatus
         source="ROI promotion registry · daily snapshot"
-        mode="Research · shadow only"
+        mode="Research · simulated only"
         capturedAt={registrySnapshot}
       />
 
@@ -219,6 +223,30 @@ export function ResearchTicketCard({
   canGenerate,
   onGenerate,
 }: ResearchTicketCardProps) {
+  const { openFixture } = useMatchDetail();
+
+  /** The research ticket knows its matchday; legs fill the rest of the shell. */
+  const openLegDetail = (leg: (NonNullable<RoiAccaResponse>['legs'])[number]) => {
+    openFixture?.({
+      id: leg.fixtureId,
+      homeTeam: leg.homeTeam,
+      awayTeam: leg.awayTeam,
+      competition: leg.competition,
+      country: '',
+      matchDate: leg.matchDate ?? '',
+      matchDateIso: ticket?.dateIso ?? '',
+      kickoffTime: leg.kickoffTime,
+      status: 'Scheduled',
+      venue: '',
+      formHome: '',
+      formAway: '',
+      tacticalSummary: '',
+      recommendedPickId: '',
+      hasLiveOdds: false,
+      markets: [],
+    });
+  };
+
   if (!ticket) {
     return (
       <section id="cards" className="scroll-mt-16" aria-label="Research accumulator">
@@ -246,11 +274,21 @@ export function ResearchTicketCard({
     {
       key: 'fixture',
       header: 'Fixture',
-      cell: (leg) => (
-        <span className="font-semibold text-slate-900">
-          {leg.homeTeam} vs {leg.awayTeam}
-        </span>
-      ),
+      cell: (leg) =>
+        openFixture ? (
+          <button
+            type="button"
+            onClick={() => openLegDetail(leg)}
+            title="Open match detail"
+            className="text-left font-semibold text-slate-900 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+          >
+            {leg.homeTeam} vs {leg.awayTeam}
+          </button>
+        ) : (
+          <span className="font-semibold text-slate-900">
+            {leg.homeTeam} vs {leg.awayTeam}
+          </span>
+        ),
       sortValue: (leg) => `${leg.homeTeam} vs ${leg.awayTeam}`,
       priority: 'primary',
     },
@@ -310,9 +348,20 @@ export function ResearchTicketCard({
           renderCard={(leg) => (
             <div className="rounded-xl border border-slate-200 bg-white p-3 flex items-start justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-slate-900">
-                  {leg.homeTeam} vs {leg.awayTeam}
-                </p>
+                {openFixture ? (
+                  <button
+                    type="button"
+                    onClick={() => openLegDetail(leg)}
+                    title="Open match detail"
+                    className="text-left text-sm font-semibold text-slate-900 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                  >
+                    {leg.homeTeam} vs {leg.awayTeam}
+                  </button>
+                ) : (
+                  <p className="text-sm font-semibold text-slate-900">
+                    {leg.homeTeam} vs {leg.awayTeam}
+                  </p>
+                )}
                 <p className="text-sm">
                   <MarketLabelText
                     label={leg.marketLabel}
@@ -327,7 +376,7 @@ export function ResearchTicketCard({
           )}
         />
         <p className="px-4 py-3 text-xs leading-relaxed text-amber-900 bg-amber-50 border-t border-amber-200">
-          {ticket.riskWarning} {shadowLedgerNote(ticket.stake)}
+          {ticket.riskWarning} {simulatedLedgerNote(ticket.stake)}
         </p>
       </div>
     </section>
@@ -336,6 +385,8 @@ export function ResearchTicketCard({
 
 interface QualifiedPicksTableProps {
   rows: QualifiedPickRow[];
+  /** Matchday the rows belong to, used to open their match detail. */
+  dateIso: string;
   pickFilter: PickFilter;
   onPickFilterChange: (filter: PickFilter) => void;
   filterCounts: Record<PickFilter, number>;
@@ -347,6 +398,7 @@ interface QualifiedPicksTableProps {
 /** Sortable promotion table with priority columns and mobile cards. */
 export function QualifiedPicksTable({
   rows,
+  dateIso,
   pickFilter,
   onPickFilterChange,
   filterCounts,
@@ -354,6 +406,30 @@ export function QualifiedPicksTable({
   onSort,
   loading,
 }: QualifiedPicksTableProps) {
+  const { openFixture } = useMatchDetail();
+
+  /** Rows carry the card, not the fixture; the archive fills the rest in. */
+  const openRowDetail = (row: QualifiedPickRow) => {
+    openFixture?.({
+      id: row.fixtureId,
+      homeTeam: row.homeTeam,
+      awayTeam: row.awayTeam,
+      competition: row.competition,
+      country: '',
+      matchDate: row.kickoffCat,
+      matchDateIso: dateIso,
+      kickoffTime: row.kickoffCat,
+      kickoffTimestamp: row.kickoffTimestamp ?? undefined,
+      status: 'Scheduled',
+      venue: '',
+      formHome: '',
+      formAway: '',
+      tacticalSummary: '',
+      recommendedPickId: '',
+      hasLiveOdds: false,
+      markets: [],
+    });
+  };
   const sortHeader = (
     label: string,
     columnKey: string,
@@ -378,9 +454,20 @@ export function QualifiedPicksTable({
       header: sortHeader('Fixture', 'fixture'),
       cell: (row) => (
         <div>
-          <p className="font-semibold text-slate-900">
-            {row.homeTeam} vs {row.awayTeam}
-          </p>
+          {openFixture ? (
+            <button
+              type="button"
+              onClick={() => openRowDetail(row)}
+              title="Open match detail"
+              className="text-left font-semibold text-slate-900 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+            >
+              {row.homeTeam} vs {row.awayTeam}
+            </button>
+          ) : (
+            <p className="font-semibold text-slate-900">
+              {row.homeTeam} vs {row.awayTeam}
+            </p>
+          )}
           <p className="text-xs text-slate-500">{row.competition}</p>
         </div>
       ),
@@ -547,9 +634,20 @@ export function QualifiedPicksTable({
           <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-slate-900">
-                  {row.homeTeam} vs {row.awayTeam}
-                </p>
+                {openFixture ? (
+                  <button
+                    type="button"
+                    onClick={() => openRowDetail(row)}
+                    title="Open match detail"
+                    className="text-left text-sm font-semibold text-slate-900 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                  >
+                    {row.homeTeam} vs {row.awayTeam}
+                  </button>
+                ) : (
+                  <p className="text-sm font-semibold text-slate-900">
+                    {row.homeTeam} vs {row.awayTeam}
+                  </p>
+                )}
                 <p className="text-xs text-slate-500">
                   <span
                     className={`rounded border px-1 py-0.5 font-semibold ${

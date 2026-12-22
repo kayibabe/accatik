@@ -6,31 +6,32 @@ import {
   REASON_CODE_LABEL,
 } from './frameworkCopy.ts';
 
-test('a qualified decision reads as a decision, not an internal status', () => {
+test('a qualified decision reads as a verdict, not an internal status', () => {
   const copy = frameworkDecisionCopy('QUALIFIED');
-  assert.equal(copy, 'Clears the value and confidence gates');
+  assert.equal(copy, 'Recommended by our checks');
   assert.ok(!copy.includes('QUALIFIED'));
 });
 
 test('compact status labels never expose internal keys', () => {
-  assert.equal(frameworkStatusLabel('QUALIFIED'), 'Clears gates');
-  assert.equal(frameworkStatusLabel('CONDITIONAL_REVIEW'), 'Review');
-  assert.equal(frameworkStatusLabel(null), 'No decision');
-  assert.equal(frameworkStatusLabel('SOMETHING_NEW'), 'No decision');
+  assert.equal(frameworkStatusLabel('QUALIFIED'), 'Recommended');
+  assert.equal(frameworkStatusLabel('CONDITIONAL_REVIEW'), 'Needs a look');
+  assert.equal(frameworkStatusLabel('REJECTED'), 'Not recommended');
+  assert.equal(frameworkStatusLabel(null), 'No rating');
+  assert.equal(frameworkStatusLabel('SOMETHING_NEW'), 'No rating');
 });
 
 test('reason codes are explained in plain language', () => {
   const copy = frameworkDecisionCopy('REJECTED', ['EDGE_BELOW_MIN', 'STALE_ODDS']);
   assert.equal(
     copy,
-    'Fails a hard gate · Model edge below the required margin · Odds are stale'
+    'Not recommended · Our edge over the market is below the required margin · The odds are out of date'
   );
 });
 
 test('unknown codes and missing decisions never leak raw keys', () => {
   assert.ok(!frameworkDecisionCopy('REJECTED', ['MYSTERY_CODE']).includes('MYSTERY'));
-  assert.equal(frameworkDecisionCopy(null), 'No framework decision attached');
-  assert.equal(frameworkDecisionCopy('SOMETHING_NEW'), 'Framework decision');
+  assert.equal(frameworkDecisionCopy(null), 'No rating attached');
+  assert.equal(frameworkDecisionCopy('SOMETHING_NEW'), 'Rating');
 });
 
 test('every configured reason code has user-facing wording', () => {
@@ -41,6 +42,7 @@ test('every configured reason code has user-facing wording', () => {
     'STRESS_EV_NON_POSITIVE',
     'MARKET_UNSUITABLE',
     'INSUFFICIENT_CONFIDENCE',
+    'MARKET_ROI_NEGATIVE',
     'EDGE_OUTLIER',
     'SIGNAL_CONFLICT',
     'SUITABILITY_REVIEW',

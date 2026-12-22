@@ -50,7 +50,7 @@ export function DataCard({
   );
 }
 
-interface InfoHintProps {
+export interface InfoHintProps {
   /** Key into the shared METRIC_INFO catalogue. */
   infoKey?: string;
   label?: string;
@@ -100,6 +100,8 @@ interface MetricCellProps {
   detail?: ReactNode;
   tone?: string;
   infoKey?: string;
+  /** Custom hint definition when no shared catalogue key fits. */
+  info?: Omit<InfoHintProps, 'infoKey'>;
   className?: string;
   /** `card` is the standalone KPI; `plain` fits inside a divided KPI strip. */
   variant?: 'card' | 'plain';
@@ -115,6 +117,7 @@ export function MetricCell({
   detail,
   tone = 'text-slate-900',
   infoKey,
+  info,
   className = '',
   variant = 'card',
 }: MetricCellProps) {
@@ -126,7 +129,11 @@ export function MetricCell({
     <div className={`${surface} ${className}`}>
       <p className="flex items-center text-xs font-medium text-slate-500">
         {label}
-        {infoKey && <InfoHint infoKey={infoKey} />}
+        {infoKey ? (
+          <InfoHint infoKey={infoKey} />
+        ) : info ? (
+          <InfoHint {...info} />
+        ) : null}
       </p>
       <p className={`mt-1 font-mono text-xl font-bold tabular-nums ${tone}`}>
         {value}

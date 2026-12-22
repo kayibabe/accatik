@@ -39,6 +39,18 @@ test('a wide research slip keeps every leg and never claims a recommendation', (
   assert.doesNotMatch(result.reason, /Capped/);
 });
 
+test('an open-ended slip is graded whole instead of trimmed', () => {
+  const openLegs = legs(5, 1.8, 60);
+  const result = guardTicket(openLegs, { keepAllLegs: true });
+
+  assert.equal(result.legs.length, 5);
+  assert.equal(result.trimmedCount, 0);
+  assert.equal(result.economics.legCount, 5);
+  assert.equal(result.recommended, false);
+  assert.match(result.reason, /past the 3-leg recommendation/);
+  assert.doesNotMatch(result.reason, /Capped at/);
+});
+
 test('ticket economics removes the margin and reports the compounded overround', () => {
   const economics = ticketEconomics(legs(2, 1.5, 60));
 

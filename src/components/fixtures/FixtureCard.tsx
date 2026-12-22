@@ -5,7 +5,7 @@ import {
   ChevronUp,
   TrendingUp,
 } from 'lucide-react';
-import type { MarketOption } from '../../types/fixtures.ts';
+import type { Fixture, MarketOption } from '../../types/fixtures.ts';
 import type { SortDirection, SortState } from '../../utils/tableSort.ts';
 import { fmtOdds, fmtPercent } from '../../utils/format.ts';
 import {
@@ -15,8 +15,10 @@ import {
 import { formatXg, getXgDisplay, xgTitle } from '../../utils/modelXg.ts';
 import { MATCH_METRIC_TONE } from '../../utils/uiTone.ts';
 import { BriefPanel } from './BriefPanel.tsx';
+import { CardsForecastLine } from './CardsForecastLine.tsx';
 import { FormGuide } from './FormGuide.tsx';
 import { MarketTileGrid } from './MarketTileGrid.tsx';
+import { RefereeDrilldown } from './RefereeDrilldown.tsx';
 import { ValueDecision } from './ValueDecision.tsx';
 import type { FixtureCardModel } from './fixtureShared.ts';
 
@@ -28,6 +30,8 @@ interface FixtureCardProps {
   marketChipsActive: boolean;
   marketSort: SortState;
   onMarketSort: (key: string, defaultDirection?: SortDirection) => void;
+  /** Opens the full match-detail stack for this fixture. */
+  onOpenFixture?: (fixture: Fixture) => void;
   onToggleExpanded: () => void;
   onToggleMarket: (market: MarketOption) => void;
   onRequestDeepAnalysis: () => void;
@@ -78,6 +82,7 @@ export function FixtureCard({
   marketChipsActive,
   marketSort,
   onMarketSort,
+  onOpenFixture,
   onToggleExpanded,
   onToggleMarket,
   onRequestDeepAnalysis,
@@ -99,7 +104,50 @@ export function FixtureCard({
     showModelEdge,
   } = model;
   const xg = getXgDisplay(fixture);
-  const leaguePosition = formatLeaguePosition(fixture);
+  const leaguePosition = formatLeaguePosition(fixture, fixture);
+  // Prices can come from several books on one match; the header names them
+  // all instead of claiming a single source.
+  const bookSources = [
+    ...new Set(
+      [fixture.bookmakerName, ...fixture.markets.map((market) => market.bookmaker)]
+        .map((name) => name?.trim())
+        .filter((name): name is string => Boolean(name))
+    ),
+  ];
+
+  const matchTitle = (
+    <>
+      <span className="text-lg font-semibold tracking-tight text-slate-900">
+        {fixture.homeTeam}
+      </span>
+      {hasScore ? (
+        <span className="font-mono text-base font-bold tabular-nums text-slate-900">
+          {fixture.score?.home} - {fixture.score?.away}
+        </span>
+      ) : (
+        <span className="text-sm font-medium text-slate-600">vs</span>
+      )}
+      <span className="text-lg font-semibold tracking-tight text-slate-900">
+        {fixture.awayTeam}
+      </span>
+      {matchState && (
+        <span
+          className={`font-mono text-sm font-semibold tabular-nums ${
+            fixture.status === 'Void' || fixture.awaitingResult
+              ? 'text-amber-700'
+              : fixture.status === 'Live'
+              ? 'text-emerald-700'
+              : 'text-slate-700'
+          }`}
+        >
+          · {matchState}
+          {hasHalftime
+            ? ` (HT ${fixture.score?.halftimeHome}-${fixture.score?.halftimeAway})`
+            : ''}
+        </span>
+      )}
+    </>
+  );
 
   return (
     <article
@@ -126,9 +174,11 @@ export function FixtureCard({
               <span>{fixture.country}</span>
             </span>
             <span className="hidden items-center gap-1.5 text-slate-600 sm:inline-flex">
-              {fixture.bookmakerName && (
+              {bookSources.length > 0 && (
                 <>
-                  <span className="font-medium">{fixture.bookmakerName}</span>
+                  <span className="font-medium">
+                    Odds from {bookSources.join(' & ')}
+                  </span>
                   <span aria-hidden="true">·</span>
                 </>
               )}
@@ -140,13 +190,16 @@ export function FixtureCard({
             {showModelEdge && modelEdge && (
               <span
                 className="inline-flex items-center gap-1 whitespace-nowrap text-sm font-semibold text-sky-700"
-                title={`API-Football's 1X2 model has ${fmtPercent(
+                title={`The data provider's 1X2 model rates ${
+                  modelEdge.side
+                } ${fmtPercent(
                   modelEdge.points,
                   1
-                )} points more on ${modelEdge.side} than the de-vigged book.`}
+                )} points higher than the bookmaker's fair price.`}
               >
                 <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
-                Model +{fmtPercent(modelEdge.points, 1)} pts · {modelEdge.side}
+                Provider model +{fmtPercent(modelEdge.points, 1)} pts ·{' '}
+                {modelEdge.side}
               </span>
             )}
             {activeLeg && (
@@ -161,34 +214,18 @@ export function FixtureCard({
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-              <span className="text-lg font-semibold tracking-tight text-slate-900">
-                {fixture.homeTeam}
-              </span>
-              {hasScore ? (
-                <span className="font-mono text-base font-bold tabular-nums text-slate-900">
-                  {fixture.score?.home} - {fixture.score?.away}
-                </span>
-              ) : (
-                <span className="text-sm font-medium text-slate-600">vs</span>
-              )}
-              <span className="text-lg font-semibold tracking-tight text-slate-900">
-                {fixture.awayTeam}
-              </span>
-              {matchState && (
-                <span
-                  className={`font-mono text-sm font-semibold tabular-nums ${
-                    fixture.status === 'Void' || fixture.awaitingResult
-                      ? 'text-amber-700'
-                      : fixture.status === 'Live'
-                      ? 'text-emerald-700'
-                      : 'text-slate-700'
-                  }`}
+              {onOpenFixture ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenFixture(fixture)}
+                  title="Open match detail"
+                  aria-label={`Open match detail for ${fixture.homeTeam} v ${fixture.awayTeam}`}
+                  className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-left underline-offset-2 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
                 >
-                  · {matchState}
-                  {hasHalftime
-                    ? ` (HT ${fixture.score?.halftimeHome}-${fixture.score?.halftimeAway})`
-                    : ''}
-                </span>
+                  {matchTitle}
+                </button>
+              ) : (
+                matchTitle
               )}
             </div>
             {leaguePosition && (
@@ -199,27 +236,45 @@ export function FixtureCard({
             {(homeForm !== '—' || awayForm !== '—') && (
               <div className="flex flex-wrap items-center gap-3 font-mono text-sm text-slate-500">
                 <span className="inline-flex items-center gap-1">
-                  Home form: <FormGuide value={homeForm} />
+                  {fixture.homeTeam} form: <FormGuide value={homeForm} />
                 </span>
                 <span aria-hidden="true">/</span>
                 <span className="inline-flex items-center gap-1">
-                  Away form: <FormGuide value={awayForm} />
+                  {fixture.awayTeam} form: <FormGuide value={awayForm} />
                 </span>
               </div>
             )}
             {xg && (
               <div className={`font-mono text-sm ${MATCH_METRIC_TONE.xg}`}>
-                <span title={xgTitle(xg)}>{formatXg(xg)}</span>
+                <span title={xgTitle(xg)}>
+                  {formatXg(xg, {
+                    homeTeam: fixture.homeTeam,
+                    awayTeam: fixture.awayTeam,
+                  })}
+                </span>
               </div>
+            )}
+            {fixture.referee && (
+              <div className="flex flex-wrap items-center gap-1.5 text-sm text-slate-500">
+                <span>Referee</span>
+                <RefereeDrilldown
+                  name={fixture.referee}
+                  matches={model.refereeSummary?.matches ?? null}
+                  cardsPerMatch={model.refereeSummary?.cardsPerMatch ?? null}
+                  compact
+                />
+              </div>
+            )}
+            {fixture.cardsForecast && (
+              <CardsForecastLine forecast={fixture.cardsForecast} compact />
             )}
           </div>
 
         </div>
 
         <p
-          className={`max-w-3xl text-sm leading-relaxed text-slate-600 ${
-            compact ? 'line-clamp-2' : ''
-          }`}
+          className="truncate text-sm leading-relaxed text-slate-600"
+          title={fixture.tacticalSummary}
         >
           {fixture.tacticalSummary}
         </p>

@@ -128,7 +128,7 @@ test('ticket replay rebuilds each slip control from clean pre-match archives', a
   assert.equal(result.excludedFixtures, 2);
   assert.equal(result.shapes.length, 3);
   assert.equal(result.strategies.length, 4);
-  assert.equal(result.odds.length, 5);
+  assert.equal(result.odds.length, 3);
   assert.equal(result.legs.length, 2);
   assert.ok(result.current);
 
@@ -150,8 +150,8 @@ test('ticket replay rebuilds each slip control from clean pre-match archives', a
       losses: 0,
       hitRate: 100,
       targetHitRate: 100,
-      avgOdds: 4,
-      avgLegs: 2,
+      avgOdds: 8,
+      avgLegs: 3,
     }
   );
   assert.deepEqual(
@@ -159,13 +159,13 @@ test('ticket replay rebuilds each slip control from clean pre-match archives', a
     ['2026-01-01', '2026-01-02']
   );
 
-  // An 8.00+ target needs all three 2.00 legs here, and the builder must not
-  // add a fourth just to clear the headline price.
-  const longshot = result.odds.find((row) => row.id === 'odds:8');
+  // A 10.00+ target needs all four 2.00 legs here: the target decides the leg
+  // count, and the builder is no longer stopped at three.
+  const longshot = result.odds.find((row) => row.id === 'odds:10');
   assert.ok(longshot);
   assert.equal(longshot.summary.targetHitRate, 100);
-  assert.equal(longshot.summary.avgLegs, 3);
-  assert.ok(longshot.daily.every((day) => day.legs <= 3));
+  assert.equal(longshot.summary.avgLegs, 4);
+  assert.ok(longshot.daily.every((day) => day.legs === 4));
 });
 
 test('ticket controls reject invalid values but keep legacy targets', () => {
@@ -179,7 +179,7 @@ test('ticket controls reject invalid values but keep legacy targets', () => {
   );
   assert.deepEqual(
     normalizeTicketControls({ strategy: 'unknown', minOdds: 999, maxLegs: 8 }),
-    { strategy: 'balanced', minOdds: 2.8, maxLegs: 3 }
+    { strategy: 'balanced', minOdds: 3.5, maxLegs: 3 }
   );
   // A target saved by an older build is still the user's real current shape.
   assert.deepEqual(

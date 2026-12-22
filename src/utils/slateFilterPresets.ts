@@ -72,20 +72,53 @@ export const ADVANCED_FILTER_KEYS = [
   'maxOddsInput',
 ] as const;
 
-export function presetFilters(id: SlateFilterPresetId): SlateFilterState {
+export function presetFilters(
+  id: SlateFilterPresetId,
+  current?: SlateFilterState
+): SlateFilterState {
   const preset = SLATE_FILTER_PRESETS.find((item) => item.id === id);
   const source = preset?.filters ?? DEFAULT_SLATE_FILTER_STATE;
-  return { ...source, marketSelections: [...source.marketSelections] };
+  return {
+    ...source,
+    marketSelections: [...source.marketSelections],
+    leagueIds: [...source.leagueIds],
+    // A preset describes narrowing, not how the list is ordered: keep the
+    // user's sort when one is already applied.
+    sortKey: current?.sortKey ?? source.sortKey,
+    sortDirection: current?.sortDirection ?? source.sortDirection,
+    // Free text is orthogonal to a preset: applying one must not clear the
+    // search the user typed, and typing one must not make the preset "custom".
+    search: current?.search ?? source.search,
+    fixtureView: current?.fixtureView ?? source.fixtureView,
+    compactCards: current?.compactCards ?? source.compactCards,
+    pickGrouping: current?.pickGrouping ?? source.pickGrouping,
+  };
 }
+
+/**
+ * Keys a preset owns. View preferences (sort, submode, density) and the
+ * free-text search are excluded: changing how the list is shown or what the
+ * user typed must not make the narrowing look "custom" (and must not trigger
+ * the replace prompt).
+ */
+const PRESET_KEYS = Object.keys(DEFAULT_SLATE_FILTER_STATE).filter(
+  (key) =>
+    key !== 'sortKey' &&
+    key !== 'sortDirection' &&
+    key !== 'search' &&
+    key !== 'fixtureView' &&
+    key !== 'compactCards' &&
+    key !== 'pickGrouping'
+) as ReadonlyArray<keyof SlateFilterState>;
 
 /** Friendly name for the current filter set, or `custom` when it was edited. */
 export function detectFilterPreset(
   filters: SlateFilterState
 ): SlateFilterPresetSelection {
   const match = SLATE_FILTER_PRESETS.find((preset) =>
-    Object.keys(DEFAULT_SLATE_FILTER_STATE).every((key) => {
-      const current = filters[key as keyof SlateFilterState];
-      const expected = preset.filters[key as keyof SlateFilterState];
+    PRESET_KEYS.every((key) => {
+      const current = filters[key];
+      const expected = preset.filters[key];
       return Array.isArray(current) && Array.isArray(expected)
         ? current.length === expected.length &&
             current.every((value, index) => value === expected[index])
@@ -100,7 +133,7 @@ export function activeFilterCount(
   scope: 'all' | 'advanced' = 'all'
 ): number {
   const keys = (
-    scope === 'advanced' ? ADVANCED_FILTER_KEYS : Object.keys(DEFAULT_SLATE_FILTER_STATE)
+    scope === 'advanced' ? ADVANCED_FILTER_KEYS : PRESET_KEYS
   ) as ReadonlyArray<keyof SlateFilterState>;
 
   return keys.reduce((count, key) => {

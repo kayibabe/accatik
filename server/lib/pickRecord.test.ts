@@ -71,6 +71,12 @@ test('pick records settle archived picks from their frozen prices and final scor
   );
   assert.equal(cover.wins, 2);
   assert.equal(note.wins, 2);
+
+  // Flat 1u at the frozen prices: the angle won one 2.00 and lost one, the
+  // cover won two 1.90s, and the note won a 2.00 and a 1.50.
+  assert.equal(angle.roi, 0);
+  assert.equal(cover.roi, 90);
+  assert.equal(note.roi, 75);
 });
 
 test('an archive with no finished priced fixtures reports empty records', async (t) => {
@@ -86,4 +92,5 @@ test('an archive with no finished priced fixtures reports empty records', async 
   const result = await computePickRecords('favorites');
   assert.equal(result.sampleFixtures, 0);
   assert.ok(result.records.every((entry) => entry.hitRate === null));
+  assert.ok(result.records.every((entry) => entry.roi === null));
 });

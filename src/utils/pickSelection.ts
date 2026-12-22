@@ -75,6 +75,15 @@ const WEAK_EVIDENCE_DOWNGRADES = new Set([
   'MARKET_CALIBRATION_SAMPLE',
 ]);
 
+/** Reader-facing wording for the confidence engine's downgrade codes. */
+const DOWNGRADE_LABEL: Record<string, string> = {
+  SAMPLE_UNCERTAINTY: 'the sample is small',
+  ODDS_FRESHNESS: 'the odds may be stale',
+  MARKET_CALIBRATION_BRIER: 'this market’s history is poorly calibrated',
+  MARKET_CALIBRATION_SAMPLE: 'too little history to calibrate this market',
+  MARKET_ROI_NEGATIVE: 'this market has lost money in settled results',
+};
+
 export type PickFilterId = 'status' | 'value' | 'confidence' | 'market' | 'timing';
 
 export interface PickFilterCheck {
@@ -179,53 +188,59 @@ export function evaluatePickCandidate(
   const checks: PickFilterCheck[] = [
     {
       id: 'status',
-      label: 'Framework status is QUALIFIED',
+      label: 'Our checks marked this market recommended',
       passed: framework?.status === 'QUALIFIED',
       detail: framework
         ? frameworkDecisionCopy(framework.status, framework.reasonCodes)
-        : 'No framework decision attached to this market',
+        : 'No rating attached to this market',
     },
     {
       id: 'value',
-      label: `Model edge ≥ ${fmtFixed(requiredEdgePts, 0)}pp, EV % > 0 and stressed EV % > 0`,
+      label: `Our edge is at least ${fmtFixed(
+        requiredEdgePts,
+        0
+      )} points and expected return is positive, even cautiously`,
       passed: valueOk,
       detail:
         edgePts === null
-          ? 'No framework value assessment'
-          : `Model edge ${fmtFixed(edgePts, 1, { sign: true })} pp · EV ${fmtPercent(
+          ? 'No value assessment for this market'
+          : `Our edge ${fmtFixed(edgePts, 1, { sign: true })} points · expected return ${fmtPercent(
               ev === null ? null : ev * 100,
               1
-            )} · stressed EV ${fmtPercent(
+            )} · cautious ${fmtPercent(
               evStress === null ? null : evStress * 100,
               1
             )}`,
     },
     {
       id: 'confidence',
-      label: 'Confidence ≥ Low, no stale-odds or thin-sample downgrade',
+      label:
+        'Enough evidence: confidence at least Low, with fresh odds and a usable sample',
       passed: confidenceOk,
       detail:
         confidence === null
-          ? 'No framework confidence assessment'
-          : `${confidence}${
+          ? 'No confidence assessment for this market'
+          : `Confidence ${confidence}${
               confidenceDowngrades.length
-                ? ` · downgraded: ${confidenceDowngrades.join(', ')}`
+                ? ` · weaker because: ${confidenceDowngrades
+                    .map((code) => DOWNGRADE_LABEL[code] ?? 'evidence is thin')
+                    .join(', ')}`
                 : ' · no downgrades'
             }`,
     },
     {
       id: 'market',
-      label: 'Fair probability from a complete book, not a one-sided approximation',
+      label: 'A fair chance from a complete set of odds, not a one-sided estimate',
       passed: marketComplete,
       detail: marketComplete
-        ? `Fair ${fmtPercent(angle.probability)} via ${
-            framework?.benchmarkBook ?? 'complete book'
+        ? `Fair chance ${fmtPercent(angle.probability)} from ${
+            framework?.benchmarkBook ?? 'a complete book'
           }`
-        : 'No de-vigged probability from a complete book',
+        : 'No fair chance from a complete book',
     },
     {
       id: 'timing',
-      label: 'Price is still pre-match',
+      label: 'The match has not started',
       passed: isPreMatchFixture(fixture),
       detail: isPreMatchFixture(fixture)
         ? `${fixture.kickoffTime} kickoff`

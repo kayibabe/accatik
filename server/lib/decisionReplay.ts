@@ -184,11 +184,17 @@ function summaryFromDecisions(
 /**
  * Joins the decision log to a slate. Scheduled fixtures keep their live
  * assessment; a completed or archived fixture gets the durable record instead.
+ * Detail surfaces have no live assessment, so they set `includeScheduled`.
  */
+export interface HydrateOptions {
+  includeScheduled?: boolean;
+}
+
 export async function hydrateFromDecisionLog(
   fixtures: Fixture[],
   dateIso: string,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  options: HydrateOptions = {}
 ): Promise<Fixture[]> {
   if (fixtures.length === 0) return fixtures;
   const file = await readDecisionFile(dateIso, nowMs);
@@ -204,7 +210,7 @@ export async function hydrateFromDecisionLog(
   return fixtures.map((fixture) => {
     // A scheduled fixture is assessed live on every request. The log is only a
     // fallback for the paths that never assess a kicked-off match.
-    if (fixture.status === 'Scheduled') return fixture;
+    if (fixture.status === 'Scheduled' && !options.includeScheduled) return fixture;
     const records = byFixture.get(fixture.id);
     if (!records || records.length === 0) return fixture;
 

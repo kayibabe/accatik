@@ -8,6 +8,7 @@ import type {
   MarketOption,
   PickRecordsResponse,
 } from '../types/fixtures.ts';
+import type { RefereeHistorySummary } from '../types/referee.ts';
 import { apiFetch } from '../utils/api.ts';
 import { groupRowsByDate } from '../utils/dateGroups.ts';
 import {
@@ -30,12 +31,12 @@ import {
 } from '../utils/valueVerdict.ts';
 import {
   marketProbability,
-  sortFixturesByProbability,
   sortMarketsByProbability,
 } from '../utils/probability.ts';
 import type { SortDirection, SortState } from '../utils/tableSort.ts';
 import { SORT_ASC, sortRows, toggleSort } from '../utils/tableSort.ts';
 import { resolvePick } from '../utils/pickResolver.ts';
+import { goalMarketParts } from '../utils/marketLadder.ts';
 import { isPreMatchFixture } from '../utils/priceQuality.ts';
 import {
   angleConfidence,
@@ -52,10 +53,12 @@ import {
   countMarketTypes,
   countModelEdges,
   countNoteBands,
+  countSlateFilters,
   hasMarketFilters,
   matchingMarkets,
   matchesSlateFilters,
   parseOddsInput,
+  toSlateFilters,
 } from '../utils/slateFilters.ts';
 import {
   DEFAULT_SLATE_FILTER_STATE,
@@ -69,22 +72,24 @@ import {
 import type { SlateFilterPresetSelection } from '../utils/slateFilterPresets.ts';
 import { DateGroups } from './ui/DateGroups.tsx';
 import { EmptyState, InlineLoading } from './ui/States.tsx';
-import { SectionNav } from './ui/DataStatus.tsx';
+import { LIST_PAGE_SIZE, ShowMoreFooter } from './ui/ShowMoreFooter.tsx';
+import { useMatchDetail } from './fixtures/MatchDetailProvider.tsx';
 import { ActiveFilterBar } from './fixtures/ActiveFilterBar.tsx';
 import { FixtureCard } from './fixtures/FixtureCard.tsx';
 import { FixtureFilters } from './fixtures/FixtureFilters.tsx';
 import { PickRecordSummary } from './fixtures/PickRecordSummary.tsx';
-import { SlateHeader } from './fixtures/SlateHeader.tsx';
+import { SlateHeader, shouldOfferRecapture } from './fixtures/SlateHeader.tsx';
 import type {
   ActiveFilterChip,
   FixtureCardModel,
-  StatusFilter,
-  SortMode,
 } from './fixtures/fixtureShared.ts';
 import {
   CONFIDENCE_FILTER_LABELS,
   marketTypeShortLabel,
 } from './fixtures/fixtureShared.ts';
+import { matchesStatusFilter, STATUS_FILTER_LABELS } from '../utils/fixtureStatus.ts';
+import { sortFixtures } from '../utils/fixtureSort.ts';
+import { competitionCounts } from '../utils/slateDesk.ts';
 
 interface FixtureBoardProps {
   fixtures: Fixture[];
@@ -102,6 +107,8 @@ interface FixtureBoardProps {
   selectedLegs: AccaLeg[];
   strategy: AccaStrategy;
   frameworkSlate?: FrameworkSlateSummary;
+  /** Card history per referee name, shipped with the slate. */
+  refereeSummaries?: Record<string, RefereeHistorySummary>;
   onToggleMarket: (fixture: Fixture, market: MarketOption) => void;
   deepAnalyses: Record<string, DeepAnalysisResponse>;
   analyzingIds: Record<string, boolean>;
@@ -128,6 +135,7 @@ export function FixtureBoard({
   selectedLegs,
   strategy,
   frameworkSlate,
+  refereeSummaries,
   onToggleMarket,
   deepAnalyses,
   analyzingIds,
@@ -138,8 +146,6 @@ export function FixtureBoard({
   activePreset: controlledPreset,
   onPresetChange,
 }: FixtureBoardProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCompetition, setSelectedCompetition] = useState<string>('ALL');
   // One object so the chips, the saved copy and the storage write agree.
   // App may own this value to sync filters to the signed-in user's account.
   const [internalFilters, setInternalFilters] = useState<SlateFilterState>(
@@ -150,17 +156,16 @@ export function FixtureBoard({
   );
   const filters = controlledFilters ?? internalFilters;
   const activePreset = controlledPreset ?? internalPreset;
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [sortMode, setSortMode] = useState<SortMode>('board');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
-  const [compactCards, setCompactCards] = useState(false);
-  const [visibleLimit, setVisibleLimit] = useState<number>(40);
-  // Default keeps the previous behaviour: most likely market first.
+  const [visibleLimit, setVisibleLimit] = useState<number>(LIST_PAGE_SIZE);
+  // The brief reads as a ladder: lines ascending, Over before Under. The
+  // probability-first order stays available from the column headers.
   const [marketSort, setMarketSort] = useState<SortState>({
-    key: 'fair',
-    direction: 'desc',
+    key: 'line',
+    direction: SORT_ASC,
   });
   const [pickRecords, setPickRecords] = useState<PickRecordsResponse | null>(null);
+  const { openFixture } = useMatchDetail();
 
   useEffect(() => {
     let cancelled = false;
@@ -187,7 +192,9 @@ export function FixtureBoard({
       return;
     }
     setInternalPreset(id);
-    if (id !== 'custom') setInternalFilters(presetFilters(id));
+    if (id !== 'custom') {
+      setInternalFilters((current) => presetFilters(id, current));
+    }
   };
 
   const updateFilters = (patch: Partial<SlateFilterState>) => {
@@ -201,8 +208,14 @@ export function FixtureBoard({
   };
 
   const resetSlateFilters = () => {
-    if (onFiltersChange) onFiltersChange(DEFAULT_SLATE_FILTER_STATE);
-    else setInternalFilters(DEFAULT_SLATE_FILTER_STATE);
+    // Sort is a view preference, not a filter: clearing filters keeps it.
+    const next: SlateFilterState = {
+      ...DEFAULT_SLATE_FILTER_STATE,
+      sortKey: filters.sortKey,
+      sortDirection: filters.sortDirection,
+    };
+    if (onFiltersChange) onFiltersChange(next);
+    else setInternalFilters(next);
     if (onPresetChange) onPresetChange('default');
     else setInternalPreset('default');
   };
@@ -222,6 +235,12 @@ export function FixtureBoard({
     note: noteFilter,
     marketType,
     marketSelections,
+    leagueIds,
+    search: searchQuery,
+    status,
+    sortKey,
+    sortDirection,
+    compactCards,
     minProbability,
     minModelEdge,
     kickoffWindowHours,
@@ -229,34 +248,20 @@ export function FixtureBoard({
   const minOdds = parseOddsInput(filters.minOddsInput);
   const maxOdds = parseOddsInput(filters.maxOddsInput);
 
-  // Filters are owned and persisted by App; search, status and competition
-  // stay session-only. A filter change only resets this board's visible slice.
+  // Filters are owned and persisted by App, search included. A filter change
+  // only resets this board's visible slice.
   useEffect(() => {
-    setVisibleLimit(40);
-  }, [
-    selectedDate,
-    searchQuery,
-    selectedCompetition,
-    statusFilter,
-    filters,
-    sortMode,
-  ]);
+    setVisibleLimit(LIST_PAGE_SIZE);
+  }, [selectedDate, filters]);
 
-  const slateFilters = useMemo(
-    () => ({
-      angle: filters.angle,
-      cover: filters.cover,
-      note: filters.note,
-      marketType: filters.marketType,
-      marketSelections: filters.marketSelections,
-      minProbability: filters.minProbability,
-      minOdds: parseOddsInput(filters.minOddsInput),
-      maxOdds: parseOddsInput(filters.maxOddsInput),
-      minModelEdge: filters.minModelEdge,
-      kickoffWindowHours: filters.kickoffWindowHours,
-    }),
-    [filters]
-  );
+  // A new matchday is a fresh page: briefs and the brief's column order belong
+  // to the date they were opened on, not to whatever replaces it.
+  useEffect(() => {
+    setExpandedIds({});
+    setMarketSort({ key: 'line', direction: SORT_ASC });
+  }, [selectedDate]);
+
+  const slateFilters = useMemo(() => toSlateFilters(filters), [filters]);
 
   // Selecting individual outcomes narrows against the full priced ladder; the
   // default grid also shows that ladder (see `boardDisplayMarkets`).
@@ -346,12 +351,9 @@ export function FixtureBoard({
   const marketChipsActive = hasMarketFilters(slateFilters);
 
   const hasSlateFilters =
-    angleFilter !== 'all' ||
-    coverFilter !== 'all' ||
-    noteFilter !== 'all' ||
-    marketChipsActive ||
-    minModelEdge > 0 ||
-    kickoffWindowHours > 0;
+    countSlateFilters(slateFilters) > 0 ||
+    leagueIds.length > 0 ||
+    status !== 'all';
 
   // What the sticky summary bar renders, one removable chip per active filter.
   const activeFilterChips: ActiveFilterChip[] = [];
@@ -359,29 +361,24 @@ export function FixtureBoard({
     activeFilterChips.push({
       key: 'search',
       label: `Search: ${searchQuery.trim()}`,
-      clear: () => setSearchQuery(''),
+      clear: () => updateFilters({ search: '' }),
     });
   }
-  if (selectedCompetition !== 'ALL') {
+  if (leagueIds.length > 0) {
     activeFilterChips.push({
       key: 'competition',
-      label: `League: ${selectedCompetition}`,
-      clear: () => setSelectedCompetition('ALL'),
+      label:
+        leagueIds.length === 1
+          ? `League: ${leagueIds[0]}`
+          : `Leagues: ${leagueIds.length}`,
+      clear: () => updateFilters({ leagueIds: [] }),
     });
   }
-  if (statusFilter !== 'all') {
+  if (status !== 'all') {
     activeFilterChips.push({
       key: 'status',
-      label: `Status: ${
-        statusFilter === 'odds'
-          ? 'With odds'
-          : statusFilter === 'upcoming'
-          ? 'Upcoming'
-          : statusFilter === 'played'
-          ? 'Live / finished'
-          : 'Void'
-      }`,
-      clear: () => setStatusFilter('all'),
+      label: `Status: ${STATUS_FILTER_LABELS[status]}`,
+      clear: () => updateFilters({ status: 'all' }),
     });
   }
   if (angleFilter !== 'all') {
@@ -461,9 +458,6 @@ export function FixtureBoard({
   }
 
   const resetAllFilters = () => {
-    setSearchQuery('');
-    setSelectedCompetition('ALL');
-    setStatusFilter('all');
     resetSlateFilters();
   };
 
@@ -481,44 +475,15 @@ export function FixtureBoard({
     return { total: fixtures.length, withOdds, upcoming, played, voided };
   }, [fixtures]);
 
-  const competitions = useMemo(() => {
-    const compCounts = new Map<string, number>();
-    for (const fixture of fixtures) {
-      compCounts.set(
-        fixture.competition,
-        (compCounts.get(fixture.competition) ?? 0) + 1
-      );
-    }
-    return Array.from(compCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 18)
-      .map(([name, count]) => ({ name, count }));
-  }, [fixtures]);
+  const competitions = useMemo(() => competitionCounts(fixtures), [fixtures]);
 
   // Search, status and competition narrow the pool before the slate filters,
   // so the facet counts describe what the chips would actually show.
   const baseFixtures = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return fixtures.filter((fixture) => {
-      if (statusFilter === 'odds' && !fixture.hasLiveOdds) return false;
-      if (
-        statusFilter === 'upcoming' &&
-        !(fixture.status === 'Scheduled' && !fixture.awaitingResult)
-      ) {
-        return false;
-      }
-      if (
-        statusFilter === 'played' &&
-        fixture.status !== 'Live' &&
-        fixture.status !== 'Finished'
-      ) {
-        return false;
-      }
-      if (statusFilter === 'void' && fixture.status !== 'Void') return false;
-      if (
-        selectedCompetition !== 'ALL' &&
-        fixture.competition !== selectedCompetition
-      ) {
+      if (!matchesStatusFilter(fixture, status)) return false;
+      if (leagueIds.length > 0 && !leagueIds.includes(fixture.competition)) {
         return false;
       }
       if (!query) return true;
@@ -526,10 +491,11 @@ export function FixtureBoard({
         fixture.homeTeam.toLowerCase().includes(query) ||
         fixture.awayTeam.toLowerCase().includes(query) ||
         fixture.competition.toLowerCase().includes(query) ||
-        fixture.country.toLowerCase().includes(query)
+        fixture.country.toLowerCase().includes(query) ||
+        (fixture.venue ?? '').toLowerCase().includes(query)
       );
     });
-  }, [fixtures, searchQuery, selectedCompetition, statusFilter]);
+  }, [fixtures, searchQuery, leagueIds, status]);
 
   const facetCounts = useMemo(
     () => ({
@@ -555,11 +521,16 @@ export function FixtureBoard({
       )
     );
 
-    return sortMode === 'probability'
-      ? sortFixturesByProbability(matching)
-      : matching;
+    return sortFixtures(matching, { key: sortKey, direction: sortDirection });
     // These helpers close over the per-fixture caches.
-  }, [baseFixtures, slateFilters, anglesByFixture, notesByFixture, sortMode]);
+  }, [
+    baseFixtures,
+    slateFilters,
+    anglesByFixture,
+    notesByFixture,
+    sortKey,
+    sortDirection,
+  ]);
 
   const selectedByFixture = useMemo(() => {
     const map = new Map<string, AccaLeg>();
@@ -593,24 +564,26 @@ export function FixtureBoard({
     setMarketSort((previous) => toggleSort(previous, key, defaultDirection));
   };
 
-  const hasFrozenPrices = fixtures.some(
-    (fixture) => fixture.status !== 'Scheduled' && fixture.markets.length > 0
-  );
-  const showRecapture = Boolean(
-    onRecapturePrices && (slateSource === 'archive' || hasFrozenPrices)
+  const showRecapture = shouldOfferRecapture(
+    fixtures,
+    slateSource,
+    onRecapturePrices
   );
   const pickLabel =
     strategy === 'probability' ? 'Highest chance' : 'Recommended';
-  const weeklyExposure = frameworkSlate?.caps
-    ? {
-        remainingUnits: frameworkSlate.caps.remainingWeeklyExposureUnits,
-        maxUnits: DEFAULT_FRAMEWORK_CONFIG.maxWeeklyExposureUnits,
-      }
-    : null;
+  const weeklyExposure = useMemo(
+    () =>
+      frameworkSlate?.caps
+        ? {
+            remainingUnits: frameworkSlate.caps.remainingWeeklyExposureUnits,
+            maxUnits: DEFAULT_FRAMEWORK_CONFIG.maxWeeklyExposureUnits,
+          }
+        : null,
+    [frameworkSlate]
+  );
 
-  const fixtureModels: FixtureCardModel[] = filteredFixtures
-    .slice(0, visibleLimit)
-    .map((fixture) => {
+  const fixtureModels = useMemo<FixtureCardModel[]>(() => {
+    return filteredFixtures.slice(0, visibleLimit).map((fixture) => {
       const isExpanded = Boolean(expandedIds[fixture.id]);
       // The tile grid follows the market chips too: a ≥70% filter hides
       // every 57% tile instead of just dropping the match.
@@ -621,6 +594,12 @@ export function FixtureBoard({
       const tableMarkets = isExpanded
         ? sortRows<MarketOption>(matchingMarkets(fixture, slateFilters), marketSort, {
             market: (market) => market.label,
+            line: (market) => {
+              const parts = goalMarketParts(market);
+              if (!parts) return null;
+              // Over before Under on the same line; other markets sink below.
+              return parts.line + (parts.side === 'U' ? 0.001 : 0);
+            },
             odds: (market) => market.odds,
             fair: (market) => marketProbability(market),
             book: (market) => market.bookmaker ?? '',
@@ -629,7 +608,8 @@ export function FixtureBoard({
           })
         : [];
       const deepAnalysis = deepAnalyses[fixture.id];
-      const analystNote = notesByFixture.get(fixture.id)?.text ?? null;
+      const note = notesByFixture.get(fixture.id);
+      const analystNote = note?.text ?? null;
       const noteMarket = noteMarketFor(fixture);
       const angle = angleFor(fixture);
       const isSettled =
@@ -672,13 +652,27 @@ export function FixtureBoard({
           valueVerdictsByFixture.get(fixture.id) ??
           buildValueVerdict(fixture, angle?.market ?? null, null),
         ticketImpact: ticketImpactsByFixture.get(fixture.id) ?? null,
-        angleOutcome: null,
-        coverOutcome: null,
+        angleOutcome:
+          angle && isSettled
+            ? evaluateMarketSettlement(fixture, angle.market)
+            : null,
+        coverOutcome:
+          angle?.cover && isSettled
+            ? evaluateMarketSettlement(fixture, angle.cover)
+            : null,
         analystNote,
         noteBand: noteMarket
           ? angleConfidence(marketProbability(noteMarket))
           : null,
-        noteOutcome: null,
+        // Each line is graded from its own words, so a settled match
+        // qualifies the read even when the book never priced the selection
+        // it names — and a line that names no single bet stays ungraded.
+        noteOutcome: gradeNoteOutcome(fixture, note?.gradeable, isSettled),
+        modelAdviceOutcome: gradeNoteOutcome(
+          fixture,
+          fixture.modelAdvice,
+          isSettled
+        ),
         weeklyExposure,
         shortestPrice: angle?.shortestPrice ?? null,
         isPreMatch: isPreMatchFixture(fixture),
@@ -686,36 +680,33 @@ export function FixtureBoard({
         modelEdge: bestModelEdge(fixture),
         showModelEdge: minModelEdge > 0,
         marketChipsActive,
-      };
-    })
-    .map((model) => {
-      const { fixture } = model;
-      const note = notesByFixture.get(fixture.id);
-      return {
-        ...model,
-        angleOutcome:
-          model.angle && model.isSettled
-            ? evaluateMarketSettlement(fixture, model.angle.market)
-            : null,
-        coverOutcome:
-          model.angle?.cover && model.isSettled
-            ? evaluateMarketSettlement(fixture, model.angle.cover)
-            : null,
-        // Each line is graded from its own words, so a settled match
-        // qualifies the read even when the book never priced the selection
-        // it names — and a line that names no single bet stays ungraded.
-        noteOutcome: gradeNoteOutcome(
-          fixture,
-          note?.gradeable,
-          model.isSettled
-        ),
-        modelAdviceOutcome: gradeNoteOutcome(
-          fixture,
-          fixture.modelAdvice,
-          model.isSettled
-        ),
+        refereeSummary: fixture.referee
+          ? refereeSummaries?.[fixture.referee] ?? null
+          : null,
       };
     });
+  }, [
+    filteredFixtures,
+    visibleLimit,
+    expandedIds,
+    slateFilters,
+    marketSort,
+    marketPools,
+    deepAnalyses,
+    analyzingIds,
+    analysisErrors,
+    selectedByFixture,
+    anglesByFixture,
+    notesByFixture,
+    valueVerdictsByFixture,
+    ticketImpactsByFixture,
+    refereeSummaries,
+    strategy,
+    pickLabel,
+    weeklyExposure,
+    minModelEdge,
+    marketChipsActive,
+  ]);
 
   const fixtureGroups = useMemo(
     () =>
@@ -751,21 +742,13 @@ export function FixtureBoard({
       <div className="flex justify-end">
         <button
           type="button"
-          onClick={() => setCompactCards((value) => !value)}
+          onClick={() => updateFilters({ compactCards: !compactCards })}
           aria-pressed={compactCards}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
         >
           {compactCards ? 'Comfortable cards' : 'Compact cards'}
         </button>
       </div>
-
-      <SectionNav
-        label="On this page"
-        items={[
-          { id: 'slate-filters', label: 'Filters' },
-          { id: 'slate-results', label: 'Results' },
-        ]}
-      />
 
       <FixtureFilters
         filters={filters}
@@ -775,13 +758,23 @@ export function FixtureBoard({
         onResetSlateFilters={resetSlateFilters}
         hasSlateFilters={hasSlateFilters}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        selectedCompetition={selectedCompetition}
-        onCompetitionChange={setSelectedCompetition}
-        statusFilter={statusFilter}
-        onStatusChange={setStatusFilter}
-        sortMode={sortMode}
-        onSortModeChange={setSortMode}
+        onSearchChange={(value) => updateFilters({ search: value })}
+        leagueIds={leagueIds}
+        onToggleLeague={(name) =>
+          updateFilters({
+            leagueIds: leagueIds.includes(name)
+              ? leagueIds.filter((item) => item !== name)
+              : [...leagueIds, name],
+          })
+        }
+        onClearLeagues={() => updateFilters({ leagueIds: [] })}
+        status={status}
+        onStatusChange={(value) => updateFilters({ status: value })}
+        sortKey={sortKey}
+        sortDirection={sortDirection}
+        onSortChange={(key, direction) =>
+          updateFilters({ sortKey: key, sortDirection: direction })
+        }
         counts={counts}
         baseCount={baseFixtures.length}
         competitions={competitions}
@@ -832,6 +825,7 @@ export function FixtureBoard({
                       marketChipsActive={marketChipsActive}
                       marketSort={marketSort}
                       onMarketSort={handleMarketSort}
+                      onOpenFixture={openFixture ?? undefined}
                       onToggleExpanded={() => toggleExpanded(model.fixture.id)}
                       onToggleMarket={(market) =>
                         onToggleMarket(model.fixture, market)
@@ -845,30 +839,15 @@ export function FixtureBoard({
               )}
             />
 
-            {filteredFixtures.length > visibleLimit && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
-                <span className="font-mono tabular-nums text-slate-600">
-                  Viewing first {Math.min(visibleLimit, filteredFixtures.length)} of{' '}
-                  {filteredFixtures.length} matches
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit((previous) => previous + 40)}
-                    className="rounded-lg bg-emerald-700 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-800 cursor-pointer"
-                  >
-                    Show 40 More
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setVisibleLimit(filteredFixtures.length)}
-                    className="rounded-lg bg-slate-100 px-3.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-200 cursor-pointer"
-                  >
-                    Show All ({filteredFixtures.length})
-                  </button>
-                </div>
-              </div>
-            )}
+            <ShowMoreFooter
+              shown={Math.min(visibleLimit, filteredFixtures.length)}
+              total={filteredFixtures.length}
+              noun="matches"
+              onShowMore={() =>
+                setVisibleLimit((previous) => previous + LIST_PAGE_SIZE)
+              }
+              onShowAll={() => setVisibleLimit(filteredFixtures.length)}
+            />
           </>
         )}
       </div>

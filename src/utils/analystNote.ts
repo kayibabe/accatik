@@ -43,6 +43,20 @@ function recordedNoteMarket(fixture: Fixture): MarketOption | undefined {
 }
 
 /**
+ * True when a line names two bets at once ("Maroons or draw and -3.5 goals").
+ * Such a line is a combination: grading only its first half would claim a
+ * result the wording never described.
+ */
+function namesCombination(note: string): boolean {
+  const lower = note.toLowerCase();
+  if (/\bcombo\b/.test(lower)) return true;
+  const namesGoals =
+    /\b(?:over|under)\s+\d/.test(lower) ||
+    /[+-]\s?\d+(?:\.\d+)?\s*goals?\b/.test(lower);
+  return namesGoals && /\band\b/.test(lower);
+}
+
+/**
  * Reads an advice line into the one bet it names. Generic guidance and advice
  * covering two different bets ("Use Double Chance or Over 1.5 Goals...") return
  * null: the note is text, not a bet, and a result is never invented for it.
@@ -53,6 +67,7 @@ function parseAdviceIntent(
 ): AdviceIntent | null {
   // The server's generic fallback is guidance, never a pick.
   if (GENERIC_ADVICE.test(note)) return null;
+  if (namesCombination(note)) return null;
 
   const lower = note.toLowerCase();
   const draw = /\bdraw\b/.test(lower);

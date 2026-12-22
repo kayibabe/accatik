@@ -3,9 +3,13 @@ import { Search } from 'lucide-react';
 import {
   AdvancedFilters,
   FilterChipGroup,
+  LeagueChips,
 } from '../ui/Filters.tsx';
 import type { SlateFilterState } from '../../utils/slateFilterState.ts';
-import type { SlateFilterPresetSelection } from '../../utils/slateFilterPresets.ts';
+import type {
+  SlateFilterPresetId,
+  SlateFilterPresetSelection,
+} from '../../utils/slateFilterPresets.ts';
 import {
   SLATE_FILTER_PRESETS,
   activeFilterCount,
@@ -22,7 +26,15 @@ import {
 import type { AngleFilter } from '../../utils/slateFilters.ts';
 import type { AngleConfidence } from '../../utils/recommendedAngle.ts';
 import type { FixtureFacetCounts } from './types.ts';
-import type { StatusFilter, SortMode } from './fixtureShared.ts';
+import type { StatusFilter } from '../../utils/fixtureStatus.ts';
+import {
+  STATUS_FILTER_IDS,
+  STATUS_FILTER_LABELS,
+} from '../../utils/fixtureStatus.ts';
+import type { FixtureSortKey } from '../../utils/fixtureSort.ts';
+import { FIXTURE_SORT_CHOICES } from '../../utils/fixtureSort.ts';
+import type { SortDirection } from '../../utils/tableSort.ts';
+import { RecordSortControl } from '../ui/RecordList.tsx';
 import { CONFIDENCE_FILTER_LABELS } from './fixtureShared.ts';
 
 interface FixtureCounts {
@@ -42,12 +54,14 @@ interface FixtureFiltersProps {
   hasSlateFilters: boolean;
   searchQuery: string;
   onSearchChange: (value: string) => void;
-  selectedCompetition: string;
-  onCompetitionChange: (value: string) => void;
-  statusFilter: StatusFilter;
+  leagueIds: string[];
+  onToggleLeague: (name: string) => void;
+  onClearLeagues: () => void;
+  status: StatusFilter;
   onStatusChange: (value: StatusFilter) => void;
-  sortMode: SortMode;
-  onSortModeChange: (value: SortMode) => void;
+  sortKey: FixtureSortKey;
+  sortDirection: SortDirection;
+  onSortChange: (key: FixtureSortKey, direction: SortDirection) => void;
   counts: FixtureCounts;
   baseCount: number;
   competitions: ReadonlyArray<{ name: string; count: number }>;
@@ -80,12 +94,14 @@ export function FixtureFilters({
   hasSlateFilters,
   searchQuery,
   onSearchChange,
-  selectedCompetition,
-  onCompetitionChange,
-  statusFilter,
+  leagueIds,
+  onToggleLeague,
+  onClearLeagues,
+  status,
   onStatusChange,
-  sortMode,
-  onSortModeChange,
+  sortKey,
+  sortDirection,
+  onSortChange,
   counts,
   baseCount,
   competitions,
@@ -109,19 +125,39 @@ export function FixtureFilters({
   // SlateFilterState keys that activeFilterCount knows about.
   const advancedActiveCount =
     activeFilterCount(filters, 'advanced') +
-    (selectedCompetition === 'ALL' ? 0 : 1) +
+    (leagueIds.length === 0 ? 0 : 1) +
     (marketSelections.length > 0 ? 1 : 0);
   const [advancedOpen, setAdvancedOpen] = useState(
     () => advancedActiveCount > 0
   );
+  // A preset replaces the whole filter state, so applying one over manual
+  // refinements asks first instead of silently discarding them.
+  const [pendingPreset, setPendingPreset] =
+    useState<SlateFilterPresetId | null>(null);
+  const pendingPresetLabel = SLATE_FILTER_PRESETS.find(
+    (preset) => preset.id === pendingPreset
+  )?.label;
 
-  const statusOptions: ReadonlyArray<{ id: StatusFilter; label: string }> = [
-    { id: 'all', label: `All Today (${counts.total})` },
-    { id: 'odds', label: `With Odds (${counts.withOdds})` },
-    { id: 'upcoming', label: `Upcoming (${counts.upcoming})` },
-    { id: 'played', label: `Live / Finished (${counts.played})` },
-    { id: 'void', label: `Void (${counts.voided})` },
-  ];
+  const requestPreset = (id: SlateFilterPresetId) => {
+    if (activePreset === 'custom' && id !== 'default') {
+      setPendingPreset(id);
+      return;
+    }
+    setPendingPreset(null);
+    onPresetChange(id);
+  };
+
+  const statusCounts: Record<StatusFilter, number> = {
+    all: counts.total,
+    odds: counts.withOdds,
+    upcoming: counts.upcoming,
+    played: counts.played,
+    void: counts.voided,
+  };
+  const statusOptions = STATUS_FILTER_IDS.map((id) => ({
+    id,
+    label: `${STATUS_FILTER_LABELS[id]} (${statusCounts[id]})`,
+  }));
 
   return (
     <div id="slate-filters" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -140,7 +176,7 @@ export function FixtureFilters({
               <button
                 key={preset.id}
                 type="button"
-                onClick={() => onPresetChange(preset.id)}
+                onClick={() => requestPreset(preset.id)}
                 aria-pressed={activePreset === preset.id}
                 title={preset.description}
                 className={`rounded-full border px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 ${
@@ -158,6 +194,33 @@ export function FixtureFilters({
               </span>
             )}
           </div>
+          {pendingPreset && activePreset === 'custom' && (
+            <div
+              role="status"
+              className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900"
+            >
+              <span>
+                Replace your custom filters with “{pendingPresetLabel}”?
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onPresetChange(pendingPreset);
+                  setPendingPreset(null);
+                }}
+                className="font-semibold underline underline-offset-2 hover:text-amber-950 cursor-pointer"
+              >
+                Apply
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingPreset(null)}
+                className="text-amber-800 hover:text-amber-950 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col gap-3 sm:flex-row">
@@ -170,36 +233,20 @@ export function FixtureFilters({
               type="search"
               value={searchQuery}
               onChange={(event) => onSearchChange(event.target.value)}
-              placeholder="Search team, league, or country…"
+              placeholder="Search team, league, country or venue…"
               aria-label="Search this matchday"
               className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-600 focus:border-emerald-700 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-700/20"
             />
           </div>
-          <div
-            role="group"
-            aria-label="Sort fixtures"
-            className="flex shrink-0 items-center gap-1 rounded-lg bg-slate-100 p-1"
-          >
-            {(
-              [
-                { id: 'board', label: 'Board Order' },
-                { id: 'probability', label: 'Most Likely First' },
-              ] as const
-            ).map((mode) => (
-              <button
-                key={mode.id}
-                type="button"
-                onClick={() => onSortModeChange(mode.id)}
-                aria-pressed={sortMode === mode.id}
-                className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                  sortMode === mode.id
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {mode.label}
-              </button>
-            ))}
+          <div className="shrink-0">
+            <RecordSortControl
+              value={sortKey}
+              direction={sortDirection}
+              choices={FIXTURE_SORT_CHOICES}
+              onChange={(key, direction) =>
+                onSortChange(key as FixtureSortKey, direction)
+              }
+            />
           </div>
         </div>
 
@@ -213,9 +260,9 @@ export function FixtureFilters({
                 key={option.id}
                 type="button"
                 onClick={() => onStatusChange(option.id)}
-                aria-pressed={statusFilter === option.id}
+                aria-pressed={status === option.id}
                 className={`whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
-                  statusFilter === option.id
+                  status === option.id
                     ? 'bg-emerald-700 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
                 }`}
@@ -247,39 +294,12 @@ export function FixtureFilters({
             <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
               Competition
             </p>
-            <div
-              role="group"
-              aria-label="Filter by competition"
-              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
-            >
-              <button
-                type="button"
-                onClick={() => onCompetitionChange('ALL')}
-                aria-pressed={selectedCompetition === 'ALL'}
-                className={`shrink-0 rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
-                  selectedCompetition === 'ALL'
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
-                }`}
-              >
-                All Competitions
-              </button>
-              {competitions.map((competition) => (
-                <button
-                  key={competition.name}
-                  type="button"
-                  onClick={() => onCompetitionChange(competition.name)}
-                  aria-pressed={selectedCompetition === competition.name}
-                  className={`shrink-0 rounded-md px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
-                    selectedCompetition === competition.name
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
-                  }`}
-                >
-                  {competition.name} ({competition.count})
-                </button>
-              ))}
-            </div>
+            <LeagueChips
+              competitions={competitions}
+              value={leagueIds}
+              onToggle={onToggleLeague}
+              onClear={onClearLeagues}
+            />
           </div>
 
           <FilterChipGroup
@@ -458,7 +478,7 @@ export function FixtureFilters({
             onClick={onResetSlateFilters}
             className="shrink-0 text-xs font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-900 cursor-pointer"
           >
-            Reset insight, market &amp; price filters
+            Reset all filters
           </button>
         )}
       </div>

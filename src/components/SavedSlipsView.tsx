@@ -1,6 +1,10 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import type { AccaLeg, Fixture, SavedTicket } from '../types/fixtures.ts';
+import type {
+  MatchDetailPackage,
+  MatchDetailResponse,
+} from '../types/matchDetail.ts';
 import { formatTicketForCopy } from '../utils/accaMath.ts';
 import {
   resolveSettlementPool,
@@ -60,7 +64,7 @@ interface SavedSlipsViewProps {
   onLoadMatchDetails: (
     dateIso: string,
     fixtureIds: string[]
-  ) => Promise<Fixture[]>;
+  ) => Promise<MatchDetailResponse>;
 }
 
 const RESULT_REQUEST_BATCH = 20;
@@ -88,6 +92,9 @@ export function SavedSlipsView({
     legs: AccaLeg[];
   } | null>(null);
   const [matchDetails, setMatchDetails] = useState<Record<string, Fixture>>({});
+  const [matchDetailPackages, setMatchDetailPackages] = useState<
+    Record<string, MatchDetailPackage>
+  >({});
   const [isLoadingMatchDetail, setIsLoadingMatchDetail] = useState(false);
   const [matchDetailError, setMatchDetailError] = useState<string | null>(null);
   const matchDetailRequestRef = useRef(0);
@@ -152,13 +159,23 @@ export function SavedSlipsView({
     setIsLoadingMatchDetail(true);
 
     try {
-      const fixtures = await onLoadMatchDetails(dateIso, [fixtureId]);
+      const response = await onLoadMatchDetails(dateIso, [fixtureId]);
       if (requestId !== matchDetailRequestRef.current) return;
 
-      const detail = fixtures.find((entry) => entry.id === fixtureId);
+      const detail = response.fixtures.find((entry) => entry.id === fixtureId);
       if (detail) {
         setMatchDetails((prev) => ({ ...prev, [detail.id]: detail }));
-      } else {
+      }
+      const detailPackage = response.packages.find(
+        (entry) => entry.fixtureId === fixtureId
+      );
+      if (detailPackage) {
+        setMatchDetailPackages((prev) => ({
+          ...prev,
+          [detailPackage.fixtureId]: detailPackage,
+        }));
+      }
+      if (!detail) {
         setMatchDetailError(
           'No archived board is stored for this matchday — showing the saved picks and result only.'
         );
@@ -345,6 +362,7 @@ export function SavedSlipsView({
           ticket={selectedMatch.ticket}
           legs={selectedMatch.legs}
           fixture={matchDetails[selectedMatch.legs[0].fixtureId] ?? null}
+          detail={matchDetailPackages[selectedMatch.legs[0].fixtureId] ?? null}
           settlementFixture={selectedSettlementFixture}
           isLoading={isLoadingMatchDetail}
           error={matchDetailError}

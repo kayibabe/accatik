@@ -41,6 +41,12 @@ export interface QualificationCandidate {
   confidence?: ConfidenceClass;
   /** §10.5 context, present only for team-goals markets. */
   marketContext?: TeamGoalsContext | null;
+  /**
+   * The market's settled flat-stake ROI is below the floor with enough
+   * samples to mean it: the model keeps finding an edge the results do not
+   * support, so the selection is held rather than trusted.
+   */
+  marketRoiNegative?: boolean;
 }
 
 export interface QualificationResult {
@@ -103,6 +109,7 @@ export function qualifyCandidate(
   }
 
   if (value.outlier) holds.push('EDGE_OUTLIER');
+  if (candidate.marketRoiNegative) holds.push('MARKET_ROI_NEGATIVE');
   if (actions.includes('review')) holds.push('SUITABILITY_REVIEW');
   if (candidate.flags.includes('SIGNAL_CONFLICT')) holds.push('SIGNAL_CONFLICT');
   if (!candidate.oddsAgeOk) holds.push('STALE_ODDS');

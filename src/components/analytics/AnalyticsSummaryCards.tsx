@@ -80,7 +80,7 @@ export function AnalyticsSummaryCards({
       </MetricGrid>
       <p className="flex items-center gap-1 text-xs text-slate-600">
         Flat-stake research record, not real money. Closing line value is
-        tracked in the shadow ledger, not in this archive.
+        tracked in the simulated ledger, not in this record.
         <InfoHint infoKey="clv" /> {researchCopy.verifyPrices}
       </p>
     </section>

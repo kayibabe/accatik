@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildScorelineMatrix,
   dcTau,
+  deriveGoalDistribution,
   deriveMarketProbabilities,
   matrixConsistencyFailures,
   matrixProbability,
@@ -97,4 +98,20 @@ test('team-goal probabilities are internally consistent', () => {
       );
     }
   }
+});
+
+test('total-goals distribution sums the matrix and matches its over lines', () => {
+  const built = buildScorelineMatrix(1.7, 1.05, 0.03, 10);
+  const bins = deriveGoalDistribution(built.matrix);
+  const probabilities = deriveMarketProbabilities(built.matrix);
+
+  assert.equal(bins.length, 21);
+  assert.ok(close(bins.at(-1)?.cumulative ?? 0, 1, 1e-12));
+  assert.ok(close(bins.reduce((sum, bin) => sum + bin.probability, 0), 1, 1e-12));
+
+  // Over 2.5 goals is everything above two goals.
+  const over25 = bins
+    .filter((bin) => bin.goals > 2.5)
+    .reduce((sum, bin) => sum + bin.probability, 0);
+  assert.ok(close(over25, probabilities['GOALS-O2.5'], 1e-12));
 });

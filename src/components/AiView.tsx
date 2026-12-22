@@ -17,16 +17,24 @@ import type {
   AiAccumulatorResponse,
   AiBriefingResponse,
   AiPerformanceResponse,
+  AiPerformanceRow,
   AiPick,
   AiRiskMode,
   AiTicketLeg,
 } from '../types/ai.ts';
 import { apiFetch } from '../utils/api.ts';
 import { fmtSignedPercent, fmtUnits } from '../utils/format.ts';
+import {
+  makeSortHandler,
+  sortRows,
+  type SortState,
+} from '../utils/tableSort.ts';
 import { DataCard, InfoHint, MetricCard, MetricGrid } from './ui/DataCard.tsx';
 import { MarketLabelText } from './ui/MarketLabel.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
 import { EmptyState, ErrorState, InlineLoading, LoadingState } from './ui/States.tsx';
+import { SortableTh } from './SortableTh.tsx';
+import { useMatchDetail } from './fixtures/MatchDetailProvider.tsx';
 import { frameworkTone, pnlTone } from '../utils/uiTone.ts';
 import { aiPicksSummary } from '../utils/aiPicksSummary.ts';
 import { researchCopy } from '../utils/researchCopy.ts';
@@ -190,6 +198,131 @@ function DecisionChain({
 }
 
 /**
+ * Settled AI Desk record by model-score band. Every column sorts, including
+ * the overall row, which stays first until the user asks for another order.
+ */
+function AiPerformanceTable({ rows }: { rows: AiPerformanceRow[] }) {
+  const [sort, setSort] = useState<SortState>({ key: null, direction: 'asc' });
+  const onSort = makeSortHandler(setSort);
+  const sortedRows = useMemo(
+    () =>
+      sortRows([...rows], sort, {
+        label: (row) => row.label,
+        settled: (row) => row.settled,
+        hitRate: (row) => row.hitRate,
+        roi: (row) => row.roiPct,
+        profit: (row) => row.profitUnits,
+        avgScore: (row) => row.avgAiScore,
+      }),
+    [rows, sort]
+  );
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[520px] text-left text-sm">
+        <caption className="sr-only">
+          Archived AI Desk performance by model-score band
+        </caption>
+        <thead>
+          <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+            <SortableTh
+              label="Model score"
+              columnKey="label"
+              sort={sort}
+              onSort={onSort}
+              className="py-2 pr-3 font-semibold"
+            />
+            <SortableTh
+              label="Settled"
+              columnKey="settled"
+              sort={sort}
+              onSort={onSort}
+              defaultDirection="desc"
+              align="right"
+              className="py-2 pr-3 font-semibold"
+            />
+            <SortableTh
+              label="Hit rate"
+              columnKey="hitRate"
+              sort={sort}
+              onSort={onSort}
+              defaultDirection="desc"
+              align="right"
+              className="py-2 pr-3 font-semibold"
+            />
+            <SortableTh
+              label="ROI"
+              columnKey="roi"
+              sort={sort}
+              onSort={onSort}
+              defaultDirection="desc"
+              align="right"
+              className="py-2 pr-3 font-semibold"
+            />
+            <SortableTh
+              label="Profit"
+              columnKey="profit"
+              sort={sort}
+              onSort={onSort}
+              defaultDirection="desc"
+              align="right"
+              className="py-2 pr-3 font-semibold"
+            />
+            <SortableTh
+              label="Avg score"
+              columnKey="avgScore"
+              sort={sort}
+              onSort={onSort}
+              defaultDirection="desc"
+              align="right"
+              className="py-2 font-semibold"
+            />
+          </tr>
+        </thead>
+        <tbody>
+          {sortedRows.map((row) => (
+            <tr key={row.key} className="border-b border-slate-100 last:border-0">
+              <td
+                className={`py-2 pr-3 ${
+                  row.key === 'overall'
+                    ? 'font-semibold text-slate-800'
+                    : 'text-slate-600'
+                }`}
+              >
+                {row.label}
+              </td>
+              <td className="py-2 pr-3 text-right font-mono text-slate-700">
+                {row.settled}
+              </td>
+              <td className="py-2 pr-3 text-right font-mono text-slate-700">
+                {row.hitRate === null ? '—' : `${row.hitRate.toFixed(1)}%`}
+              </td>
+              <td
+                className={`py-2 pr-3 text-right font-mono ${pnlTone(
+                  row.roiPct ?? 0
+                )}`}
+              >
+                {fmtSignedPercent(row.roiPct)}
+              </td>
+              <td
+                className={`py-2 pr-3 text-right font-mono ${pnlTone(
+                  row.profitUnits
+                )}`}
+              >
+                {fmtUnits(row.profitUnits)}
+              </td>
+              <td className="py-2 text-right font-mono text-slate-700">
+                {row.avgAiScore === null ? '—' : row.avgAiScore.toFixed(1)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
  * Free AI football desk. All numbers come from the server's local ensemble;
  * an optional free-tier language model only adds short explanations.
  */
@@ -220,6 +353,42 @@ export function AiView({
     scope: 'load' | 'generate';
     message: string;
   } | null>(null);
+  const { openFixture } = useMatchDetail();
+
+  /**
+   * The AI rows carry only a pick summary. Build the thin fixture shell and
+   * let the archived matchday package supply identity and prices.
+   */
+  const openFixtureSummary = (summary: {
+    fixtureId: string;
+    homeTeam: string;
+    awayTeam: string;
+    competition: string;
+    kickoffTime: string;
+    country?: string;
+    kickoffTimestamp?: number | null;
+  }) => {
+    openFixture?.({
+      id: summary.fixtureId,
+      homeTeam: summary.homeTeam,
+      awayTeam: summary.awayTeam,
+      competition: summary.competition,
+      country: summary.country ?? '',
+      matchDate: displayDate,
+      matchDateIso: selectedDate,
+      kickoffTime: summary.kickoffTime,
+      kickoffTimestamp: summary.kickoffTimestamp ?? undefined,
+      status: 'Scheduled',
+      venue: '',
+      formHome: '',
+      formAway: '',
+      tacticalSummary: '',
+      recommendedPickId: '',
+      hasLiveOdds: false,
+      markets: [],
+    });
+  };
+
   // Rapid date/strategy/filter changes can leave older requests in flight.
   const loadRequestRef = useRef(0);
   const generateRequestRef = useRef(0);
@@ -374,7 +543,7 @@ export function AiView({
         eyebrow="AI FOOTBALL ANALYTICS · FREE MODELS"
         title="AI Desk"
         scope="research"
-        description="A free local ensemble reads the slate, analytics, ROI research, shadow ledger and provenance, then ranks today's priced selections by stressed expected value. An optional free-tier language model adds plain-English notes only."
+        description="A free local ensemble reads the slate, analytics, ROI research, simulated ledger and provenance, then ranks today's priced selections by stressed expected value. An optional free-tier language model adds plain-English notes only."
         meta={<span className="font-mono">{displayDate} · {strategy} strategy</span>}
         actions={
           <>
@@ -543,45 +712,7 @@ export function AiView({
                 No AI Desk snapshots have been archived yet. Generate a briefing to start the record.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[520px] text-left text-sm">
-                  <caption className="sr-only">
-                    Archived AI Desk performance by model-score band
-                  </caption>
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                      <th scope="col" className="py-2 pr-3 font-semibold">Model score</th>
-                      <th scope="col" className="py-2 pr-3 text-right font-semibold">Settled</th>
-                      <th scope="col" className="py-2 pr-3 text-right font-semibold">Hit rate</th>
-                      <th scope="col" className="py-2 pr-3 text-right font-semibold">ROI</th>
-                      <th scope="col" className="py-2 pr-3 text-right font-semibold">Profit</th>
-                      <th scope="col" className="py-2 text-right font-semibold">Avg score</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {performance.rows.map((row) => (
-                      <tr key={row.key} className="border-b border-slate-100 last:border-0">
-                        <td className={`py-2 pr-3 ${row.key === 'overall' ? 'font-semibold text-slate-800' : 'text-slate-600'}`}>
-                          {row.label}
-                        </td>
-                        <td className="py-2 pr-3 text-right font-mono text-slate-700">{row.settled}</td>
-                        <td className="py-2 pr-3 text-right font-mono text-slate-700">
-                          {row.hitRate === null ? '—' : `${row.hitRate.toFixed(1)}%`}
-                        </td>
-                        <td className={`py-2 pr-3 text-right font-mono ${pnlTone(row.roiPct ?? 0)}`}>
-                          {fmtSignedPercent(row.roiPct)}
-                        </td>
-                        <td className={`py-2 pr-3 text-right font-mono ${pnlTone(row.profitUnits)}`}>
-                          {fmtUnits(row.profitUnits)}
-                        </td>
-                        <td className="py-2 text-right font-mono text-slate-700">
-                          {row.avgAiScore === null ? '—' : row.avgAiScore.toFixed(1)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <AiPerformanceTable rows={performance.rows} />
             )}
             <p className="text-xs leading-relaxed text-slate-500">
               Each fixture/market is counted once per matchday using the newest archived snapshot.
@@ -678,9 +809,24 @@ export function AiView({
                             <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
                               #{index + 1} · {pick.competition} · {pick.kickoffTime}
                             </p>
-                            <p className="truncate text-sm font-bold text-slate-900">
-                              {pick.homeTeam} <span className="text-slate-600">vs</span> {pick.awayTeam}
-                            </p>
+                            {openFixture ? (
+                              <button
+                                type="button"
+                                onClick={() => openFixtureSummary(pick)}
+                                title="Open match detail"
+                                className="block max-w-full truncate text-left text-sm font-bold text-slate-900 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                              >
+                                {pick.homeTeam}{' '}
+                                <span className="text-slate-600">vs</span>{' '}
+                                {pick.awayTeam}
+                              </button>
+                            ) : (
+                              <p className="truncate text-sm font-bold text-slate-900">
+                                {pick.homeTeam}{' '}
+                                <span className="text-slate-600">vs</span>{' '}
+                                {pick.awayTeam}
+                              </p>
+                            )}
                             <p className="mt-0.5 text-sm text-slate-600">
                               <MarketLabelText label={pick.label} marketType={pick.marketType} />{' '}
                               <span className="font-mono font-semibold text-slate-900">@ {pick.odds.toFixed(2)}</span>
@@ -844,9 +990,20 @@ export function AiView({
                         <li key={`${leg.fixtureId}:${leg.marketId}`} className="flex gap-2 rounded-lg border border-slate-200 p-2.5">
                           <span className="font-mono text-xs font-bold text-slate-600">{index + 1}</span>
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold text-slate-800">
-                              {leg.homeTeam} v {leg.awayTeam}
-                            </p>
+                            {openFixture ? (
+                              <button
+                                type="button"
+                                onClick={() => openFixtureSummary(leg)}
+                                title="Open match detail"
+                                className="block max-w-full truncate text-left text-sm font-semibold text-slate-800 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                              >
+                                {leg.homeTeam} v {leg.awayTeam}
+                              </button>
+                            ) : (
+                              <p className="truncate text-sm font-semibold text-slate-800">
+                                {leg.homeTeam} v {leg.awayTeam}
+                              </p>
+                            )}
                             <p className="text-xs text-slate-500">
                               <MarketLabelText label={leg.label} marketType={leg.marketType} /> · <span className="font-mono">{leg.odds.toFixed(2)}</span> · {leg.band}
                             </p>

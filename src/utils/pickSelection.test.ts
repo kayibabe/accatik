@@ -112,22 +112,24 @@ test('each hard filter independently keeps a leg out of the slip', () => {
     {
       id: 'status',
       options: { ...base, status: 'CONDITIONAL_REVIEW' },
-      failed: 'Framework status is QUALIFIED',
+      failed: 'Our checks marked this market recommended',
     },
     {
       id: 'edge',
       options: { ...base, model: 0.72 },
-      failed: 'Model edge ≥ 5pp, EV % > 0 and stressed EV % > 0',
+      failed:
+        'Our edge is at least 5 points and expected return is positive, even cautiously',
     },
     {
       id: 'confidence',
       options: { ...base, downgrades: ['ODDS_FRESHNESS'] },
-      failed: 'Confidence ≥ Low, no stale-odds or thin-sample downgrade',
+      failed:
+        'Enough evidence: confidence at least Low, with fresh odds and a usable sample',
     },
     {
       id: 'market',
       options: { ...base, marketComplete: false },
-      failed: 'Fair probability from a complete book, not a one-sided approximation',
+      failed: 'A fair chance from a complete set of odds, not a one-sided estimate',
     },
   ];
 
@@ -151,7 +153,7 @@ test('each hard filter independently keeps a leg out of the slip', () => {
   );
   assert.equal(finished?.eligible, false);
   assert.ok(
-    finished?.rejectionReasons.includes('Price is still pre-match')
+    finished?.rejectionReasons.includes('The match has not started')
   );
 });
 

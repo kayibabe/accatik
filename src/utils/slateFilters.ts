@@ -1,7 +1,9 @@
 import type { Fixture, MarketOption, MarketType } from '../types/fixtures.ts';
+import type { SlateFilterState } from './slateFilterState.ts';
 import { getAnalystNote, resolveCardNoteMarket } from './analystNote.ts';
 import {
   isHalfGoalSelectionKey,
+  isHiddenGoalMarket,
   MARKET_SELECTION_CATALOG,
   resolveMarketSelection,
 } from './marketSelection.ts';
@@ -197,7 +199,10 @@ function pricedPool(fixture: Fixture, selectionKeys: string[]): MarketOption[] {
     .filter(
       (market) =>
         !isHalfGoalSelectionKey(resolveMarketSelection(market, fixture).key)
-    );
+    )
+    // Quarter and integer goal lines are archived and settled but never
+    // listed on the board (see isListedGoalLine).
+    .filter((market) => !isHiddenGoalMarket(market, fixture));
   if (selectionKeys.length === 0) return priced;
 
   const wanted = new Set(selectionKeys);
@@ -256,15 +261,26 @@ export function hasMarketFilters(filters: SlateFilters): boolean {
 
 /**
  * Every priced outcome on a card when no market chip narrows the grid. The
- * full captured ladder (`allMarkets`) is preferred so every line the odds feed
- * published is shown by default, whether the fixture is scheduled, live or
- * finished. Shortlist entries fill in for older archives without the ladder.
+ * full captured ladder (`allMarkets`) is preferred so every listed line the
+ * odds feed published is shown by default, whether the fixture is scheduled,
+ * live or finished. Shortlist entries fill in for older archives without the
+ * ladder.
+ *
+ * Quarter and integer goal lines are excluded here (see
+ * `isListedGoalLine`): they settle as half results or pushes and are the bulk
+ * of a raw ladder's near-identical rows. The archive keeps them for
+ * settlement and analytics.
  */
 export function boardDisplayMarkets(fixture: Fixture): MarketOption[] {
-  const ladder = (fixture.allMarkets ?? []).filter(isPriced);
+  const ladder = (fixture.allMarkets ?? []).filter(
+    (market) => isPriced(market) && !isHiddenGoalMarket(market, fixture)
+  );
   const seen = new Set(ladder.map((market) => market.id));
   const missingFromShortlist = fixture.markets.filter(
-    (market) => isPriced(market) && !seen.has(market.id)
+    (market) =>
+      isPriced(market) &&
+      !isHiddenGoalMarket(market, fixture) &&
+      !seen.has(market.id)
   );
   return missingFromShortlist.length > 0
     ? [...ladder, ...missingFromShortlist]
@@ -577,4 +593,43 @@ export function countModelEdges(
 export function parseOddsInput(value: string): number {
   const parsed = Number(value.replace(',', '.').trim());
   return Number.isFinite(parsed) && parsed > 1 ? parsed : 0;
+}
+
+/**
+ * The persisted chip state as the filter object `matchesSlateFilters` reads.
+ * The board and the register both go through this, so a filter can never mean
+ * one thing in one mode and something else in the other.
+ */
+export function toSlateFilters(state: SlateFilterState): SlateFilters {
+  return {
+    angle: state.angle,
+    cover: state.cover,
+    note: state.note,
+    marketType: state.marketType,
+    marketSelections: state.marketSelections,
+    minProbability: state.minProbability,
+    minOdds: parseOddsInput(state.minOddsInput),
+    maxOdds: parseOddsInput(state.maxOddsInput),
+    minModelEdge: state.minModelEdge,
+    kickoffWindowHours: state.kickoffWindowHours,
+  };
+}
+
+/**
+ * How many dimensions are actually narrowing the slate. The probability basis
+ * is deliberately excluded: it changes how the floor is read on the pick
+ * tables, not which fixtures survive.
+ */
+export function countSlateFilters(filters: SlateFilters): number {
+  let count = 0;
+  if (filters.angle !== 'all') count++;
+  if (filters.cover !== 'all') count++;
+  if (filters.note !== 'all') count++;
+  if (filters.marketType !== 'all') count++;
+  if (filters.marketSelections.length > 0) count++;
+  if (filters.minProbability > 0) count++;
+  if (filters.minOdds > 0 || filters.maxOdds > 0) count++;
+  if (filters.minModelEdge > 0) count++;
+  if (filters.kickoffWindowHours > 0) count++;
+  return count;
 }

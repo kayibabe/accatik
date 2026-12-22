@@ -1,5 +1,6 @@
 import type {
   AccaLeg,
+  MarketTicketTierId,
   TicketEconomicsSummary,
   TicketGuardSummary,
 } from '../types/fixtures.ts';
@@ -69,6 +70,20 @@ export interface TicketGuardOptions {
    * `researchMode`, this deliberately has no 2–5 leg cap.
    */
   wideResearchSlip?: boolean;
+  /**
+   * Grade the whole slip without trimming it. Used by the open-ended ticket
+   * builder: the target decides the leg count, while the guard still reports
+   * the compounding margin and withholds the recommended label past three.
+   */
+  keepAllLegs?: boolean;
+  /**
+   * Market-priced tier mode. The ticket is disclosed as a likely-winners pick
+   * built from de-vigged prices, not as a positive-edge recommendation: the
+   * structural trim and fair-probability floor are skipped (the tier builder
+   * already fixed the shape), and the verdict reports honest negative EV and
+   * the bookmaker margin instead of withholding the ticket.
+   */
+  marketTier?: MarketTicketTierId;
 }
 
 export interface TicketGuardResult extends TicketGuardSummary {
@@ -168,6 +183,9 @@ export function guardTicket(
 
   const minEdge = options.minEdgePts ?? MIN_RECOMMENDED_EDGE_PTS;
 
+  // A market-priced tier is a fixed three-leg shape. If a manual edit pushes
+  // the slip past that shape, the wide-research verdict takes over rather than
+  // continuing to call it a tier pick.
   if (options.wideResearchSlip) {
     const economics = ticketEconomics(legs);
     const legNoun = legs.length === 1 ? 'leg' : 'legs';
@@ -201,6 +219,50 @@ export function guardTicket(
     };
   }
 
+  if (options.marketTier) {
+    const economics = ticketEconomics(legs);
+    const tierLabel =
+      options.marketTier === 'conservative' ? 'Conservative' : 'Balanced';
+    const averageMargin =
+      legs.length === 0
+        ? 0
+        : round2(
+            legs.reduce((sum, leg) => {
+              const fair = Number.isFinite(leg.fairProbability)
+                ? (leg.fairProbability as number) / 100
+                : 1 / leg.odds;
+              return sum + (1 - fair * leg.odds) * 100;
+            }, 0) / legs.length
+          );
+    const reasons = [
+      `Market-priced ${tierLabel} ticket: picks the most likely combination in the tier's odds band from de-vigged prices. This is a disclosed likely-winners pick, not a positive-edge recommendation.`,
+    ];
+    if (economics.basis === 'fair') {
+      reasons.push(
+        `Fair chance ${economics.fairChance.toFixed(1)}% vs ${economics.breakEvenChance.toFixed(1)}% break-even (${economics.edgePts >= 0 ? '+' : ''}${economics.edgePts.toFixed(1)} pts); expected return ${economics.expectedRoi.toFixed(1)}%.`
+      );
+      reasons.push(
+        `Average bookmaker margin paid per leg: ${averageMargin.toFixed(1)}%. The margin is disclosed rather than hidden.`
+      );
+    } else {
+      reasons.push(
+        'No de-vigged price is available for every leg, so the chance shown still includes the bookmaker margin.'
+      );
+    }
+    return {
+      legs,
+      economics,
+      recommended: economics.basis === 'fair' && legs.length >= 2,
+      reason: reasons.join(' '),
+      originalLegCount: legs.length,
+      trimmedCount: 0,
+      marketPriced: true,
+      marketTier: options.marketTier,
+      marketLabel: tierLabel,
+      averageMargin,
+    };
+  }
+
   // Locks choose *which* legs survive the trim, never whether the cap applies.
   const ordered = options.preserveLocked
     ? [...legs.filter((leg) => leg.locked), ...legs.filter((leg) => !leg.locked)]
@@ -216,18 +278,24 @@ export function guardTicket(
   const keptSet = new Set(
     research ? shortlist : shortlist.slice(0, priceAwareCap(shortlist))
   );
-  const kept = legs.filter((leg) => keptSet.has(leg));
+  // Open-ended slips are graded whole: the builder has already stopped at the
+  // target, so trimming here would silently undo the user's target.
+  const kept = options.keepAllLegs
+    ? legs
+    : legs.filter((leg) => keptSet.has(leg));
 
   const economics = ticketEconomics(kept);
   const fairFloor =
     kept.length > 0 &&
     kept.every((leg) => hasTicketFairProbability(leg.fairProbability));
   const trimmedCount = legs.length - kept.length;
+  const overRecommended = kept.length > MAX_RECOMMENDED_LEGS;
   // A ticket priced from implied probabilities can never clear the gate: the
   // margin is already baked into those numbers, so an "edge" there is just a
   // rounding artifact.
   const recommended =
     !research &&
+    !overRecommended &&
     kept.length >= 2 &&
     fairFloor &&
     economics.basis === 'fair' &&
@@ -237,6 +305,11 @@ export function guardTicket(
   if (research) {
     reasons.push(
       'Research ticket: short-price legs are allowed, but the 2–5 leg framework cap still applies and this is not a recommendation.'
+    );
+  }
+  if (overRecommended) {
+    reasons.push(
+      `${kept.length} legs is past the ${MAX_RECOMMENDED_LEGS}-leg recommendation: every extra leg multiplies the bookmaker margin, so this ticket is graded but not recommended.`
     );
   }
   if (trimmedCount > 0) {

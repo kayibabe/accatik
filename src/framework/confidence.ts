@@ -27,6 +27,11 @@ export interface MarketCalibrationRecord {
   settled: number;
   /** Brier score against settled outcomes. */
   brier: number;
+  /**
+   * Flat-stake return over the same settled selections, as a fraction.
+   * Optional so existing records without a priced history stay valid.
+   */
+  roi?: number | null;
 }
 
 export interface MarketConfidenceInput {
@@ -106,6 +111,18 @@ export function assessMarketConfidence(
   if (usableCalibration && calibration && calibration.brier > cfg.marketCalibrationBrierCeiling) {
     confidence = downgrade(confidence);
     downgrades.push('MARKET_CALIBRATION_BRIER');
+  }
+
+  // A market that has lost money at flat stakes over a meaningful sample is
+  // evidence against the edge, even when its probabilities look calibrated.
+  if (
+    calibration &&
+    typeof calibration.roi === 'number' &&
+    calibration.settled >= cfg.minMarketRoiSamples &&
+    calibration.roi < cfg.marketRoiFloor
+  ) {
+    confidence = downgrade(confidence);
+    downgrades.push('MARKET_ROI_NEGATIVE');
   }
 
   return { confidence, standardError, downgrades, calibrationUnavailable };

@@ -28,7 +28,7 @@ function framework(
     ev: pModel * odds - 1,
     evStress: (pModel - 0.25 * (pModel - pFair)) * odds - 1,
     pStress: pModel - 0.25 * (pModel - pFair),
-    fairOdds: 1 / pFair,
+    fairOdds: 1 / pModel,
     confidence: 'High',
     confidenceDowngrades: [],
     flags: [],
@@ -97,9 +97,16 @@ test('a cleared candidate is shown as a value pick with model and fair numbers',
   assert.equal(verdict.numbers.pModel, 58);
   assert.equal(verdict.numbers.pFair, 52);
   assert.equal(verdict.numbers.edgePts, 6);
+  assert.equal(verdict.numbers.impliedPct, 51.3);
+  assert.equal(verdict.numbers.edgeVsPricePts, 6.7);
+  assert.equal(verdict.numbers.priceVsBreakEvenPct, 13.1);
+  assert.ok(
+    verdict.numbers.fairBookOdds !== null &&
+      Math.abs(verdict.numbers.fairBookOdds - 100 / 52) < 1e-9
+  );
   assert.equal(verdict.numbers.staked, true);
   assert.equal(hasModelNumbers(verdict), true);
-  assert.match(valueGateSummary(verdict), /Required edge 5 pp/);
+  assert.match(valueGateSummary(verdict), /Required edge 5 points/);
 });
 
 test('a rejected candidate becomes no bet, not a model recommendation', () => {
@@ -162,7 +169,17 @@ test('ticket impact combines leg EV and flags shared competition', () => {
   assert.ok(impact);
   assert.equal(impact.inTicket, false);
   assert.equal(impact.legCount, 2);
+  assert.ok(
+    impact.beforeEv !== null && Math.abs(impact.beforeEv - 0.1) < 1e-9,
+    'the before number is the ticket without the candidate'
+  );
   assert.ok(impact.combinedEv !== null && impact.combinedEv > 0);
+  assert.ok(
+    impact.beforeEv !== null &&
+      impact.combinedEv !== null &&
+      impact.combinedEv > impact.beforeEv,
+    'the delta is only meaningful when both sides are known'
+  );
   assert.ok(impact.correlations.some((warning) => /Shares Premier League/.test(warning)));
 });
 

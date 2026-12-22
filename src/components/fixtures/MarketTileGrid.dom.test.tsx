@@ -25,6 +25,10 @@ function verdict(): ValueVerdict {
       ev: 0.13,
       evStress: 0.1,
       fairOdds: 1.92,
+      impliedPct: 66.7,
+      edgeVsPricePts: -8.7,
+      fairBookOdds: 1.9231,
+      priceVsBreakEvenPct: -21.9,
       confidence: 'High',
       oddsAgeSeconds: 120,
       marketComplete: true,
@@ -117,6 +121,23 @@ test('the filtered-market count uses the full ladder, not the five-card shortlis
     /Markets · 2 of 6 meeting your filters/
   );
 
+  // The grid is folded until the reader expands it.
+  const toggle = container.querySelector<HTMLButtonElement>(
+    'button[aria-controls="markets-f"]'
+  );
+  assert.ok(toggle, 'expected the markets toggle');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.match(toggle.textContent ?? '', /\(click to expand\)/);
+  assert.equal(container.querySelectorAll('button[aria-pressed]').length, 0);
+
+  await act(async () => {
+    toggle.click();
+  });
+
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.match(toggle.textContent ?? '', /\(click to collapse\)/);
+  assert.equal(container.querySelectorAll('button[aria-pressed]').length, 2);
+
   await act(async () => root.unmount());
   container.remove();
 });
@@ -160,6 +181,14 @@ test('half-time goal markets live behind period tabs and stay analytics-only', a
     );
   });
 
+  const toggle = container.querySelector<HTMLButtonElement>(
+    'button[aria-controls="markets-100"]'
+  );
+  assert.ok(toggle, 'expected the markets toggle');
+  await act(async () => {
+    toggle.click();
+  });
+
   const tabs = [
     ...container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
   ];
@@ -183,6 +212,88 @@ test('half-time goal markets live behind period tabs and stay analytics-only', a
   assert.ok(halfTile);
   assert.equal(halfTile.disabled, true);
   assert.match(halfTile.title, /analytics-only/);
+
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test('the ladder defaults to the main line and expands to every line', async () => {
+  const goal = (line: number, side: 'O' | 'U', odds: number) =>
+    makeMarket(
+      `f-ou-${side === 'U' ? 'u' : ''}${String(line).replace('.', '')}`,
+      odds,
+      'Goals',
+      `${side === 'O' ? 'Over' : 'Under'} ${line} Goals`
+    );
+  const markets = [
+    goal(1.5, 'O', 1.4),
+    goal(1.5, 'U', 3.0),
+    goal(2.25, 'O', 1.5),
+    goal(2.25, 'U', 2.7),
+    goal(2.5, 'O', 1.4),
+    goal(2.5, 'U', 3.0),
+    goal(3.5, 'O', 1.9),
+    goal(3.5, 'U', 1.9),
+    goal(4.5, 'O', 1.5),
+    goal(4.5, 'U', 2.7),
+    goal(5.5, 'O', 3.4),
+    goal(5.5, 'U', 1.3),
+  ];
+  const fixture = makeFixture({
+    id: 'f',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets,
+    allMarkets: markets,
+  });
+
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(
+      h(MarketTileGrid, {
+        model: model({
+          fixture,
+          displayMarkets: markets,
+          marketPoolSize: markets.length,
+          marketChipsActive: false,
+        }),
+        pickLabel: 'Recommended',
+        marketChipsActive: false,
+        onToggleMarket: () => {},
+      })
+    );
+  });
+
+  const toggle = container.querySelector<HTMLButtonElement>(
+    'button[aria-controls="markets-f"]'
+  );
+  assert.ok(toggle, 'expected the markets toggle');
+  await act(async () => {
+    toggle.click();
+  });
+
+  const text = container.textContent ?? '';
+  assert.match(text, /main/);
+  assert.match(text, /3\.5/);
+  assert.match(text, /Under 1\.5 Goals/, 'standard half lines always show');
+  assert.doesNotMatch(text, /Over 2\.25 Goals/);
+  assert.doesNotMatch(text, /Over 5\.5 Goals/);
+
+  const allButton = [
+    ...container.querySelectorAll<HTMLButtonElement>('button'),
+  ].find((button) => /All \d+ lines/.test(button.textContent ?? ''));
+  assert.ok(allButton, 'expected the full-ladder toggle');
+  await act(async () => {
+    allButton.click();
+  });
+
+  const expandedText = container.textContent ?? '';
+  assert.match(expandedText, /Over 2\.25 Goals/);
+  assert.match(expandedText, /Over 5\.5 Goals/);
+  assert.match(expandedText, /split stake/);
 
   await act(async () => root.unmount());
   container.remove();
@@ -246,6 +357,14 @@ test('a rejected-but-fair tile and a below-floor tile both stay clickable', asyn
     );
   });
 
+  const toggle = container.querySelector<HTMLButtonElement>(
+    'button[aria-controls="markets-f"]'
+  );
+  assert.ok(toggle, 'expected the markets toggle');
+  await act(async () => {
+    toggle.click();
+  });
+
   const tiles = [
     ...container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'),
   ];
@@ -258,7 +377,7 @@ test('a rejected-but-fair tile and a below-floor tile both stay clickable', asyn
     false,
     'the framework decision is guidance, not a click gate'
   );
-  assert.match(fairTile.title ?? '', /Fails a hard gate/);
+  assert.match(fairTile.title ?? '', /Not recommended/);
   assert.equal(
     floorTile.disabled,
     false,

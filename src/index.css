@@ -128,6 +128,11 @@
     color: #0f172a;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* Flex layouts can land a fraction of a pixel past the viewport, which is
+       enough for the browser to draw a stray horizontal scrollbar. Clip that
+       axis without creating a scroll container (sticky still works); real
+       wide tables scroll inside their own wrappers. */
+    overflow-x: clip;
   }
 
   body {

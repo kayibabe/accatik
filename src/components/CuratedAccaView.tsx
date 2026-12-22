@@ -13,6 +13,7 @@ import type {
   AccaLeg,
   Fixture,
   FrameworkSlateSummary,
+  MarketTicketTierId,
 } from '../types/fixtures.ts';
 import { formatTicketForCopy } from '../utils/accaMath.ts';
 import { fmtCount, fmtOdds } from '../utils/format.ts';
@@ -36,6 +37,8 @@ interface CuratedAccaViewProps {
   fixtures: Fixture[];
   /** Matchday framework summary, used to explain an empty auto-built slip. */
   framework?: FrameworkSlateSummary;
+  /** Active market-priced tier, or null for the legacy model/edge builder. */
+  marketTier?: MarketTicketTierId | null;
   minOdds: number;
   stake: number;
   onGoToSlate: () => void;
@@ -66,6 +69,7 @@ export function CuratedAccaView({
   legs,
   fixtures,
   framework,
+  marketTier = null,
   minOdds,
   stake,
   onGoToSlate,
@@ -98,8 +102,22 @@ export function CuratedAccaView({
    */
   const showSaved = saveState === 'saved' || isTicketSaved;
   const isWideSlip = legs.length > MAX_RECOMMENDED_LEGS;
-  const guard = guardTicket(legs, { wideResearchSlip: isWideSlip });
-  const noQualifiedCopy = noQualifiedPicksCopy(framework, fixtures);
+  const guard = guardTicket(legs, {
+    wideResearchSlip: isWideSlip,
+    ...(marketTier ? { marketTier } : {}),
+  });
+  const noQualifiedCopy = marketTier
+    ? null
+    : noQualifiedPicksCopy(framework, fixtures);
+  const marketEmptyCopy =
+    marketTier && legs.length === 0
+      ? {
+          headline: `No market-priced ${marketTier === 'conservative' ? 'Conservative' : 'Balanced'} ticket today`,
+          detail:
+            'The tier builder needs three pre-match legs inside its odds band with acceptable bookmaker margin and no correlation conflict. Pick odds manually from the fixture board, or choose another ticket shape.',
+        }
+      : null;
+  const emptyCopy = marketEmptyCopy ?? noQualifiedCopy;
 
   const handleCopy = async () => {
     if (legs.length === 0) return;
@@ -202,17 +220,17 @@ export function CuratedAccaView({
       {legs.length === 0 ? (
         <EmptyState
           title={
-            noQualifiedCopy
-              ? noQualifiedCopy.headline
+            emptyCopy
+              ? emptyCopy.headline
               : 'No selections currently on the ticket'
           }
           description={
-            noQualifiedCopy
-              ? noQualifiedCopy.detail
+            emptyCopy
+              ? emptyCopy.detail
               : 'Generate a qualifying accumulator or build one on the fixture board. This review updates whenever the selected ticket changes.'
           }
           action={
-            noQualifiedCopy ? (
+            emptyCopy ? (
               <button
                 type="button"
                 onClick={onGoToSlate}

@@ -358,6 +358,11 @@ export function assessFixtureFramework(
         ? calibratePlattProbability(pModel, calibrator.fit)
         : null;
     const calibration = options.calibration?.[market.selectionKey] ?? null;
+    const marketRoiNegative =
+      calibration !== null &&
+      typeof calibration.roi === 'number' &&
+      calibration.settled >= cfg.minMarketRoiSamples &&
+      calibration.roi < cfg.marketRoiFloor;
     const marketConfidence = assessMarketConfidence(
       {
         base: modelInput.confidence,
@@ -397,6 +402,7 @@ export function assessFixtureFramework(
         confidencePasses(marketConfidence.confidence, cfg.minConfidence),
       confidence: marketConfidence.confidence,
       marketContext,
+      marketRoiNegative,
     });
 
     return {

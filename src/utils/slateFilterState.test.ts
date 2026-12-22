@@ -46,10 +46,19 @@ const activeState: SlateFilterState = {
   marketType: '1X2',
   marketSelections: ['GOALS-U2.5', 'BTTS-NO'],
   minProbability: 70,
+  probabilityBasis: 'model',
   minModelEdge: 5,
   kickoffWindowHours: 6,
   minOddsInput: '1.5',
   maxOddsInput: '2,4',
+  leagueIds: ['Premier League'],
+  search: 'rovers',
+  status: 'upcoming',
+  sortKey: 'edge',
+  sortDirection: 'desc',
+  fixtureView: 'register',
+  compactCards: true,
+  pickGrouping: 'flat',
 };
 
 test('a missing or malformed save falls back to no filters', () => {
@@ -121,17 +130,63 @@ test('valid values survive beside invalid ones', () => {
   });
 
   assert.deepEqual(parsed, {
+    ...DEFAULT_SLATE_FILTER_STATE,
     angle: 'Moderate',
     cover: 'High',
     note: 'Speculative',
-    marketType: 'all',
-    marketSelections: [],
     minProbability: 80,
     minModelEdge: 3,
     kickoffWindowHours: 12,
     minOddsInput: '1.85',
-    maxOddsInput: '',
   });
+});
+
+test('league, status and sort validate like every other chip', () => {
+  const parsed = parseSlateFilterState({
+    leagueIds: ['Premier League', 7, '', 'Premier League'],
+    status: 'later',
+    sortKey: 'vibes',
+    sortDirection: 'sideways',
+    fixtureView: 'split',
+    compactCards: 'yes',
+    pickGrouping: 'mosaic',
+  });
+
+  assert.deepEqual(parsed.leagueIds, ['Premier League']);
+  assert.equal(parsed.status, 'all');
+  assert.equal(parsed.sortKey, 'kickoff');
+  assert.equal(parsed.sortDirection, 'asc');
+  assert.equal(parsed.fixtureView, 'board');
+  assert.equal(parsed.compactCards, false);
+  assert.equal(parsed.pickGrouping, 'match');
+});
+
+test('search is kept as typed but bounded, and never invents text', () => {
+  assert.equal(
+    parseSlateFilterState({ search: '  Alpha Rovers ' }).search,
+    '  Alpha Rovers '
+  );
+  assert.equal(parseSlateFilterState({ search: 42 }).search, '');
+  assert.equal(parseSlateFilterState({ search: null }).search, '');
+  assert.equal(
+    parseSlateFilterState({ search: 'x'.repeat(500) }).search.length,
+    120
+  );
+});
+
+test('the probability basis falls back to both when it is unknown', () => {
+  assert.equal(
+    parseSlateFilterState({ probabilityBasis: 'vibes' }).probabilityBasis,
+    'both'
+  );
+  assert.equal(
+    parseSlateFilterState({ probabilityBasis: 'book' }).probabilityBasis,
+    'book'
+  );
+  assert.equal(
+    parseSlateFilterState({ probabilityBasis: 'model' }).probabilityBasis,
+    'model'
+  );
 });
 
 test('storage failures never break the board', () => {

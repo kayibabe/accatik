@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRecommendedAcca, completeAccaToTargetOdds } from './accaEngine.ts';
+import {
+  buildAccaToTargetOdds,
+  buildRecommendedAcca,
+  completeAccaToTargetOdds,
+  OPEN_ENDED_LEGS,
+} from './accaEngine.ts';
 import { calculateTotalOdds } from './accaMath.ts';
 import { withFairProbabilities } from './probability.ts';
 import { makeFixture, makeLeg, makeMarket } from './testFactories.ts';
@@ -87,17 +92,124 @@ test('builds a ticket that reaches the target without repeating a fixture', () =
   assert.equal(new Set(legs.map((leg) => leg.fixtureId)).size, legs.length);
 });
 
-test('stops at the product cap when the requested cap is unreachable', () => {
+test('keeps adding legs until the target or the pool runs out', () => {
   const fixtures = Array.from({ length: 10 }, (_, index) =>
     pricedFixture(`f${index}`, 1.2)
   );
 
-  // A caller asking for 4 legs is clamped to MAX_ACCA_LEGS (3): the product
-  // cap overrides the request so long parlays cannot be built by parameter.
-  const legs = buildRecommendedAcca(fixtures, 100, 'balanced', 4);
+  // Open-ended: ten 1.20 legs never reach 100, so the builder takes every
+  // qualified fixture instead of stopping at a product cap.
+  const open = buildRecommendedAcca(fixtures, 100, 'balanced');
+  assert.equal(open.length, 10);
+  assert.ok(calculateTotalOdds(open) < 100);
 
-  assert.equal(legs.length, 3);
-  assert.ok(calculateTotalOdds(legs) < 100);
+  // An explicit budget is still honoured when a caller asks for one.
+  assert.equal(buildRecommendedAcca(fixtures, 100, 'balanced', 4).length, 4);
+});
+
+test('an unreachable target reports the exhausted pool, not a dead boost', () => {
+  const fixtures = ['a', 'b'].map((id) => pricedFixture(id, 1.3));
+
+  const build = buildAccaToTargetOdds(fixtures, [], 5, 'balanced');
+
+  // 1.3 x 1.3 = 1.69: both qualified fixtures are used and 5.00 stays out of
+  // reach. That is what lets the ticket disable Boost and explain why.
+  assert.equal(build.reached, false);
+  assert.equal(build.poolExhausted, true);
+  assert.equal(build.cappedAtLegs, false);
+  assert.equal(build.candidateCount, 2);
+  assert.equal(build.legs.length, 2);
+  assert.ok(calculateTotalOdds(build.legs) < 5);
+});
+
+test('a reachable target reports success', () => {
+  const fixtures = ['a', 'b', 'c'].map((id) => pricedFixture(id, 1.75));
+
+  const build = buildAccaToTargetOdds(fixtures, [], 5, 'balanced');
+
+  assert.equal(build.reached, true);
+  assert.equal(build.poolExhausted, false);
+  assert.ok(calculateTotalOdds(build.legs) >= 5);
+});
+
+test('a leg budget that stops the build is not called an exhausted pool', () => {
+  const fixtures = Array.from({ length: 5 }, (_, index) =>
+    pricedFixture(`f${index}`, 1.2)
+  );
+
+  const build = buildAccaToTargetOdds(fixtures, [], 100, 'balanced', 2);
+
+  assert.equal(build.reached, false);
+  assert.equal(build.cappedAtLegs, true);
+  assert.equal(build.poolExhausted, false);
+  assert.equal(build.legs.length, 2);
+});
+
+test('a research boost admits a rejected market the honest builder refuses', () => {
+  const fixture = makeFixture({
+    id: 'research',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      {
+        ...makeMarket('research-1x2-h', 4, '1X2', 'Research FC Win'),
+        fairProbability: 75,
+        framework: marketFramework('research-1x2-h', 'REJECTED'),
+      },
+    ],
+    framework: frameworkSummary('REJECTED'),
+  });
+
+  // Default: the framework gate keeps the rejected market out.
+  assert.equal(buildRecommendedAcca([fixture], 2, 'balanced').length, 0);
+
+  // Explicit research override: one clearly non-qualified leg, target reached.
+  const research = buildAccaToTargetOdds(
+    [fixture],
+    [],
+    2,
+    'balanced',
+    OPEN_ENDED_LEGS,
+    { allowUnqualified: true }
+  );
+  assert.equal(research.legs.length, 1);
+  assert.equal(research.reached, true);
+  assert.equal(research.legs[0].framework?.status, 'REJECTED');
+});
+
+test('a research boost still prefers a qualified market when one exists', () => {
+  const fixture = makeFixture({
+    id: 'mixed',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      {
+        ...makeMarket('mixed-1x2-h', 4, '1X2', 'Mixed FC Win'),
+        fairProbability: 75,
+        framework: marketFramework('mixed-1x2-h', 'REJECTED'),
+      },
+      {
+        ...makeMarket('mixed-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+        fairProbability: 75,
+        framework: marketFramework('mixed-ou-25', 'QUALIFIED'),
+      },
+    ],
+    framework: frameworkSummary('QUALIFIED'),
+  });
+
+  const research = buildAccaToTargetOdds(
+    [fixture],
+    [],
+    1.5,
+    'balanced',
+    OPEN_ENDED_LEGS,
+    { allowUnqualified: true }
+  );
+
+  assert.equal(research.legs[0].marketId, 'mixed-ou-25');
+  assert.equal(research.legs[0].framework?.status, 'QUALIFIED');
 });
 
 test('skips void fixtures and fixtures without prices', () => {

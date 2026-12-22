@@ -6,6 +6,7 @@ import {
   getCachedSlateOwner,
   readCachedSlate,
   setCachedSlateOwner,
+  SLATE_CACHE_STORAGE_KEY,
   writeCachedSlate,
   type SlateCacheControls,
 } from './slateClientCache.ts';
@@ -67,6 +68,7 @@ function cacheControls(
     strategy: (overrides.strategy ?? 'balanced') as AccaStrategy,
     minOdds: overrides.minOdds ?? 2.8,
     maxLegs: overrides.maxLegs ?? 3,
+    marketTier: overrides.marketTier ?? null,
   };
 }
 
@@ -86,6 +88,7 @@ function response(
     strategySummary: 'Balanced summary',
     fixtures: [makeFixture({ id: `fixture-${dateIso}` })],
     recommendedLegIds: [],
+    ...(resolved.marketTier ? { marketTier: resolved.marketTier } : {}),
     sources: [],
     cachedAt: `${dateIso}T10:00:00.000Z`,
   };
@@ -115,7 +118,7 @@ test('a cached response whose controls do not match the request is rejected', ()
     const balanced = cacheControls();
     const cached = response('2026-11-20', balanced);
     storage.setItem(
-      'matchslip_slate_cache_v1',
+      SLATE_CACHE_STORAGE_KEY,
       JSON.stringify({
         '2026-11-20|favorites|2.8|3': { storedAt: Date.now(), response: cached },
       })
@@ -125,19 +128,19 @@ test('a cached response whose controls do not match the request is rejected', ()
       null
     );
     // The mismatched entry is dropped even though its storage key existed.
-    assert.deepEqual(JSON.parse(storage.getItem('matchslip_slate_cache_v1') ?? '{}'), {});
+    assert.deepEqual(JSON.parse(storage.getItem(SLATE_CACHE_STORAGE_KEY) ?? '{}'), {});
   });
 });
 
 test('an expired entry is dropped instead of reused', () => {
   useStorage((storage) => {
     writeCachedSlate('2026-11-20', response('2026-11-20'));
-    assert.ok(storage.getItem('matchslip_slate_cache_v1'));
+    assert.ok(storage.getItem(SLATE_CACHE_STORAGE_KEY));
 
     // 30 minutes plus one tick.
     Date.now = () => Date.UTC(2026, 10, 20, 12, 30, 0, 1);
     assert.equal(readCachedSlate('2026-11-20'), null);
-    assert.equal(storage.getItem('matchslip_slate_cache_v1'), '{}');
+    assert.equal(storage.getItem(SLATE_CACHE_STORAGE_KEY), '{}');
   });
 });
 
@@ -192,9 +195,57 @@ test('changing identity clears the priced cache and its owner', () => {
   });
 });
 
+test('market-priced tiers are cached separately from legacy controls', () => {
+  useStorage(() => {
+    const legacy = cacheControls();
+    const conservative = cacheControls({
+      strategy: 'probability',
+      minOdds: 2.0,
+      marketTier: 'conservative',
+    });
+    const balanced = cacheControls({
+      strategy: 'probability',
+      minOdds: 3.0,
+      marketTier: 'balanced',
+    });
+    writeCachedSlate('2026-11-20', response('2026-11-20', legacy), legacy);
+    writeCachedSlate(
+      '2026-11-20',
+      response('2026-11-20', conservative),
+      conservative
+    );
+
+    assert.deepEqual(
+      readCachedSlate('2026-11-20', legacy),
+      response('2026-11-20', legacy)
+    );
+    assert.deepEqual(
+      readCachedSlate('2026-11-20', conservative),
+      response('2026-11-20', conservative)
+    );
+    assert.equal(readCachedSlate('2026-11-20', balanced), null);
+    // A legacy response stored under an identical strategy/odds/legs key must
+    // never satisfy a market-tier request.
+    writeCachedSlate(
+      '2026-11-21',
+      response('2026-11-21', legacy),
+      cacheControls({ strategy: 'probability', minOdds: 2.0 })
+    );
+    assert.equal(
+      readCachedSlate('2026-11-21', {
+        strategy: 'probability',
+        minOdds: 2.0,
+        maxLegs: 3,
+        marketTier: 'conservative',
+      }),
+      null
+    );
+  });
+});
+
 test('corrupt storage degrades to a network fetch', () => {
   useStorage((storage) => {
-    storage.setItem('matchslip_slate_cache_v1', '{not json');
+    storage.setItem(SLATE_CACHE_STORAGE_KEY, '{not json');
     assert.equal(readCachedSlate('2026-11-20'), null);
   });
 });

@@ -4,16 +4,6 @@ import type { LedgerTicket } from '../src/types/ledger.ts';
 import type { PickAnalyticsRow } from '../src/types/analytics.ts';
 import { computePickAnalytics } from '../server/lib/pickAnalytics.ts';
 import { readLedger } from '../server/lib/ticketLedger.ts';
-import {
-  listArchivedSlateDates,
-  readArchivedSlate,
-} from '../server/lib/slateArchive.ts';
-import {
-  evaluateMarketSettlement,
-  isDecidedSettlement,
-  marketSettlementMetrics,
-} from '../src/utils/accaMath.ts';
-import { isPriced } from '../src/utils/pickResolver.ts';
 import { isAccaStrategy } from '../src/utils/strategy.ts';
 
 /**
@@ -23,10 +13,10 @@ import { isAccaStrategy } from '../src/utils/strategy.ts';
  * unit and prints hit rate, P&L and ROI grouped by market type, by canonical
  * selection and by featured-pick card, plus the shadow ticket ledger.
  *
- * Two archive defects are handled here so the table cannot mislead:
- *   1. Archived "Draw No Bet" prices are First Half Winner prices (feed bet id
- *      13, see server/lib/markets.ts findBet). They are reported separately
- *      and kept out of every roll-up, including the daily P&L line.
+ * Two archive defects are handled so the table cannot mislead:
+ *   1. Archived "Draw No Bet" prices before 2026-12-12 are First Half Winner
+ *      prices (see src/utils/dnbPricing.ts). computePickAnalytics drops them,
+ *      so this report only ever includes genuine full-match DNB rows.
  *   2. Quarter goal lines (0.75/1.25/.../5.25) are stored compactly as
  *      ou-075..ou-525 and reformatted as 07.5..52.5 by the id parser. Their
  *      settlement used the real label, so only the display key is corrected.
@@ -257,61 +247,6 @@ async function ledgerSection(): Promise<void> {
   );
 }
 
-interface DailyRow {
-  dateIso: string;
-  settled: number;
-  netPnl: number;
-}
-
-/**
- * Daily market P&L with the invalid DNB market removed.
- *
- * `analytics.daily` rolls up every decided market, DNB included, so it cannot
- * be filtered after the fact; this replays the same settled sample from the
- * archive without the DNB rows.
- */
-async function dailyWithoutDnb(): Promise<DailyRow[]> {
-  const dates = await listArchivedSlateDates();
-  const rows: DailyRow[] = [];
-  for (const dateIso of dates) {
-    const slate = await readArchivedSlate(dateIso);
-    if (!slate) continue;
-    let settled = 0;
-    let stake = 0;
-    let returns = 0;
-    for (const fixture of slate.fixtures) {
-      if (fixture.status !== 'Finished') continue;
-      const home = fixture.score?.home;
-      const away = fixture.score?.away;
-      if (
-        home === null || home === undefined ||
-        away === null || away === undefined
-      ) {
-        continue;
-      }
-      if (!fixture.markets.some(isPriced)) continue;
-      for (const market of fixture.allMarkets ?? fixture.markets) {
-        if (!isPriced(market)) continue;
-        if (market.marketType === 'Draw No Bet') continue;
-        const status = evaluateMarketSettlement(fixture, market);
-        if (!isDecidedSettlement(status)) continue;
-        const metrics = marketSettlementMetrics(status, market.odds, 1);
-        settled += metrics.settled;
-        stake += metrics.stake;
-        returns += metrics.returns;
-      }
-    }
-    if (settled > 0) {
-      rows.push({
-        dateIso,
-        settled,
-        netPnl: Math.round((returns - stake) * 100) / 100,
-      });
-    }
-  }
-  return rows.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
-}
-
 async function main(): Promise<void> {
   const analytics = await computePickAnalytics(STRATEGY, true);
   const prematch = await computePickAnalytics(STRATEGY, true, { prematchOnly: true });
@@ -322,51 +257,35 @@ async function main(): Promise<void> {
     `matchdays            : ${analytics.firstDateIso} .. ${analytics.lastDateIso} (${analytics.sampleDates} days)`
   );
   console.log(
-    `settled fixtures     : ${analytics.sampleFixtures}   priced market picks: ${analytics.marketPicks} (includes the invalid DNB market)`
+    `settled fixtures     : ${analytics.sampleFixtures}   priced market picks: ${analytics.marketPicks} (pre-fix DNB rows already dropped)`
   );
   console.log(
     `price quality        : prematch ${analytics.priceQuality.prematch}, live ${analytics.priceQuality.live}, unknown ${analytics.priceQuality.unknown}`
   );
 
-  const dnbType = analytics.marketsByType.find(
-    (row) => row.marketType === 'Draw No Bet'
-  );
-  const cleanTypes = analytics.marketsByType.filter(
-    (row) => row.marketType !== 'Draw No Bet'
-  );
+  const types = analytics.marketsByType;
 
   printTable(
     'BY MARKET TYPE - every priced market on every finished match (all prices)',
     [
-      ...cleanTypes
+      ...types
         .filter((row) => row.settled >= MIN_SETTLED)
         .sort((a, b) => b.settled - a.settled),
-      totalRow('ALL VALID MARKET TYPES', cleanTypes),
+      totalRow('ALL MARKET TYPES', types),
     ]
   );
 
-  if (dnbType) {
-    printTable('DRAW NO BET - INVALID, excluded from every roll-up above', [
-      dnbType,
-    ]);
-  }
-
-  const prematchClean = prematch.marketsByType.filter(
-    (row) => row.marketType !== 'Draw No Bet'
-  );
   printTable(
     'BY MARKET TYPE - prematch prices only (what was actually bettable before kickoff)',
     [
-      ...prematchClean
+      ...prematch.marketsByType
         .filter((row) => row.settled >= MIN_SETTLED)
         .sort((a, b) => b.settled - a.settled),
-      totalRow('ALL MARKET TYPES (PREMATCH)', prematchClean),
+      totalRow('ALL MARKET TYPES (PREMATCH)', prematch.marketsByType),
     ]
   );
 
-  const selections = analytics.marketsBySelection
-    .filter((row) => !row.key.startsWith('DNB-'))
-    .map(fixQuarterLine);
+  const selections = analytics.marketsBySelection.map(fixQuarterLine);
   const rollup = new Map<string, PickAnalyticsRow>();
   for (const row of selections) {
     const existing = rollup.get(row.key);
@@ -388,8 +307,8 @@ async function main(): Promise<void> {
     `  rows below ${MIN_SETTLED} settled are hidden above; totals include every row.`
   );
 
-  // Cards rebuilt from the per-selection rows so DNB-backed picks (First Half
-  // Winner prices) can be removed rather than silently counted twice.
+  // Card totals rebuilt from the per-selection rows so a card split across
+  // several selections still adds up.
   const featuredRows = (analytics.featuredBySelection ?? []).map(fixQuarterLine);
   const sourceNames: Record<string, string> = {
     angle: 'Model angle',
@@ -399,9 +318,7 @@ async function main(): Promise<void> {
   const cards = (['angle', 'cover', 'note'] as const).map((source) =>
     totalRow(
       sourceNames[source],
-      featuredRows.filter(
-        (row) => row.source === source && !row.selectionKey.startsWith('DNB-')
-      )
+      featuredRows.filter((row) => row.source === source)
     )
   );
   printTable(
@@ -409,24 +326,11 @@ async function main(): Promise<void> {
     [...cards, totalRow('ALL FEATURED CARDS', cards)]
   );
 
-  const dnbFeatured = featuredRows
-    .filter((row) => row.selectionKey.startsWith('DNB-'))
-    .map((row) => ({
-      ...row,
-      label: `${sourceNames[row.source] ?? row.source} · ${row.label}`,
-    }));
-  if (dnbFeatured.length > 0) {
-    printTable(
-      'FEATURED PICKS BACKED ON THE BROKEN DNB MARKET - excluded above',
-      [...dnbFeatured, totalRow('DNB FEATURED (INVALID)', dnbFeatured)]
-    );
-  }
-
-  const daily = await dailyWithoutDnb();
-  const expectedTotal = cleanTypes.reduce(
-    (acc, row) => acc + row.netPnl,
-    0
-  );
+  const daily = analytics.daily.map((day) => ({
+    dateIso: day.dateIso,
+    netPnl: day.marketNetPnl,
+  }));
+  const expectedTotal = types.reduce((acc, row) => acc + row.netPnl, 0);
   console.log('');
   if (daily.length === 0) {
     console.log('DAILY MARKET P&L     : no settled matchdays in the archive');
@@ -443,7 +347,7 @@ async function main(): Promise<void> {
       `DAILY MARKET P&L     : ${daily.length} matchdays, ${negative} negative, best ${best.dateIso} (${best.netPnl.toFixed(2)}), worst ${worst.dateIso} (${worst.netPnl.toFixed(2)})`
     );
     console.log(
-      `                       DNB excluded; days sum to ${summed.toFixed(2)} against the market-type total ${expectedTotal.toFixed(2)}`
+      `                       days sum to ${summed.toFixed(2)} against the market-type total ${expectedTotal.toFixed(2)}`
     );
   }
 

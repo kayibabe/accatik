@@ -8,9 +8,10 @@ import {
   RefreshCw,
   Target,
 } from 'lucide-react';
-import type { AccaStrategy, SettlementStatus } from '../../types/fixtures.ts';
+import type { AccaStrategy, Fixture, SettlementStatus } from '../../types/fixtures.ts';
 import type {
   PositiveReadCombo,
+  PositiveReadMatch,
   PositiveReadMatchesResponse,
   PositiveReadPick,
 } from '../../types/analytics.ts';
@@ -41,6 +42,7 @@ import { DataCard } from '../ui/DataCard.tsx';
 import { MarketLabelText } from '../ui/MarketLabel.tsx';
 import { EmptyState, ErrorState, InlineLoading, LoadingState } from '../ui/States.tsx';
 import { PositiveReadDrillDown } from './PositiveReadDrillDown.tsx';
+import { useMatchDetail } from '../fixtures/MatchDetailProvider.tsx';
 
 interface PositiveReadMatchesProps {
   strategy: AccaStrategy;
@@ -304,8 +306,30 @@ export function PositiveReadMatches({
   const [filters, setFilters] = useState<PositiveReadFilterState>(() =>
     loadPositiveReadFilters()
   );
+  const { openFixture } = useMatchDetail();
 
   const effectiveDate = selectedDate || '';
+
+  /** The match row is a summary; the archive fills the rest of the detail in. */
+  const fixtureForMatch = (match: PositiveReadMatch): Fixture => ({
+    id: match.fixtureId,
+    homeTeam: match.homeTeam,
+    awayTeam: match.awayTeam,
+    competition: match.competition,
+    country: match.country,
+    matchDate: fmtShortDate(data?.dateIso ?? effectiveDate),
+    matchDateIso: data?.dateIso ?? effectiveDate,
+    kickoffTime: match.kickoffTime,
+    kickoffTimestamp: match.kickoffTimestamp ?? undefined,
+    status: match.status,
+    venue: '',
+    formHome: '',
+    formAway: '',
+    tacticalSummary: '',
+    recommendedPickId: '',
+    hasLiveOdds: false,
+    markets: [],
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -736,9 +760,24 @@ export function PositiveReadMatches({
                       className="[&>div:first-child]:border-b-0"
                       bodyClassName="hidden"
                       title={
-                        <span className="text-sm font-semibold normal-case tracking-normal text-slate-900">
-                          {match.homeTeam} <span className="text-slate-600">vs</span> {match.awayTeam}
-                        </span>
+                        openFixture ? (
+                          <button
+                            type="button"
+                            onClick={() => openFixture(fixtureForMatch(match))}
+                            title="Open match detail"
+                            className="text-left text-sm font-semibold normal-case tracking-normal text-slate-900 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                          >
+                            {match.homeTeam}{' '}
+                            <span className="text-slate-600">vs</span>{' '}
+                            {match.awayTeam}
+                          </button>
+                        ) : (
+                          <span className="text-sm font-semibold normal-case tracking-normal text-slate-900">
+                            {match.homeTeam}{' '}
+                            <span className="text-slate-600">vs</span>{' '}
+                            {match.awayTeam}
+                          </span>
+                        )
                       }
                       subtitle={
                         <span className="text-xs font-normal text-slate-500">

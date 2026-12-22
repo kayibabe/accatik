@@ -25,6 +25,9 @@ const REJECTED_DATE = '2000-01-02';
 /** A matchday with a fully qualified market and no auto-built legs. */
 const QUALIFIED_DATE = '2000-01-03';
 
+/** A matchday used to exercise the market-priced tier presets. */
+const MARKET_DATE = '2000-01-04';
+
 /**
  * Today in the app's Central Africa Time calendar — the matchday the board
  * opens on, so a slip dated here lands in the same archive group as a slip
@@ -70,7 +73,7 @@ const EMPTY_LEDGER_SUMMARY = {
 };
 
 const originalFetch = globalThis.fetch;
-let requests: { path: string; date?: string }[] = [];
+let requests: { path: string; date?: string; marketTier?: string }[] = [];
 let mounted: { container: HTMLElement; root: Root } | null = null;
 
 function jsonResponse(data: unknown): Response {
@@ -192,6 +195,112 @@ function slateFor(date: string): DailySlateResponse {
   };
 }
 
+function marketTierFixture(id: string, team: string): Fixture {
+  const fixture = boardFixture(id, team, `${team} Rivals`);
+  const market = fixture.markets[0];
+  return {
+    ...fixture,
+    markets: [
+      {
+        ...market,
+        odds: 1.3,
+        impliedProbability: 76.9,
+        // Below the legacy 70% fair floor and framework-rejected: the market
+        // tier builder must still keep the leg.
+        fairProbability: 68,
+        framework: {
+          ...market.framework!,
+          status: 'REJECTED',
+          reasonCodes: ['EDGE_BELOW_MIN'],
+        },
+      },
+    ],
+  };
+}
+
+function marketSlateFor(
+  date: string,
+  tier: 'conservative' | 'balanced'
+): DailySlateResponse {
+  const fixtures = [
+    marketTierFixture('m-one', 'Market One'),
+    marketTierFixture('m-two', 'Market Two'),
+    marketTierFixture('m-three', 'Market Three'),
+  ];
+  const combinedOdds =
+    Math.round(fixtures.reduce((product, f) => product * f.markets[0].odds, 1) * 100) /
+    100;
+  const joint = fixtures.reduce(
+    (product, f) => product * ((f.markets[0].fairProbability ?? 0) / 100),
+    1
+  );
+  const fairChance = Math.round(joint * 1000) / 10;
+  const breakEvenChance = Math.round((100 / combinedOdds) * 10) / 10;
+  const expectedValue = joint * combinedOdds - 1;
+  const expectedRoi = Math.round(expectedValue * 1000) / 10;
+  const averageMargin =
+    Math.round(
+      (fixtures.reduce(
+        (sum, f) =>
+          sum +
+          (1 - ((f.markets[0].fairProbability ?? 0) / 100) * f.markets[0].odds) *
+            100,
+        0
+      ) /
+        fixtures.length) *
+        10
+    ) / 10;
+  const label = tier === 'conservative' ? 'Conservative' : 'Balanced';
+  return {
+    date,
+    displayDate: date,
+    timezoneLabel: 'Central Africa Time',
+    dataProvider: 'Test Feed',
+    strategy: 'probability',
+    minOdds: tier === 'conservative' ? 2.0 : 3.0,
+    strategyName: `Today's Market-Priced ${label} Acca`,
+    strategySummary: 'Market-priced tier summary.',
+    fixtures,
+    recommendedLegIds: fixtures.map((fixture) => ({
+      fixtureId: fixture.id,
+      marketId: fixture.markets[0].id,
+    })),
+    marketTier: tier,
+    marketTicket: {
+      tier,
+      label: `${label} · 3 legs`,
+      legCount: 3,
+      combinedOdds,
+      fairChance,
+      expectedValue,
+      expectedRoi,
+      averageMargin,
+    },
+    ticketGuard: {
+      recommended: true,
+      reason: `Market-priced ${label} ticket: disclosed likely-winners pick.`,
+      originalLegCount: 3,
+      trimmedCount: 0,
+      economics: {
+        legCount: 3,
+        totalOdds: combinedOdds,
+        fairChance,
+        breakEvenChance,
+        edgePts: Math.round((fairChance - breakEvenChance) * 10) / 10,
+        expectedRoi,
+        combinedOverround: 1,
+        basis: 'fair',
+      },
+      marketPriced: true,
+      marketTier: tier,
+      marketLabel: label,
+      averageMargin,
+    },
+    sources: [],
+    cachedAt: `cached-${date}-${tier}`,
+  };
+}
+
 /** The slip the tests load from the archive: its fixture is on no board. */
 function loadedSlip(): SavedTicket {
   return makeTicket({
@@ -288,6 +397,39 @@ async function waitFor(predicate: () => boolean, label: string): Promise<void> {
   throw new Error(`Timed out waiting for ${label}`);
 }
 
+/**
+ * Market tiles sit behind the collapsed "Markets" section on each fixture
+ * card. Expand every card before querying a tile.
+ */
+async function expandMarkets(container: HTMLElement): Promise<void> {
+  await waitFor(
+    () => container.querySelector('button[aria-controls^="markets-"]') !== null,
+    'a markets section'
+  );
+  for (const toggle of [
+    ...container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-controls^="markets-"]'
+    ),
+  ]) {
+    if (toggle.getAttribute('aria-expanded') !== 'true') await click(toggle);
+  }
+}
+
+/** The rich card board now lives behind Fixtures → Card board. */
+async function openCardBoard(container: HTMLElement): Promise<void> {
+  await waitFor(() => buttonIn(container, 'Fixtures') !== null, 'the Fixtures tab');
+  await click(requireButton(container, 'Fixtures'));
+  await waitFor(
+    () => buttonIn(container, 'Card board') !== null,
+    'the card board toggle'
+  );
+  await click(requireButton(container, 'Card board'));
+  await waitFor(
+    () => container.querySelector('button[aria-controls^="markets-"]') !== null,
+    'the card board'
+  );
+}
+
 async function openAccumulatorTicket(container: HTMLElement): Promise<void> {
   await waitFor(
     () =>
@@ -359,16 +501,25 @@ beforeEach(() => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     let date: string | undefined;
+    let marketTier: string | undefined;
     if (init?.body) {
       try {
-        date = (JSON.parse(String(init.body)) as { date?: string }).date;
+        const body = JSON.parse(String(init.body)) as {
+          date?: string;
+          marketTier?: string;
+        };
+        date = body.date;
+        marketTier = body.marketTier;
       } catch {
         date = undefined;
       }
     }
-    requests.push({ path, date });
+    requests.push({ path, date, marketTier });
 
     if (path.includes('/api/fixtures/today')) {
+      if (marketTier === 'conservative' || marketTier === 'balanced') {
+        return jsonResponse(marketSlateFor(date ?? 'unknown', marketTier));
+      }
       return jsonResponse(slateFor(date ?? 'unknown'));
     }
     if (path.includes('/api/fixtures/pick-records')) {
@@ -398,7 +549,7 @@ afterEach(async () => {
   globalThis.fetch = originalFetch;
 });
 
-test('Board uses the full Slate page and the ticket has its own tab', async () => {
+test('the desk opens on the Dashboard and the ticket keeps its own tab', async () => {
   const container = await renderApp();
   await waitFor(
     () => container.querySelector('nav[aria-label="Slate pages"]') !== null,
@@ -408,32 +559,181 @@ test('Board uses the full Slate page and the ticket has its own tab', async () =
   const tabs = [
     ...container.querySelectorAll('nav[aria-label="Slate pages"] button'),
   ].map((button) => button.textContent?.trim());
-  assert.deepEqual(tabs, ['Board', 'Pick Shortlist', 'Accumulator Ticket']);
+  assert.deepEqual(tabs, ['Dashboard', 'Fixtures', 'Picks', 'Accumulator Ticket']);
+
+  const dashboard = container.querySelector<HTMLElement>(
+    'section[aria-label="Matchday dashboard"]'
+  );
+  assert.ok(dashboard, 'the desk opens on the dashboard');
+  assert.match(dashboard.textContent ?? '', /Alpha Rovers/);
   assert.equal(findSlipPanel(container), null);
 
-  const board = container.querySelector<HTMLElement>(
-    'section[aria-label="Matchday board"]'
+  await click(requireButton(container, 'Fixtures'));
+  await waitFor(
+    () => container.querySelector('section[aria-label="Fixture register"]') !== null,
+    'the fixture register'
   );
-  assert.ok(board, 'expected the full-width Board page');
-  assert.ok(board.className.includes('w-full'));
-  assert.equal(board.className.includes('lg:grid-cols-12'), false);
-  assert.match(board.textContent ?? '', /Alpha Rovers/);
+  assert.match(
+    container.querySelector('section[aria-label="Fixture register"]')?.textContent ?? '',
+    /Alpha Rovers/
+  );
 
   await click(requireButton(container, 'Accumulator Ticket'));
   await waitFor(() => findSlipPanel(container) !== null, 'the ticket page');
   assert.equal(
-    container.querySelector('section[aria-label="Matchday board"]'),
+    container.querySelector('section[aria-label="Matchday dashboard"]'),
     null,
-    'the ticket replaces the Board instead of consuming its sidebar'
+    'the ticket replaces the desk pages instead of consuming their sidebar'
   );
   assert.match(window.location.search, /section=accumulator-ticket/);
 
-  await click(requireButton(container, 'Board'));
+  await click(requireButton(container, 'Dashboard'));
   await waitFor(
-    () => container.querySelector('section[aria-label="Matchday board"]') !== null,
-    'the Board after returning'
+    () => container.querySelector('section[aria-label="Matchday dashboard"]') !== null,
+    'the Dashboard after returning'
   );
   assert.equal(findSlipPanel(container), null);
+});
+
+test('clicking a fixture opens its full match detail', async () => {
+  const container = await renderApp();
+  await waitFor(
+    () => buttonIn(container, 'Alpha Rovers v Beta Town') !== null,
+    'the register rows'
+  );
+
+  await click(requireButton(container, 'Alpha Rovers v Beta Town'));
+  // The dialog portals to document.body, outside the app container.
+  await waitFor(
+    () => document.querySelector('[role="dialog"]') !== null,
+    'the match detail dialog'
+  );
+
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert.ok(dialog, 'expected the match detail dialog');
+  assert.equal(dialog.getAttribute('aria-modal'), 'true');
+  assert.match(dialog.textContent ?? '', /Alpha Rovers vs Beta Town/);
+  assert.match(dialog.textContent ?? '', /Markets on the slate/);
+  assert.match(
+    dialog.textContent ?? '',
+    /Alpha Rovers to win/,
+    'the slate prices stay available when no package is archived'
+  );
+
+  await click(requireButton(dialog, 'Close'));
+  await waitFor(
+    () => document.querySelector('[role="dialog"]') === null,
+    'the dialog to close'
+  );
+});
+
+test('the card board fixture opens the same match detail', async () => {
+  const container = await renderApp();
+  await openCardBoard(container);
+
+  const opener = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Open match detail for Alpha Rovers v Beta Town"]'
+  );
+  assert.ok(opener, 'expected the board fixture title to be clickable');
+  await click(opener);
+
+  await waitFor(
+    () => document.querySelector('[role="dialog"]') !== null,
+    'the match detail dialog'
+  );
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert.ok(dialog, 'expected the match detail dialog');
+  assert.match(dialog.textContent ?? '', /Alpha Rovers vs Beta Town/);
+  assert.match(dialog.textContent ?? '', /Markets on the slate/);
+
+  await click(requireButton(dialog, 'Close'));
+  await waitFor(
+    () => document.querySelector('[role="dialog"]') === null,
+    'the dialog to close'
+  );
+});
+
+test('a shape the pool cannot reach disables Boost and says why', async () => {
+  const container = await renderApp();
+  await waitForSaveReady(container);
+  const panel = slipPanel(container);
+
+  const valueShape = [...panel.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Value · 10.00+'
+  );
+  assert.ok(valueShape, 'expected the Value shape chip');
+  await click(valueShape);
+
+  await waitFor(
+    () =>
+      [...panel.querySelectorAll('button')].some(
+        (button) =>
+          button.textContent?.includes('Boost to 10.00+') && button.disabled
+      ),
+    'a disabled Boost'
+  );
+  assert.match(panel.textContent ?? '', /qualified pool is exhausted/i);
+});
+
+test('a research boost is labelled and reports when even it runs out', async () => {
+  const container = await renderApp();
+  await waitForSaveReady(container);
+  const panel = slipPanel(container);
+
+  const valueShape = [...panel.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Value · 10.00+'
+  );
+  assert.ok(valueShape, 'expected the Value shape chip');
+  await click(valueShape);
+
+  await waitFor(
+    () =>
+      [...panel.querySelectorAll('button')].some(
+        (button) =>
+          button.textContent?.includes('Boost to 10.00+') && button.disabled
+      ),
+    'a disabled Boost'
+  );
+
+  const research = [...panel.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === 'Research boost'
+  );
+  assert.ok(research, 'expected the explicitly labelled research override');
+  await click(research);
+
+  await waitFor(
+    () =>
+      (panel.textContent ?? '').includes(
+        'No further markets can be added automatically'
+      ),
+    'the research shortfall note'
+  );
+});
+
+test('a ticket leg opens its match detail', async () => {
+  const container = await renderApp();
+  await waitForSaveReady(container);
+
+  const panel = slipPanel(container);
+  const opener = panel.querySelector<HTMLButtonElement>(
+    'button[aria-label="Open match detail for Alpha Rovers vs Beta Town"]'
+  );
+  assert.ok(opener, 'expected the ticket fixture title to be clickable');
+  await click(opener);
+
+  await waitFor(
+    () => document.querySelector('[role="dialog"]') !== null,
+    'the match detail dialog'
+  );
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert.ok(dialog, 'expected the match detail dialog');
+  assert.match(dialog.textContent ?? '', /Alpha Rovers vs Beta Town/);
+
+  await click(requireButton(dialog, 'Close'));
+  await waitFor(
+    () => document.querySelector('[role="dialog"]') === null,
+    'the dialog to close'
+  );
 });
 
 test('a slip saved here never overwrites a slip another tab saved', async () => {
@@ -829,6 +1129,8 @@ test('a slip this tab has never seen survives a save and a delete', async () => 
 test('a rejected, below-floor market stays selectable as a manual pick', async () => {
   window.history.replaceState({}, '', `/?date=${REJECTED_DATE}`);
   const container = await renderApp();
+  await openCardBoard(container);
+  await expandMarkets(container);
 
   await waitFor(
     () =>
@@ -848,7 +1150,7 @@ test('a rejected, below-floor market stays selectable as a manual pick', async (
   assert.equal(tile.getAttribute('aria-pressed'), 'false');
   assert.match(
     tile.title ?? '',
-    /Fails a hard gate/,
+    /Not recommended/,
     'the decision stays visible on the tile'
   );
 
@@ -865,6 +1167,8 @@ test('a rejected, below-floor market stays selectable as a manual pick', async (
 test('a qualified market highlights and enters the ticket on click', async () => {
   window.history.replaceState({}, '', `/?date=${QUALIFIED_DATE}`);
   const container = await renderApp();
+  await openCardBoard(container);
+  await expandMarkets(container);
 
   await waitFor(
     () =>
@@ -892,4 +1196,39 @@ test('a qualified market highlights and enters the ticket on click', async () =>
 
   assert.equal(tile.getAttribute('aria-pressed'), 'true', 'the tile is highlighted');
   assert.match(container.textContent ?? '', /In Ticket @/);
+});
+
+test('market-priced tier preset keeps server legs and discloses negative EV', async () => {
+  window.history.replaceState({}, '', `/?date=${MARKET_DATE}`);
+  const container = await renderApp();
+  await openAccumulatorTicket(container);
+
+  const shape = requireButton(container, 'Market Conservative · 3 legs');
+  await click(shape);
+
+  await waitFor(
+    () => requests.some((request) => request.marketTier === 'conservative'),
+    'a market-tier slate request'
+  );
+  await waitFor(
+    () =>
+      slipPanel(container).textContent?.includes(
+        'Market-priced likely-winners pick'
+      ) === true,
+    'the market-priced verdict'
+  );
+
+  const panel = slipPanel(container);
+  assert.match(panel.textContent ?? '', /No edge is claimed/);
+  assert.match(panel.textContent ?? '', /Average bookmaker margin/);
+  assert.equal(
+    panel.querySelectorAll('button[aria-label^="Remove "]').length,
+    3,
+    'all tier legs survive the legacy fair-floor and framework gates'
+  );
+  assert.equal(
+    requireButton(panel, 'Save Slip').disabled,
+    false,
+    'the disclosed market-priced ticket is saveable'
+  );
 });

@@ -127,6 +127,7 @@ export interface RawApiFixture {
     date: string;
     timestamp: number;
     venue?: { name?: string | null; city?: string | null };
+    referee?: string | null;
     status?: { short?: string; long?: string; elapsed?: number | null };
   };
   league: {
@@ -187,6 +188,15 @@ export interface RawApiPrediction {
 export interface RawApiInjury {
   player?: { name?: string; reason?: string; type?: string };
   team?: { name?: string };
+}
+
+/** One match event from `/fixtures/events`; only cards are consumed here. */
+export interface RawApiEvent {
+  time?: { elapsed?: number | null; extra?: number | null };
+  team?: { id?: number; name?: string };
+  player?: { id?: number; name?: string };
+  type?: string;
+  detail?: string;
 }
 
 const REQUEST_TIMEOUT_MS = 15_000;

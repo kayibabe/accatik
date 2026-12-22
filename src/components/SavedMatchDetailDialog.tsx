@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MapPin, X } from 'lucide-react';
 import type { AccaLeg, Fixture, MarketOption, SavedTicket } from '../types/fixtures.ts';
+import type { MatchDetailPackage } from '../types/matchDetail.ts';
 import {
   evaluateMarketSettlement,
   getFixtureMatchResultSummary,
@@ -14,6 +15,7 @@ import {
   type SortState,
 } from '../utils/tableSort.ts';
 import { FormGuide } from './fixtures/FormGuide.tsx';
+import { MatchDetailSections } from './fixtures/MatchDetailSections.tsx';
 import { SettlementLabel } from './SettlementLabel.tsx';
 import { MarketLabelText } from './ui/MarketLabel.tsx';
 import { SortableTh } from './SortableTh.tsx';
@@ -24,6 +26,8 @@ interface SavedMatchDetailDialogProps {
   legs: AccaLeg[];
   /** Full archived fixture for the matchday, when the archive covers it. */
   fixture: Fixture | null;
+  /** Packaged intelligence for this match, when the archive covers it. */
+  detail: MatchDetailPackage | null;
   /** Result-only fixture from the merged settlement pool. */
   settlementFixture: Fixture | null;
   isLoading: boolean;
@@ -54,6 +58,7 @@ export function SavedMatchDetailDialog({
   ticket,
   legs,
   fixture,
+  detail,
   settlementFixture,
   isLoading,
   error,
@@ -174,7 +179,7 @@ export function SavedMatchDetailDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="saved-match-detail-title"
-        className="relative w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl"
+        className="relative w-full sm:max-w-4xl max-h-[92vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl"
       >
         <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur">
           <div className="min-w-0">
@@ -313,6 +318,8 @@ export function SavedMatchDetailDialog({
             </p>
           </section>
 
+          {detail && <MatchDetailSections detail={detail} />}
+
           {isLoading && (
             <p className="text-sm text-slate-500">
               Loading the archived matchday…
@@ -349,6 +356,7 @@ export function SavedMatchDetailDialog({
                         columnKey="odds"
                         sort={marketSort}
                         onSort={handleMarketSort}
+                        align="right"
                         className="px-3 py-2 font-medium"
                       />
                       <SortableTh
@@ -356,6 +364,7 @@ export function SavedMatchDetailDialog({
                         columnKey="fair"
                         sort={marketSort}
                         onSort={handleMarketSort}
+                        align="right"
                         className="px-3 py-2 font-medium"
                       />
                       <SortableTh
@@ -393,10 +402,10 @@ export function SavedMatchDetailDialog({
                               </span>
                             )}
                           </td>
-                          <td className="px-3 py-2 text-left font-mono font-semibold text-slate-900 tabular-nums">
+                          <td className="px-3 py-2 text-right font-mono font-semibold text-slate-900 tabular-nums">
                             {market.odds.toFixed(2)}
                           </td>
-                          <td className="px-3 py-2 text-left font-mono text-slate-600 tabular-nums">
+                          <td className="px-3 py-2 text-right font-mono text-slate-600 tabular-nums">
                             {typeof market.fairProbability === 'number'
                               ? `${market.fairProbability.toFixed(1)}%`
                               : '—'}
@@ -445,7 +454,10 @@ export function SavedMatchDetailDialog({
                 </p>
               )}
               {detailSource?.tacticalSummary && (
-                <p className="text-sm leading-relaxed text-slate-600">
+                <p
+                  className="truncate text-sm leading-relaxed text-slate-600"
+                  title={detailSource.tacticalSummary}
+                >
                   {detailSource.tacticalSummary}
                 </p>
               )}

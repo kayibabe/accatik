@@ -356,12 +356,13 @@ test('void picks return their stake without entering hit rate or ROI', async (t)
     priceQuality: 'prematch',
     markets: [makeMarket('v1-dnb-h', 2.0, 'Draw No Bet', 'Draw No Bet - Home')],
   });
+  // After the 2026-12-12 feed fix a DNB draw is a genuine void.
   await fs.writeFile(
-    path.join(dir, '2026-02-01.json'),
+    path.join(dir, '2026-12-15.json'),
     JSON.stringify({
-      dateIso: '2026-02-01',
-      capturedAt: '2026-02-01T10:00:00.000Z',
-      updatedAt: '2026-02-01T22:00:00.000Z',
+      dateIso: '2026-12-15',
+      capturedAt: '2026-12-15T10:00:00.000Z',
+      updatedAt: '2026-12-15T22:00:00.000Z',
       fixtures: [draw],
     })
   );
@@ -401,4 +402,52 @@ test('void picks return their stake without entering hit rate or ROI', async (t)
       avgOdds: null,
     }
   );
+});
+
+test('pre-fix Draw No Bet prices never enter markets or featured cards', async (t) => {
+  const dir = await useArchiveDir(t);
+
+  const fixture = makeFixture({
+    id: 'p1',
+    homeTeam: 'Alpha',
+    awayTeam: 'Beta',
+    recommendedPickId: 'p1-dnb-h',
+    score: { home: 2, away: 0 },
+    modelAdvice: 'Draw No Bet - Home',
+    priceQuality: 'prematch',
+    markets: [
+      makeMarket('p1-dnb-h', 3.0, 'Draw No Bet', 'Draw No Bet - Home'),
+      makeMarket('p1-1x2-h', 1.8, '1X2', 'Alpha Win'),
+    ],
+  });
+  await fs.writeFile(
+    path.join(dir, '2026-02-01.json'),
+    JSON.stringify({
+      dateIso: '2026-02-01',
+      capturedAt: '2026-02-01T10:00:00.000Z',
+      updatedAt: '2026-02-01T22:00:00.000Z',
+      fixtures: [fixture],
+    })
+  );
+
+  const result = await computePickAnalytics('balanced', true);
+
+  assert.equal(result.marketPicks, 1, 'only the genuine 1X2 market is counted');
+  assert.deepEqual(
+    result.marketsByType.map((row) => row.marketType),
+    ['1X2']
+  );
+  assert.equal(
+    result.marketsBySelection.some((row) => row.key.startsWith('DNB-')),
+    false,
+    'no DNB selection row is built from First Half Winner prices'
+  );
+  assert.equal(
+    result.featuredBySelection.some((row) =>
+      row.selectionKey.startsWith('DNB-')
+    ),
+    false,
+    'the featured cards drop their invalid DNB picks too'
+  );
+  assert.equal(result.featured[0].settled, 0);
 });

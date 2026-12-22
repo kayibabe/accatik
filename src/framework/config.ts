@@ -23,6 +23,7 @@ export type ReasonCode =
   | 'STRESS_EV_NON_POSITIVE'
   | 'MARKET_UNSUITABLE'
   | 'INSUFFICIENT_CONFIDENCE'
+  | 'MARKET_ROI_NEGATIVE'
   | 'EDGE_OUTLIER'
   | 'SIGNAL_CONFLICT'
   | 'SUITABILITY_REVIEW'
@@ -135,6 +136,10 @@ export interface FrameworkConfig {
   minMarketCalibrationSamples: number;
   /** Brier ceiling for an acceptably calibrated market (§12). */
   marketCalibrationBrierCeiling: number;
+  /** Settled samples before a market's flat-stake ROI can hold a selection. */
+  minMarketRoiSamples: number;
+  /** Market ROI below this floor is held rather than trusted (fraction). */
+  marketRoiFloor: number;
   /** Draw-risk alert band (§5.4). */
   drawRiskBand: number;
   /** Comparative index pairs must sum to 100% within this tolerance (§5.1). */
@@ -198,6 +203,8 @@ export const DEFAULT_FRAMEWORK_CONFIG: FrameworkConfig = {
   confidenceOddsAgeFraction: 0.5,
   minMarketCalibrationSamples: 100,
   marketCalibrationBrierCeiling: 0.25,
+  minMarketRoiSamples: 50,
+  marketRoiFloor: -0.05,
   drawRiskBand: 0.05,
   indexSumTolerance: 0.02,
   weakAttackThreshold: 0.3,

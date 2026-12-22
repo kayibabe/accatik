@@ -103,7 +103,6 @@ export function buildScorelineMatrix(
 }
 
 export type ScorelinePredicate = (homeGoals: number, awayGoals: number) => boolean;
-
 /** Sums matrix mass over the cells matching `predicate`. */
 export function matrixProbability(
   matrix: number[][],
@@ -124,6 +123,37 @@ export function sameFixtureCombination(
   predicate: ScorelinePredicate
 ): number {
   return matrixProbability(matrix, predicate);
+}
+
+/** One bin of the total-goals distribution derived from a scoreline matrix. */
+export interface GoalDistributionBin {
+  goals: number;
+  probability: number;
+  /** Mass for this many goals or fewer. */
+  cumulative: number;
+}
+
+/**
+ * Total-goals pmf from one normalised scoreline matrix. Bins run from 0 to
+ * 2 × maxGoals, so the last cumulative value is the matrix's full mass (1 for
+ * an untruncated matrix, slightly less when the tail was omitted).
+ */
+export function deriveGoalDistribution(
+  matrix: number[][]
+): GoalDistributionBin[] {
+  const maxTotal = (matrix.length - 1) * 2;
+  const totals = new Array<number>(maxTotal + 1).fill(0);
+  for (let home = 0; home < matrix.length; home += 1) {
+    for (let away = 0; away < matrix[home].length; away += 1) {
+      totals[home + away] += matrix[home][away];
+    }
+  }
+
+  let cumulative = 0;
+  return totals.map((probability, goals) => {
+    cumulative += probability;
+    return { goals, probability, cumulative };
+  });
 }
 
 const GOAL_LINES = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5];

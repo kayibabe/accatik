@@ -33,15 +33,19 @@ export function RationalePanel({
       <div className="space-y-3">
         <div
           className={`rounded-lg border px-3 py-2 text-sm leading-relaxed ${
-            guard.recommended
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-amber-200 bg-amber-50 text-amber-800'
+            guard.marketPriced
+              ? 'border-sky-200 bg-sky-50 text-sky-900'
+              : guard.recommended
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-amber-200 bg-amber-50 text-amber-800'
           }`}
         >
           <span className="font-semibold">
-            {guard.recommended
-              ? 'Passes the structural guard.'
-              : 'Not a recommended ticket.'}
+            {guard.marketPriced
+              ? 'Market-priced likely-winners pick — no edge claimed.'
+              : guard.recommended
+                ? 'Passes the structural guard.'
+                : 'Not a recommended ticket.'}
           </span>
         </div>
 
@@ -49,13 +53,18 @@ export function RationalePanel({
           <p className="font-semibold text-slate-800">Why this verdict</p>
           <p className="mt-1">{guard.reason}</p>
           <p className="mt-1 text-xs text-slate-500">
-            {isFair
-              ? `De-vigged prices, with ${fmtPercent(
-                  (guard.economics.combinedOverround - 1) * 100
-                )} combined bookmaker margin.`
-              : 'No de-vigged price on every leg, so the chance figure still includes the bookmaker margin.'}{' '}
-            Bookmaker margin compounds with every added leg, so the structural
-            cap and the price are judged together.
+            {guard.marketPriced
+              ? `De-vigged prices, with ${(guard.averageMargin ?? 0).toFixed(
+                  1
+                )}% average bookmaker margin paid per leg. The margin is disclosed rather than hidden, and every extra leg multiplies it.`
+              : isFair
+                ? `De-vigged prices, with ${fmtPercent(
+                    (guard.economics.combinedOverround - 1) * 100
+                  )} combined bookmaker margin.`
+                : 'No de-vigged price on every leg, so the chance figure still includes the bookmaker margin.'}{' '}
+            {guard.marketPriced
+              ? 'The tier builder does not claim a positive edge.'
+              : 'Bookmaker margin compounds with every added leg, so the structural cap and the price are judged together.'}
           </p>
         </div>
       </div>

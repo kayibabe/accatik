@@ -43,6 +43,7 @@ import { MarketLabelText } from './ui/MarketLabel.tsx';
 import { DataTable, type DataTableColumn } from './ui/DataTable.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
 import { EmptyState } from './ui/States.tsx';
+import { useMatchDetail } from './fixtures/MatchDetailProvider.tsx';
 
 interface PickGuideViewProps {
   fixtures: Fixture[];
@@ -279,6 +280,7 @@ function CandidateTable({
     () => new Map(fixtures.map((fixture) => [fixture.id, fixture])),
     [fixtures]
   );
+  const { openFixture } = useMatchDetail();
   const statusFor = useCallback(
     (candidate: PickCandidate): SettlementStatus => {
       const fixture = fixtureById.get(candidate.fixtureId);
@@ -327,13 +329,29 @@ function CandidateTable({
       cell: (candidate) => {
         const fixture = fixtureById.get(candidate.fixtureId);
         const xg = fixture ? getXgDisplay(fixture) : null;
-        const leaguePosition = fixture ? formatLeaguePosition(fixture) : null;
+        const leaguePosition = fixture
+          ? formatLeaguePosition(fixture, fixture)
+          : null;
         return (
           <div className="min-w-0">
-            <p className="font-semibold text-slate-900">
-              {candidate.homeTeam} <span className="font-normal text-slate-600">vs</span>{' '}
-              {candidate.awayTeam}
-            </p>
+            {openFixture && fixture ? (
+              <button
+                type="button"
+                onClick={() => openFixture(fixture)}
+                title="Open match detail"
+                className="text-left font-semibold text-slate-900 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+              >
+                {candidate.homeTeam}{' '}
+                <span className="font-normal text-slate-600">vs</span>{' '}
+                {candidate.awayTeam}
+              </button>
+            ) : (
+              <p className="font-semibold text-slate-900">
+                {candidate.homeTeam}{' '}
+                <span className="font-normal text-slate-600">vs</span>{' '}
+                {candidate.awayTeam}
+              </p>
+            )}
             <p className="mt-0.5 text-xs text-slate-500">
               {candidate.competition} · {candidate.kickoffTime}
             </p>
@@ -350,7 +368,10 @@ function CandidateTable({
                 className={`mt-0.5 font-mono text-xs ${MATCH_METRIC_TONE.xg}`}
                 title={xgTitle(xg)}
               >
-                {formatXg(xg)}
+                {formatXg(xg, {
+                  homeTeam: fixture?.homeTeam,
+                  awayTeam: fixture?.awayTeam,
+                })}
               </p>
             )}
           </div>
@@ -440,6 +461,7 @@ function CandidateTable({
           )}
         </span>
       ),
+      align: 'right',
       priority: 'tertiary',
     },
     {

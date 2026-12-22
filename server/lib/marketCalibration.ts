@@ -5,6 +5,7 @@ import {
   evaluateMarketSettlement,
   isDecidedSettlement,
   isWinningSettlement,
+  marketSettlementMetrics,
 } from '../../src/utils/accaMath.ts';
 import { resolveMarketSelection } from '../../src/utils/marketSelection.ts';
 import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
@@ -23,9 +24,12 @@ import { readLedger } from './ticketLedger.ts';
 const CALIBRATION_TTL_MS = 10 * 60 * 1000;
 const MAX_CALIBRATION_DATES = 240;
 
-interface BrierAccumulator {
+interface CalibrationAccumulator {
   settled: number;
   brierSum: number;
+  /** Flat-stake exposure and P&L on the same settled selections. */
+  stake: number;
+  netPnl: number;
 }
 
 export function computeMarketCalibration(
@@ -33,7 +37,7 @@ export function computeMarketCalibration(
   fixturesById: Map<string, Fixture>
 ): Record<string, MarketCalibrationRecord> {
   const seen = new Set<string>();
-  const accumulators = new Map<string, BrierAccumulator>();
+  const accumulators = new Map<string, CalibrationAccumulator>();
 
   for (const ticket of ledger.tickets) {
     if (ticket.status !== 'Win' && ticket.status !== 'Lost') continue;
@@ -73,13 +77,21 @@ export function computeMarketCalibration(
         rationale: leg.rationale,
       };
       const key = resolveMarketSelection(market, fixture).key;
-      const accumulator = accumulators.get(key) ?? { settled: 0, brierSum: 0 };
+      const accumulator = accumulators.get(key) ?? {
+        settled: 0,
+        brierSum: 0,
+        stake: 0,
+        netPnl: 0,
+      };
       // A quarter-line half result is one decisive half plus one push; only
       // the decisive half carries information, and it carried half the stake.
       const weight = outcome === 'Half Win' || outcome === 'Half Loss' ? 0.5 : 1;
       const target = isWinningSettlement(outcome) ? 1 : 0;
+      const metrics = marketSettlementMetrics(outcome, leg.odds);
       accumulator.settled += weight;
       accumulator.brierSum += weight * (pModel - target) ** 2;
+      accumulator.stake += metrics.stake;
+      accumulator.netPnl += metrics.netPnl;
       accumulators.set(key, accumulator);
     }
   }
@@ -91,6 +103,10 @@ export function computeMarketCalibration(
       settled: accumulator.settled,
       brier:
         Math.round((accumulator.brierSum / accumulator.settled) * 10_000) / 10_000,
+      roi:
+        accumulator.stake > 0
+          ? Math.round((accumulator.netPnl / accumulator.stake) * 10_000) / 10_000
+          : null,
     };
   }
   return calibration;

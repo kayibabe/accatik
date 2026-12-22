@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import type { Fixture } from '../../types/fixtures.ts';
 import { DataStatus } from '../ui/DataStatus.tsx';
 import { PageHeader } from '../ui/PageHeader.tsx';
 import { fmtCount } from '../../utils/format.ts';
 
-interface SlateHeaderProps {
+export interface SlateHeaderProps {
   selectedDate: string;
   todayDate: string;
   dataProvider: string;
@@ -16,6 +17,26 @@ interface SlateHeaderProps {
   showRecapture: boolean;
   resultCount: number;
   totalCount: number;
+}
+
+/**
+ * Whether "Recapture prices" is meaningful: either the slate came from disk,
+ * or some fixture already carries frozen prices that a fresh capture would
+ * replace. Shared by the board and the register header.
+ */
+export function shouldOfferRecapture(
+  fixtures: Fixture[],
+  slateSource: 'live' | 'archive' | undefined,
+  onRecapturePrices: (() => void) | undefined
+): boolean {
+  return Boolean(
+    onRecapturePrices &&
+      (slateSource === 'archive' ||
+        fixtures.some(
+          (fixture) =>
+            fixture.status !== 'Scheduled' && fixture.markets.length > 0
+        ))
+  );
 }
 
 /** Page title, provenance strip and the explicit fresh-odds action. */

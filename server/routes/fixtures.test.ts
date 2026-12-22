@@ -8,6 +8,7 @@ import {
   MIN_TARGET_ODDS,
   parseMatchDetailRequest,
   parseMaxLegs,
+  parseRefereeDetailRequest,
   parseResultFixtureIds,
   parseTargetOdds,
   toPublicFixture,
@@ -113,6 +114,21 @@ test('match detail requires a real matchday and at least one fixture', () => {
     null
   );
   assert.equal(parseMatchDetailRequest(null), null);
+});
+
+test('referee detail needs a bounded, non-empty name', () => {
+  assert.equal(
+    parseRefereeDetailRequest({ name: '  A. Ref ' }),
+    'A. Ref'
+  );
+  assert.equal(parseRefereeDetailRequest({ name: '' }), null);
+  assert.equal(parseRefereeDetailRequest({ name: '   ' }), null);
+  assert.equal(
+    parseRefereeDetailRequest({ name: 'x'.repeat(121) }),
+    null
+  );
+  assert.equal(parseRefereeDetailRequest({}), null);
+  assert.equal(parseRefereeDetailRequest(null), null);
 });
 
 test('target odds default to the balanced shape and never fall below 1.50', () => {

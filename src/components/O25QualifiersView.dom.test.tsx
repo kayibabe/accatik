@@ -7,6 +7,7 @@ installDomTestEnv();
 const { act, createElement: h } = await import('react');
 const { createRoot } = await import('react-dom/client');
 const { O25QualifiersView } = await import('./O25QualifiersView.tsx');
+const { MatchDetailProvider } = await import('./fixtures/MatchDetailProvider.tsx');
 
 type Root = ReturnType<typeof createRoot>;
 
@@ -134,13 +135,27 @@ async function renderView(onOpenDate: (dateIso: string) => void = () => {}) {
   mounted = { container, root };
   await act(async () => {
     root.render(
-      h(O25QualifiersView, {
-        fixtures: [],
-        selectedLegs: [],
-        onToggleMarket: () => {},
-        onOpenDate,
-        onGoToSlate: () => {},
-      })
+      h(
+        MatchDetailProvider,
+        {
+          onLoadMatchDetails: async (dateIso: string) => ({
+            dateIso,
+            capturedAt: null,
+            fixtures: [],
+            packages: [],
+          }),
+          fallbackDateIso: '2026-12-06',
+          selectedLegs: [],
+          canTicketFixture: () => false,
+          children: h(O25QualifiersView, {
+            fixtures: [],
+            selectedLegs: [],
+            onToggleMarket: () => {},
+            onOpenDate,
+            onGoToSlate: () => {},
+          }),
+        }
+      )
     );
   });
   return container;
@@ -183,6 +198,37 @@ test('an unsettled backtest shows em dashes rather than NaN', async () => {
   assert.match(text, /Hit —/);
   assert.match(text, /ROI —/);
   assert.doesNotMatch(text, /NaN/);
+});
+
+test('a scanner match opens read-only match detail', async () => {
+  const container = await renderView();
+  const button = [...container.querySelectorAll('button')].find(
+    (candidate) => candidate.textContent?.trim() === 'NAC Breda vs FC Volendam'
+  );
+  assert.ok(button, 'expected the match name to be clickable');
+
+  await act(async () => {
+    button.click();
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert.ok(dialog, 'expected the match detail dialog');
+  assert.match(dialog.textContent ?? '', /Archived markets/);
+  assert.equal(
+    dialog.querySelector('input[type="checkbox"]'),
+    null,
+    'a fixture outside the slate cannot join the ticket'
+  );
+
+  const close = [...dialog.querySelectorAll('button')].find(
+    (candidate) => candidate.textContent?.trim() === 'Close'
+  );
+  await act(async () => {
+    close?.click();
+  });
 });
 
 test('a qualifier on another matchday offers to open that date', async () => {

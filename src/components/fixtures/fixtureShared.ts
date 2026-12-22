@@ -15,13 +15,12 @@ import type {
   SettlementStatus,
 } from '../../types/fixtures.ts';
 import type { ModelComparisonRow } from './types.ts';
+import type { RefereeHistorySummary } from '../../types/referee.ts';
 import type { RecommendedAngle } from '../../utils/recommendedAngle.ts';
 import type { AngleFilter } from '../../utils/slateFilters.ts';
 import type { TicketImpact, ValueVerdict } from '../../utils/valueVerdict.ts';
 import { marketProbability } from '../../utils/probability.ts';
 
-export type StatusFilter = 'all' | 'odds' | 'upcoming' | 'played' | 'void';
-export type SortMode = 'board' | 'probability';
 export type InsightTone = 'angle' | 'cover' | 'note';
 
 /** Shared by the angle, cover and note confidence chip rows. */
@@ -165,6 +164,8 @@ export interface FixtureCardModel {
   modelEdge: { points: number; side: string } | null;
   showModelEdge: boolean;
   marketChipsActive: boolean;
+  /** Card history for this fixture's referee, when the slate shipped one. */
+  refereeSummary?: RefereeHistorySummary | null;
 }
 
 export interface ActiveFilterChip {

@@ -2,6 +2,8 @@ import type {
   FixtureModelSummary,
   MarketFrameworkAssessment,
 } from '../framework/assessment.ts';
+import type { CardsForecast } from './cards.ts';
+import type { RefereeHistorySummary } from './referee.ts';
 import type {
   ConfidenceClass,
   FrameworkStatus,
@@ -22,6 +24,13 @@ export type AccaStrategy =
   | 'goals'
   | 'high-yield'
   | 'probability';
+
+/**
+ * Market-priced accumulator tiers ported from QwantEj. These are separate
+ * from `AccaStrategy`: the tier builder ignores model edge and picks the most
+ * likely combination inside a narrow combined-odds band from de-vigged prices.
+ */
+export type MarketTicketTierId = 'conservative' | 'balanced';
 
 export type SettlementStatus =
   | 'Win'
@@ -137,6 +146,17 @@ export interface Fixture {
     halftimeAway?: number | null;
   };
   venue: string;
+  /** Competition round from the feed, e.g. "Regular Season - 19". */
+  round?: string;
+  /** Match referee as published by the feed, when it names one. */
+  referee?: string;
+  /**
+   * Card-market forecast for this match, derived at read time from the
+   * referee/competition/team archive. Never persisted with the slate.
+   */
+  cardsForecast?: CardsForecast | null;
+  /** Live minute reported by the feed; null before kickoff or when absent. */
+  elapsed?: number | null;
   /** Upstream competition and team ids, kept for durable standings lookups. */
   leagueId?: number;
   leagueSeason?: number;
@@ -326,6 +346,32 @@ export interface TicketGuardSummary {
   originalLegCount: number;
   trimmedCount: number;
   economics: TicketEconomicsSummary;
+  /**
+   * Set for market-priced tier tickets. They are recommended as disclosed
+   * likely-winners picks with no claimed edge, not because fair chance beats
+   * the break-even rate.
+   */
+  marketPriced?: boolean;
+  marketTier?: MarketTicketTierId;
+  marketLabel?: string;
+  /** Average bookmaker margin paid per leg, percent. */
+  averageMargin?: number;
+}
+
+/** Honest economics of a market-priced tier ticket carried on the slate. */
+export interface MarketTicketSummary {
+  tier: MarketTicketTierId;
+  label: string;
+  legCount: number;
+  combinedOdds: number;
+  /** Joint de-vigged win chance, percent. */
+  fairChance: number;
+  /** Expected return per unit staked, fraction. */
+  expectedValue: number;
+  /** Expected ROI, percent. */
+  expectedRoi: number;
+  /** Average bookmaker margin paid per leg, percent. */
+  averageMargin: number;
 }
 
 export interface DailySlateResponse {
@@ -339,10 +385,22 @@ export interface DailySlateResponse {
   strategySummary: string;
   fixtures: Fixture[];
   recommendedLegIds: RecommendedPickRef[];
+  /**
+   * Set when the request asked the shared market-priced tier builder for a
+   * ticket instead of the model/edge strategy engine.
+   */
+  marketTier?: MarketTicketTierId;
+  /** Honest economics of the selected market-priced tier ticket. */
+  marketTicket?: MarketTicketSummary;
   /** Present when the server applied the structural EV gate. */
   ticketGuard?: TicketGuardSummary;
   /** Framework decision layer summary for this matchday. */
   framework?: FrameworkSlateSummary;
+  /**
+   * Card history for each referee named on this slate, keyed by the feed's
+   * spelling. Optional so older cached responses still parse.
+   */
+  refereeSummaries?: Record<string, RefereeHistorySummary>;
   sources: GroundingSource[];
   cachedAt: string;
   /** `archive` means the slate came from disk without any API-Football call. */
@@ -363,6 +421,8 @@ export interface SavedTicket {
   stake: number;
   totalOdds: number;
   legs: AccaLeg[];
+  /** Set when the saved slip was built by a market-priced tier. */
+  marketTier?: MarketTicketTierId;
 }
 
 export interface DeepAnalysisResponse {
@@ -386,6 +446,11 @@ export interface PickRecordEntry {
   voids: number;
   /** Wins as a percentage of non-void settled picks; null when there are none. */
   hitRate: number | null;
+  /**
+   * Flat 1-unit ROI at the frozen archived prices, as a percentage of the
+   * risked stake. Pushed halves are excluded like voids; null with no stake.
+   */
+  roi: number | null;
 }
 
 /**

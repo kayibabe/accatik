@@ -38,6 +38,13 @@ test('a candidate that passes every gate is QUALIFIED', () => {
   });
 });
 
+test('a market with negative settled ROI is held for review', () => {
+  assert.deepEqual(qualifyCandidate(candidate({ marketRoiNegative: true })), {
+    status: 'CONDITIONAL_REVIEW',
+    reasonCodes: ['MARKET_ROI_NEGATIVE'],
+  });
+});
+
 test('data validation failure is INSUFFICIENT_DATA before anything else', () => {
   assert.deepEqual(qualifyCandidate(candidate({ dataOk: false })), {
     status: 'INSUFFICIENT_DATA',

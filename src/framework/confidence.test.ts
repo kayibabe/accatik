@@ -82,6 +82,30 @@ test('well-sampled poor calibration degrades confidence once', () => {
   assert.equal(result.calibrationUnavailable, false);
 });
 
+test('a well-sampled negative market ROI degrades confidence', () => {
+  const result = assessMarketConfidence(
+    {
+      ...baseInput,
+      calibration: { settled: 120, brier: 0.2, roi: -0.12 },
+    },
+    strictConfig
+  );
+  assert.equal(result.confidence, 'Medium');
+  assert.deepEqual(result.downgrades, ['MARKET_ROI_NEGATIVE']);
+});
+
+test('a thin market ROI record is not punished', () => {
+  const result = assessMarketConfidence(
+    {
+      ...baseInput,
+      calibration: { settled: 20, brier: 0.2, roi: -0.4 },
+    },
+    strictConfig
+  );
+  assert.equal(result.confidence, 'High');
+  assert.deepEqual(result.downgrades, []);
+});
+
 test('confidence never falls below insufficient evidence', () => {
   const result = assessMarketConfidence(
     {

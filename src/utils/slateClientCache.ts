@@ -1,4 +1,8 @@
-import type { AccaStrategy, DailySlateResponse } from '../types/fixtures.ts';
+import type {
+  AccaStrategy,
+  DailySlateResponse,
+  MarketTicketTierId,
+} from '../types/fixtures.ts';
 
 /**
  * Cross-reload slate cache, keyed by matchday *and* the controls that shape the
@@ -9,7 +13,12 @@ import type { AccaStrategy, DailySlateResponse } from '../types/fixtures.ts';
  * remains the source of truth.
  */
 
-const STORAGE_KEY = 'matchslip_slate_cache_v1';
+/**
+ * Bumped whenever the cached response shape changes, so a deploy never feeds
+ * yesterday's payload to the new UI.
+ */
+export const SLATE_CACHE_STORAGE_KEY = 'matchslip_slate_cache_v2';
+const STORAGE_KEY = SLATE_CACHE_STORAGE_KEY;
 const OWNER_KEY = 'matchslip_slate_cache_owner_v1';
 const TTL_MS = 1000 * 60 * 30;
 const MAX_DATES = 8;
@@ -18,19 +27,31 @@ export interface SlateCacheControls {
   strategy: AccaStrategy;
   minOdds: number;
   maxLegs?: number;
+  /** When set, the response came from the market-priced tier builder. */
+  marketTier?: MarketTicketTierId | null;
 }
 
 const DEFAULT_CONTROLS: Required<SlateCacheControls> = {
   strategy: 'balanced',
   minOdds: 2.8,
   maxLegs: 3,
+  marketTier: null,
 };
 
-function normalizeControls(controls?: SlateCacheControls): Required<SlateCacheControls> {
+function normalizeMarketTier(
+  value: MarketTicketTierId | null | undefined
+): MarketTicketTierId | null {
+  return value === 'conservative' || value === 'balanced' ? value : null;
+}
+
+function normalizeControls(
+  controls?: SlateCacheControls
+): Required<SlateCacheControls> {
   return {
     strategy: controls?.strategy ?? DEFAULT_CONTROLS.strategy,
     minOdds: controls?.minOdds ?? DEFAULT_CONTROLS.minOdds,
     maxLegs: controls?.maxLegs ?? DEFAULT_CONTROLS.maxLegs,
+    marketTier: normalizeMarketTier(controls?.marketTier),
   };
 }
 
@@ -39,8 +60,12 @@ export function slateCacheKey(
   dateIso: string,
   controls?: SlateCacheControls
 ): string {
-  const { strategy, minOdds, maxLegs } = normalizeControls(controls);
-  return `${dateIso}|${strategy}|${minOdds}|${maxLegs}`;
+  const { strategy, minOdds, maxLegs, marketTier } =
+    normalizeControls(controls);
+  // Keep the legacy key shape when no tier is selected so existing cached
+  // slates and tests stay valid; tier responses get their own suffix.
+  const base = `${dateIso}|${strategy}|${minOdds}|${maxLegs}`;
+  return marketTier ? `${base}|market:${marketTier}` : base;
 }
 
 interface CachedSlate {
@@ -105,6 +130,7 @@ function isValid(
     response.date === dateIso &&
     response.strategy === controls.strategy &&
     response.minOdds === controls.minOdds &&
+    (response.marketTier ?? null) === controls.marketTier &&
     Array.isArray(response.fixtures) &&
     Array.isArray(response.recommendedLegIds) &&
     typeof response.cachedAt === 'string'

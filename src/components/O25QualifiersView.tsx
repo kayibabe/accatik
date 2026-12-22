@@ -19,6 +19,7 @@ import {
 } from '../utils/tableSort.ts';
 import { SortableTh } from './SortableTh.tsx';
 import { EmptyState, ErrorState, LoadingState } from './ui/States.tsx';
+import { useMatchDetail } from './fixtures/MatchDetailProvider.tsx';
 
 interface ScansResponse {
   available: O25ScanIndexEntry[];
@@ -37,6 +38,39 @@ interface O25QualifiersViewProps {
 }
 
 const OVER_25_KEY = 'GOALS-O2.5';
+
+/** Scanner rows keep the archive's status string; map it onto the slate shape. */
+function toFixtureStatus(status: string | undefined): Fixture['status'] {
+  return status === 'Live' || status === 'Finished' || status === 'Void'
+    ? status
+    : 'Scheduled';
+}
+
+/**
+ * A row on another matchday has no loaded Fixture. Build the thin shell the
+ * shared detail dialog needs; the archived package fills the rest in.
+ */
+function fixtureFromScanRow(row: O25ScanRow): Fixture {
+  const [homeTeam = row.match, awayTeam = ''] = row.match.split(' vs ');
+  return {
+    id: row.fixtureId,
+    homeTeam: homeTeam.trim(),
+    awayTeam: awayTeam.trim(),
+    competition: row.competition,
+    country: row.country,
+    matchDate: row.dateIso,
+    matchDateIso: row.dateIso,
+    kickoffTime: row.kickoff,
+    status: toFixtureStatus(row.matchStatus),
+    venue: '',
+    formHome: '',
+    formAway: '',
+    tacticalSummary: '',
+    recommendedPickId: '',
+    hasLiveOdds: false,
+    markets: [],
+  };
+}
 
 function findOver25Market(fixture: Fixture): MarketOption | undefined {
   const all = fixture.allMarkets ?? fixture.markets;
@@ -85,6 +119,7 @@ function RowTable({
   onToggleMarket,
   onOpenDate,
 }: RowTableProps) {
+  const { openFixture } = useMatchDetail();
   const [sort, setSort] = useState<SortState>({
     key: null,
     direction: SORT_ASC,
@@ -135,11 +170,11 @@ function RowTable({
             <SortableTh label="KO" columnKey="ko" sort={sort} onSort={onSort} className={headerClass} />
             <SortableTh label="Match" columnKey="match" sort={sort} onSort={onSort} className={headerClass} />
             <SortableTh label="Competition" columnKey="competition" sort={sort} onSort={onSort} className={headerClass} />
-            <SortableTh label="Odds" columnKey="odds" sort={sort} onSort={onSort} defaultDirection={numericFirstClick} className={headerClass} />
+            <SortableTh label="Odds" columnKey="odds" sort={sort} onSort={onSort} defaultDirection={numericFirstClick} align="right" className={headerClass} />
             <SortableTh label="Status" columnKey="status" sort={sort} onSort={onSort} className={headerClass} />
             <SortableTh label="Results" columnKey="results" sort={sort} onSort={onSort} className={headerClass} />
-            <SortableTh label="Model P" columnKey="pModel" sort={sort} onSort={onSort} defaultDirection={numericFirstClick} className={headerClass} />
-            <SortableTh label="EV" columnKey="ev" sort={sort} onSort={onSort} defaultDirection={numericFirstClick} className={headerClass} />
+            <SortableTh label="Model P" columnKey="pModel" sort={sort} onSort={onSort} defaultDirection={numericFirstClick} align="right" className={headerClass} />
+            <SortableTh label="EV" columnKey="ev" sort={sort} onSort={onSort} defaultDirection={numericFirstClick} align="right" className={headerClass} />
             <SortableTh label="Framework" columnKey="framework" sort={sort} onSort={onSort} className={headerClass} />
             <SortableTh label="Slip" columnKey="slip" sort={sort} onSort={onSort} className={headerClass} />
           </tr>
@@ -163,10 +198,23 @@ function RowTable({
                   {row.kickoff}
                 </td>
                 <td className="px-3 py-2.5 font-medium text-slate-900">
-                  {row.match}
+                  {openFixture ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openFixture(fixture ?? fixtureFromScanRow(row))
+                      }
+                      title="Open match detail"
+                      className="text-left underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                    >
+                      {row.match}
+                    </button>
+                  ) : (
+                    row.match
+                  )}
                 </td>
                 <td className="px-3 py-2.5 text-slate-600">{row.competition}</td>
-                <td className="px-3 py-2.5 font-semibold tabular-nums text-slate-900">
+                <td className="whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">
                   {row.odds.toFixed(2)}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
@@ -188,10 +236,10 @@ function RowTable({
                     </span>
                   )}
                 </td>
-                <td className="px-3 py-2.5 tabular-nums text-slate-700">
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-slate-700">
                   {percent(row.pModel)}
                 </td>
-                <td className="px-3 py-2.5 tabular-nums text-emerald-700">
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-emerald-700">
                   {percent(row.ev)}
                 </td>
                 <td className="px-3 py-2.5">

@@ -291,7 +291,7 @@ function replayTicket(
   slate: Slate,
   strategy: AccaStrategy,
   targetOdds: number,
-  maxLegs: number,
+  maxLegs: number | undefined,
   label: string
 ): TicketRow | null {
   const legs = buildRecommendedAcca(

@@ -10,6 +10,7 @@ import {
   countMarketTypes,
   countModelEdges,
   countNoteBands,
+  countSlateFilters,
   coverConfidence,
   filterSlate,
   hasMarketFilters,
@@ -21,8 +22,10 @@ import {
   qualifyingMarket,
   SELECTION_FILTER_KEYS,
   SELECTION_FILTERS,
+  toSlateFilters,
 } from './slateFilters.ts';
 import type { SlateFilters } from './slateFilters.ts';
+import { DEFAULT_SLATE_FILTER_STATE } from './slateFilterState.ts';
 import { buildRecommendedAngle } from './recommendedAngle.ts';
 import { withFairProbabilities } from './probability.ts';
 import { makeFixture, makeMarket } from './testFactories.ts';
@@ -806,5 +809,57 @@ test('the angle follows the selected markets, including unders', () => {
   assert.equal(
     buildRecommendedAngle(fixture, 'balanced', pool)?.market.id,
     'f-ou-u25'
+  );
+});
+
+test('the persisted chips convert to the filter object the board matches', () => {
+  const converted = toSlateFilters({
+    ...DEFAULT_SLATE_FILTER_STATE,
+    angle: 'High',
+    marketSelections: ['1X2-H'],
+    minProbability: 40,
+    minOddsInput: '1.5',
+    maxOddsInput: '4',
+    minModelEdge: 3,
+    kickoffWindowHours: 6,
+  });
+
+  assert.equal(converted.angle, 'High');
+  assert.deepEqual(converted.marketSelections, ['1X2-H']);
+  assert.equal(converted.minProbability, 40);
+  assert.equal(converted.minOdds, 1.5);
+  assert.equal(converted.maxOdds, 4);
+  assert.equal(converted.minModelEdge, 3);
+  assert.equal(converted.kickoffWindowHours, 6);
+});
+
+test('a half-typed or invalid price is off, not a filter', () => {
+  const converted = toSlateFilters({
+    ...DEFAULT_SLATE_FILTER_STATE,
+    minOddsInput: '1.',
+    maxOddsInput: 'abc',
+  });
+
+  assert.equal(converted.minOdds, 0);
+  assert.equal(converted.maxOdds, 0);
+  assert.equal(countSlateFilters(converted), 0);
+});
+
+test('the shared filter count ignores the probability basis', () => {
+  const count = (overrides: Parameters<typeof toSlateFilters>[0]) =>
+    countSlateFilters(toSlateFilters(overrides));
+
+  assert.equal(count(DEFAULT_SLATE_FILTER_STATE), 0);
+  assert.equal(
+    count({ ...DEFAULT_SLATE_FILTER_STATE, probabilityBasis: 'model' }),
+    0
+  );
+  assert.equal(
+    count({
+      ...DEFAULT_SLATE_FILTER_STATE,
+      minProbability: 30,
+      maxOddsInput: '3',
+    }),
+    2
   );
 });

@@ -1,5 +1,5 @@
 import type { AccaLeg, Fixture } from '../../types/fixtures.ts';
-import { X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import {
   evaluateMarketSettlement,
   getFixtureMatchResultSummary,
@@ -11,6 +11,7 @@ import { SettlementLabel } from '../SettlementLabel.tsx';
 import { MarketLabelText } from '../ui/MarketLabel.tsx';
 import { SortableTh } from '../SortableTh.tsx';
 import { DataCard } from '../ui/DataCard.tsx';
+import { useMatchDetail } from '../fixtures/MatchDetailProvider.tsx';
 
 interface TicketReviewLegTableProps {
   legs: AccaLeg[];
@@ -40,6 +41,34 @@ export function TicketReviewLegTable({
   onRemoveLeg,
 }: TicketReviewLegTableProps) {
   const fixtureMap = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
+  const { openFixture } = useMatchDetail();
+
+  /** Opens the loaded slate fixture, or the thin shell the archive will fill. */
+  const openLegDetail = (leg: AccaLeg) => {
+    const matched = fixtureMap.get(leg.fixtureId);
+    if (matched) {
+      openFixture?.(matched);
+      return;
+    }
+    openFixture?.({
+      id: leg.fixtureId,
+      homeTeam: leg.homeTeam,
+      awayTeam: leg.awayTeam,
+      competition: leg.competition,
+      country: '',
+      matchDate: leg.matchDate ?? displayDate,
+      matchDateIso: '',
+      kickoffTime: leg.kickoffTime,
+      status: 'Scheduled',
+      venue: '',
+      formHome: '',
+      formAway: '',
+      tacticalSummary: '',
+      recommendedPickId: '',
+      hasLiveOdds: false,
+      markets: [],
+    });
+  };
 
   const settlementFor = (leg: AccaLeg) => {
     const matched = fixtureMap.get(leg.fixtureId);
@@ -154,9 +183,27 @@ export function TicketReviewLegTable({
               </div>
             </div>
             <div>
-              <p className="font-semibold text-slate-900">
-                {leg.homeTeam} vs {leg.awayTeam}
-              </p>
+              {openFixture ? (
+                <button
+                  type="button"
+                  onClick={() => openLegDetail(leg)}
+                  title="Open match detail"
+                  aria-label={`Open match detail for ${leg.homeTeam} vs ${leg.awayTeam}`}
+                  className="group inline-flex items-center gap-1 text-left font-semibold text-slate-900 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                >
+                  <span className="underline decoration-slate-300 decoration-1 underline-offset-2 group-hover:text-emerald-800 group-hover:decoration-emerald-700">
+                    {leg.homeTeam} vs {leg.awayTeam}
+                  </span>
+                  <ChevronRight
+                    className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-emerald-700"
+                    aria-hidden="true"
+                  />
+                </button>
+              ) : (
+                <p className="font-semibold text-slate-900">
+                  {leg.homeTeam} vs {leg.awayTeam}
+                </p>
+              )}
               <p className="text-xs text-slate-500">{leg.competition}</p>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
@@ -248,6 +295,7 @@ export function TicketReviewLegTable({
                 sort={legSort}
                 onSort={onSort}
                 defaultDirection="desc"
+                align="right"
                 className="py-3 px-4"
               />
               <SortableTh
@@ -276,9 +324,27 @@ export function TicketReviewLegTable({
                   {String(index + 1).padStart(2, '0')}
                 </td>
                 <td className="py-3.5 px-4">
-                  <p className="font-semibold text-slate-900">
-                    {leg.homeTeam} vs {leg.awayTeam}
-                  </p>
+                  {openFixture ? (
+                    <button
+                      type="button"
+                      onClick={() => openLegDetail(leg)}
+                      title="Open match detail"
+                      aria-label={`Open match detail for ${leg.homeTeam} vs ${leg.awayTeam}`}
+                      className="group inline-flex items-center gap-1 text-left font-semibold text-slate-900 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                    >
+                      <span className="underline decoration-slate-300 decoration-1 underline-offset-2 group-hover:text-emerald-800 group-hover:decoration-emerald-700">
+                        {leg.homeTeam} vs {leg.awayTeam}
+                      </span>
+                      <ChevronRight
+                        className="h-3.5 w-3.5 shrink-0 text-slate-400 group-hover:text-emerald-700"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : (
+                    <p className="font-semibold text-slate-900">
+                      {leg.homeTeam} vs {leg.awayTeam}
+                    </p>
+                  )}
                   <p className="text-sm text-slate-500">{leg.competition}</p>
                 </td>
                 <td className="py-3.5 px-4 font-mono text-sm text-slate-600 tabular-nums whitespace-nowrap">
@@ -300,7 +366,7 @@ export function TicketReviewLegTable({
                     {leg.bookmaker ? ` · ${leg.bookmaker}` : ''}
                   </p>
                 </td>
-                <td className="py-3.5 px-4 text-left font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
                   {fmtOdds(leg.odds)}
                   <span className="block text-xs font-medium text-slate-600">
                     {leg.fairProbability

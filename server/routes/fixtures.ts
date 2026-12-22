@@ -5,10 +5,12 @@ import {
   getMatchDetail,
   getPickRecords,
   getPublicTodayFixtures,
+  getRefereeDetail,
   getTodayFixtures,
   refreshResults,
   parseMatchDetailRequest,
   parseMaxLegs,
+  parseRefereeDetailRequest,
   parseResultFixtureIds,
   parseTargetOdds,
   DEFAULT_MAX_LEGS,
@@ -29,6 +31,7 @@ export {
   toPublicFixture,
   parseMatchDetailRequest,
   parseMaxLegs,
+  parseRefereeDetailRequest,
   parseResultFixtureIds,
   parseTargetOdds,
 } from '../api.ts';
@@ -51,6 +54,11 @@ fixturesRouter.post('/today', async (req: Request, res: Response) => {
 
 fixturesRouter.post('/detail', async (req: Request, res: Response) => {
   const result = await getMatchDetail(req.body);
+  res.status(result.status).json(result.body);
+});
+
+fixturesRouter.post('/referees/detail', async (req: Request, res: Response) => {
+  const result = await getRefereeDetail(req.body);
   res.status(result.status).json(result.body);
 });
 

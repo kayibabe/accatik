@@ -382,7 +382,9 @@ function addShadowTickets(
     }
   }
 
-  for (const shape of TICKET_SHAPES) {
+  // Market-priced tier presets are built from de-vigged prices rather than
+  // the model/edge builder, so they are not replayed as legacy shape rows.
+  for (const shape of TICKET_SHAPES.filter((candidate) => !candidate.marketTier)) {
     const legs = buildRecommendedAcca(
       eligible,
       shape.targetOdds,
@@ -395,7 +397,7 @@ function addShadowTickets(
       strategy: shape.strategy,
       label: shape.label,
       targetOdds: shape.targetOdds,
-      maxLegs: shape.maxLegs,
+      maxLegs: shape.maxLegs ?? legs.length,
       legs,
     });
   }

@@ -10,12 +10,14 @@ import { MarketLabelText } from '../ui/MarketLabel.tsx';
 import { evaluateMarketSettlement } from '../../utils/accaMath.ts';
 import { marketProbability } from '../../utils/probability.ts';
 import { marketTypeFromLabel } from '../../utils/marketLabelTone.ts';
+import { goalMarketParts } from '../../utils/marketLadder.ts';
 import {
   groupMarketsByPeriod,
   MARKET_PERIOD_LABELS,
   type GoalSelectionPeriod,
 } from '../../utils/marketSelection.ts';
 import { fmtOdds, fmtPercent } from '../../utils/format.ts';
+import { CARD_GLOSSARY } from '../../utils/plainCopy.ts';
 import type { ModelComparisonRow } from './types.ts';
 import {
   formatArchiveTime,
@@ -69,6 +71,29 @@ export function BriefPanel({
       priority: 'primary',
     },
     {
+      key: 'line',
+      header: (
+        <SortableTh
+          bare
+          label="Line"
+          columnKey="line"
+          sort={marketSort}
+          onSort={onMarketSort}
+          align="right"
+        />
+      ),
+      cell: (market) => {
+        const parts = goalMarketParts(market);
+        return parts ? (
+          <span className="font-mono tabular-nums">{parts.line}</span>
+        ) : (
+          '—'
+        );
+      },
+      align: 'right',
+      priority: 'secondary',
+    },
+    {
       key: 'odds',
       header: (
         <SortableTh
@@ -90,7 +115,7 @@ export function BriefPanel({
       header: (
         <SortableTh
           bare
-          label="Fair Prob"
+          label="Fair chance"
           columnKey="fair"
           sort={marketSort}
           onSort={onMarketSort}
@@ -113,7 +138,7 @@ export function BriefPanel({
       header: (
         <SortableTh
           bare
-          label="Book"
+          label="Bookmaker"
           columnKey="book"
           sort={marketSort}
           onSort={onMarketSort}
@@ -171,7 +196,7 @@ export function BriefPanel({
           <span className="mr-2 text-xs font-semibold uppercase tracking-wide text-emerald-800">
             Match brief
           </span>
-          Market definitions &amp; fair probabilities
+          Market definitions &amp; fair chances
           <span className="ml-2 font-normal text-slate-500">
             click a column to sort
           </span>
@@ -209,7 +234,7 @@ export function BriefPanel({
                 title={
                   group.period === 'FT'
                     ? 'Full-time markets'
-                    : 'Half-time markets are analytics-only until calibrated'
+                    : 'Half-time markets are shown for analysis only'
                 }
                 className={`rounded-md border px-2 py-1 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-emerald-700 ${
                   selected
@@ -264,10 +289,10 @@ export function BriefPanel({
       {modelRows.length > 0 && (
         <div className="space-y-1.5 border-t border-slate-200 pt-2">
           <p className="text-sm font-semibold text-slate-900">
-            Book vs model · 1X2
+            Book vs provider model (1X2)
             {fixture.modelAdvice && (
               <span className="ml-2 font-normal text-slate-500">
-                model favours{' '}
+                provider model favours{' '}
                 <MarketLabelText
                   label={fixture.modelAdvice}
                   marketType={marketTypeFromLabel(fixture.modelAdvice)}
@@ -298,8 +323,9 @@ export function BriefPanel({
             ))}
           </div>
           <p className="text-xs leading-relaxed text-slate-600">
-            First figure is the de-vigged book price, second is the
-            API-Football model. They are shown side by side, never averaged.
+            First figure is the bookmaker&apos;s fair chance (its margin
+            removed); second is the data provider&apos;s model. They are shown
+            side by side, never averaged.
           </p>
         </div>
       )}
@@ -314,7 +340,7 @@ export function BriefPanel({
       {deepAnalysis && (
         <div className="space-y-2 border-t border-slate-200 pt-2 text-sm text-slate-700">
           <p className="font-semibold text-slate-900">
-            API-Football Predictions &amp; Injury Watch
+            Provider prediction &amp; team news (API-Football)
           </p>
           <p className="leading-relaxed">{deepAnalysis.summary}</p>
           <p>
@@ -332,6 +358,23 @@ export function BriefPanel({
           )}
         </div>
       )}
+
+      <details className="border-t border-slate-200 pt-2 text-xs text-slate-600">
+        <summary className="cursor-pointer select-none font-medium text-slate-700">
+          What the numbers mean
+        </summary>
+        <dl className="mt-1.5 grid gap-1 sm:grid-cols-2">
+          {CARD_GLOSSARY.map(({ term, meaning }) => (
+            <div
+              key={term}
+              className="rounded border border-slate-200 bg-white/70 px-2 py-1"
+            >
+              <dt className="font-semibold text-slate-800">{term}</dt>
+              <dd className="leading-relaxed">{meaning}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
 
       {fixture.pricedAt && (
         <p className="border-t border-slate-200 pt-2 text-xs leading-relaxed text-slate-600">

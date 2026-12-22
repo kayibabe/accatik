@@ -259,6 +259,7 @@ export function PositiveRoiView({
       ) : (
         <QualifiedPicksTable
           rows={rows}
+          dateIso={qualified?.dateIso ?? selectedDate}
           pickFilter={pickFilter}
           onPickFilterChange={setPickFilter}
           filterCounts={filterCounts}

@@ -33,10 +33,20 @@ export interface ValueVerdictNumbers {
   /** Model and fair probabilities are percentages, not fractions. */
   pModel: number | null;
   pFair: number | null;
+  /** Model minus fair book probability, in percentage points. */
   edgePts: number | null;
   ev: number | null;
   evStress: number | null;
+  /** Model break-even price, 1 ÷ pModel (display only). */
   fairOdds: number | null;
+  /** Book's implied probability at the quoted price, in percent. */
+  impliedPct: number | null;
+  /** Model minus price-implied probability, in percentage points. */
+  edgeVsPricePts: number | null;
+  /** No-vig fair price implied by the fair probability, 100 ÷ pFair. */
+  fairBookOdds: number | null;
+  /** Quoted price against the model break-even, in percent. Negative is short. */
+  priceVsBreakEvenPct: number | null;
   confidence: ConfidenceClass | null;
   oddsAgeSeconds: number | null;
   marketComplete: boolean;
@@ -90,16 +100,34 @@ export function buildValueVerdict(
   const model = fixture.framework?.model ?? null;
   const settled = fixture.status === 'Finished' || fixture.status === 'Void';
   const edgeFraction = value?.edge ?? framework?.edge ?? null;
+  const pModel = toPercent(value?.pModel ?? framework?.pModel);
+  const pFair = toPercent(value?.pFair ?? framework?.pFair);
+  const price =
+    market && Number.isFinite(market.odds) && market.odds > 1 ? market.odds : null;
+  const impliedPct = price === null ? null : round1(100 / price);
+  const breakEvenOdds =
+    value?.fairOdds ??
+    framework?.fairOdds ??
+    (pModel !== null && pModel > 0 ? 100 / pModel : null);
+  const fairBookOdds = pFair !== null && pFair > 0 ? 100 / pFair : null;
 
   const numbers: ValueVerdictNumbers = {
-    pModel: toPercent(value?.pModel ?? framework?.pModel),
-    pFair: toPercent(value?.pFair ?? framework?.pFair),
+    pModel,
+    pFair,
     edgePts:
       edgeFraction !== null ? toPercent(edgeFraction) : candidate?.edgePts ?? null,
     ev: value?.ev ?? framework?.ev ?? candidate?.ev ?? null,
     evStress:
       value?.evStress ?? framework?.evStress ?? candidate?.evStress ?? null,
-    fairOdds: value?.fairOdds ?? framework?.fairOdds ?? null,
+    fairOdds: breakEvenOdds,
+    impliedPct,
+    edgeVsPricePts:
+      pModel !== null && impliedPct !== null ? round1(pModel - impliedPct) : null,
+    fairBookOdds,
+    priceVsBreakEvenPct:
+      price !== null && breakEvenOdds !== null && breakEvenOdds > 0
+        ? round1((price / breakEvenOdds - 1) * 100)
+        : null,
     confidence: framework?.confidence ?? candidate?.confidence ?? null,
     oddsAgeSeconds: framework?.oddsAgeSeconds ?? null,
     marketComplete: framework?.marketComplete ?? false,
@@ -135,7 +163,7 @@ export function buildValueVerdict(
       numbers,
       priceQuality,
       eligible: false,
-      reason: 'No priced market is available for this fixture.',
+      reason: 'No priced market is available for this match.',
       reasons: [],
     };
   }
@@ -164,14 +192,14 @@ export function buildValueVerdict(
       priceQuality,
       eligible: false,
       reason:
-        'No model probability is attached to this market, so the fair book price is context only.',
+        'We have no rating for this market, so the book price is shown for context only.',
       reasons: [],
     };
   }
 
   const eligible = candidate?.eligible ?? false;
   const reasons = candidate?.rejectionReasons ?? [
-    'The Pick Guide could not clear this market for a ticket.',
+    'This market did not clear our checks.',
   ];
   const statusReason =
     framework && framework.status !== 'QUALIFIED'
@@ -188,7 +216,7 @@ export function buildValueVerdict(
     eligible,
     reason: eligible
       ? null
-      : statusReason ?? reasons[0] ?? 'The value gate did not clear.',
+      : statusReason ?? reasons[0] ?? 'This market did not clear our checks.',
     reasons,
   };
 }
@@ -198,18 +226,18 @@ export function hasModelNumbers(verdict: ValueVerdict): boolean {
   return verdict.numbers.pModel !== null && verdict.numbers.pFair !== null;
 }
 
-/** Compact gate summary for a tooltip: threshold plus measured edge/EV. */
+/** Compact gate summary for a tooltip: threshold plus measured edge and return. */
 export function valueGateSummary(verdict: ValueVerdict): string {
   const { numbers } = verdict;
   const requiredEdge = round1(DEFAULT_FRAMEWORK_CONFIG.minEdge * 100);
-  const edge = numbers.edgePts === null ? '—' : `${numbers.edgePts.toFixed(1)} pp`;
+  const edge = numbers.edgePts === null ? '—' : `${numbers.edgePts.toFixed(1)} points`;
   const ev =
     numbers.ev === null ? '—' : `${(numbers.ev * 100).toFixed(1)}%`;
   const stress =
     numbers.evStress === null
       ? '—'
       : `${(numbers.evStress * 100).toFixed(1)}%`;
-  return `Required edge ${requiredEdge} pp · measured ${edge} · EV ${ev} · stressed EV ${stress}`;
+  return `Required edge ${requiredEdge} points · measured ${edge} · expected return ${ev} · cautious ${stress}`;
 }
 
 /**
@@ -223,6 +251,9 @@ export interface TicketImpact {
   /** True when this exact market is already one of the selected legs. */
   inTicket: boolean;
   legCount: number;
+  /** Combined EV of the ticket before adding the candidate, as a fraction. */
+  beforeEv: number | null;
+  beforeEvStress: number | null;
   /** Combined EV as a fraction, or null when a leg has no model numbers. */
   combinedEv: number | null;
   combinedEvStress: number | null;
@@ -353,10 +384,15 @@ export function buildTicketImpact(
     ? selectedLegs
     : [...selectedLegs, candidateLeg(fixture, market as MarketOption)];
   const metrics = combinedMetrics(evaluation);
+  // Only meaningful when the candidate is an addition: the delta between the
+  // ticket as it stands and the ticket with this leg is what the user decides on.
+  const before = inTicket ? null : combinedMetrics(selectedLegs);
 
   return {
     inTicket,
     legCount: evaluation.length,
+    beforeEv: before?.ev ?? null,
+    beforeEvStress: before?.evStress ?? null,
     combinedEv: metrics.ev,
     combinedEvStress: metrics.evStress,
     missingModelLegs: metrics.missing,

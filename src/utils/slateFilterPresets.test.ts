@@ -22,6 +22,25 @@ test('preset detection recognises each preset and edits', () => {
   );
 });
 
+test('sort is a view preference, not a preset edit', () => {
+  const sorted = {
+    ...presetFilters('value'),
+    sortKey: 'league' as const,
+    sortDirection: 'asc' as const,
+  };
+
+  assert.equal(detectFilterPreset(sorted), 'value');
+  assert.equal(activeFilterCount(sorted), 1);
+});
+
+test('search survives a preset and never marks it custom', () => {
+  const searched = { ...presetFilters('value'), search: 'rovers' };
+
+  assert.equal(detectFilterPreset(searched), 'value');
+  assert.equal(activeFilterCount(searched), activeFilterCount(presetFilters('value')));
+  assert.equal(presetFilters('safe', searched).search, 'rovers');
+});
+
 test('active count covers every dimension and the advanced subset', () => {
   const filters = {
     ...DEFAULT_SLATE_FILTER_STATE,

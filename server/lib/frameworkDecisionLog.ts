@@ -1,7 +1,16 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { updateJsonAtomic } from './atomicWrite.ts';
-import type { Fixture } from '../../src/types/fixtures.ts';
+import type {
+  Fixture,
+  MarketType,
+  SettlementStatus,
+} from '../../src/types/fixtures.ts';
+import {
+  evaluateMarketSettlement,
+  isDecidedSettlement,
+  marketSettlementMetrics,
+} from '../../src/utils/accaMath.ts';
 import type {
   ConfidenceClass,
   FixtureModelSummary,
@@ -30,6 +39,21 @@ export interface FrameworkOddsSnapshot {
   capturedAt: string | null;
   matchDateIso: string;
   fixtureStatus: string;
+}
+
+/**
+ * What actually happened to a decision once its match was played.
+ *
+ * Only decided settlements are stored. `settledAt` is the first time the
+ * outcome was observed and is kept across refreshes, so the record answers
+ * both "what happened" and "when did we know".
+ */
+export interface FrameworkDecisionOutcome {
+  settlement: Exclude<SettlementStatus, 'Pending' | 'Live'>;
+  marketType: MarketType;
+  score: { home: number; away: number } | null;
+  fixtureStatus: string;
+  settledAt: string;
 }
 
 export interface FrameworkDecisionRecord {
@@ -76,6 +100,11 @@ export interface FrameworkDecisionRecord {
   oddsSnapshot: FrameworkOddsSnapshot;
   staked: boolean;
   capReasonCodes: ReasonCode[];
+  /**
+   * Final result for this decision, written by the settlement sweep. Absent
+   * until the match is played; a rewrite of the decision never erases it.
+   */
+  outcome?: FrameworkDecisionOutcome | null;
 }
 
 export interface FrameworkDecisionFile {
@@ -226,7 +255,17 @@ export async function writeDecisionRecords(
           record,
         ])
       );
-      for (const record of records) byId.set(record.decisionId, record);
+      for (const record of records) {
+        // A re-assessment replaces the decision but must not erase the result
+        // the settlement sweep already observed for it.
+        const prior = byId.get(record.decisionId);
+        byId.set(
+          record.decisionId,
+          prior?.outcome && !record.outcome
+            ? { ...record, outcome: prior.outcome }
+            : record
+        );
+      }
 
       return {
         dateIso,
@@ -239,6 +278,220 @@ export async function writeDecisionRecords(
     }
   );
   cache.set(dateIso, { loadedAt: nowMs, file });
+}
+
+/** Decisions the desk actually put forward, not every assessed market. */
+export function isSystemPickRecord(record: FrameworkDecisionRecord): boolean {
+  return (
+    record.staked ||
+    record.status === 'QUALIFIED' ||
+    record.status === 'CONDITIONAL_REVIEW'
+  );
+}
+
+export interface DecisionOutcomeSettlement {
+  /** Decision files that gained at least one outcome. */
+  files: number;
+  /** Decision records whose outcome was written or refreshed. */
+  records: number;
+}
+
+/**
+ * Writes the final Won/Lost/Void result of every system pick onto its durable
+ * decision record.
+ *
+ * The archive is the source of truth for the score; the decision log is the
+ * record of what was picked. Joining them once, at settlement time, means
+ * analytics can read outcomes without re-grading the whole archive, and a
+ * matchday keeps its scorecard after its prices leave the live slate. A later
+ * re-assessment of the decision preserves the outcome (see
+ * `writeDecisionRecords`), while a corrected score refreshes it here.
+ */
+export async function settleDecisionOutcomes(
+  dateFixtures: Iterable<readonly [string, Fixture[]]>,
+  nowMs: number = Date.now()
+): Promise<DecisionOutcomeSettlement> {
+  const summary: DecisionOutcomeSettlement = { files: 0, records: 0 };
+
+  for (const [dateIso, fixtures] of dateFixtures) {
+    const file = await readDecisionFile(dateIso, nowMs);
+    if (!file) continue;
+    const fixtureById = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
+    const updated: FrameworkDecisionRecord[] = [];
+
+    for (const record of file.decisions) {
+      if (!isSystemPickRecord(record)) continue;
+      const fixture = fixtureById.get(record.fixtureId);
+      if (!fixture) continue;
+      const market =
+        (fixture.allMarkets ?? fixture.markets).find(
+          (option) => option.id === record.marketId
+        ) ?? fixture.markets.find((option) => option.id === record.marketId);
+      if (!market) continue;
+
+      const settlement = evaluateMarketSettlement(fixture, market);
+      if (!isDecidedSettlement(settlement)) continue;
+
+      const home = fixture.score?.home;
+      const away = fixture.score?.away;
+      const score =
+        typeof home === 'number' && typeof away === 'number'
+          ? { home, away }
+          : null;
+      const previous = record.outcome;
+      if (
+        previous &&
+        previous.settlement === settlement &&
+        previous.marketType === market.marketType &&
+        previous.fixtureStatus === fixture.status &&
+        previous.score?.home === score?.home &&
+        previous.score?.away === score?.away
+      ) {
+        continue;
+      }
+
+      updated.push({
+        ...record,
+        outcome: {
+          settlement,
+          marketType: market.marketType,
+          score,
+          fixtureStatus: fixture.status,
+          // Keep when the settlement itself did not change, so the timestamp
+          // means "first observed", not "last swept".
+          settledAt:
+            previous?.settlement === settlement && previous.settledAt
+              ? previous.settledAt
+              : new Date(nowMs).toISOString(),
+        },
+      });
+    }
+
+    if (updated.length === 0) continue;
+    await writeDecisionRecords(dateIso, updated, nowMs);
+    summary.files += 1;
+    summary.records += updated.length;
+  }
+
+  return summary;
+}
+
+export interface DecisionOutcomeRecord {
+  marketType: MarketType;
+  settled: number;
+  wins: number;
+  losses: number;
+  voids: number;
+  hitRate: number | null;
+  stake: number;
+  returns: number;
+  netPnl: number;
+  roi: number | null;
+}
+
+export interface DecisionOutcomeSummary {
+  generatedAt: string;
+  firstDateIso: string | null;
+  lastDateIso: string | null;
+  sampleDates: number;
+  rows: DecisionOutcomeRecord[];
+}
+
+async function listDecisionDates(): Promise<string[]> {
+  try {
+    const names = await fs.readdir(decisionLogDir());
+    return names
+      .filter((name) => /^\d{4}-\d{2}-\d{2}\.json$/.test(name))
+      .map((name) => name.slice(0, 10))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Flat-stake record of every persisted system-pick outcome, by market family.
+ * Voids return their stake and stay out of the hit rate and ROI.
+ */
+export async function summariseDecisionOutcomes(
+  nowMs: number = Date.now()
+): Promise<DecisionOutcomeSummary> {
+  const dates = await listDecisionDates();
+  const tallies = new Map<string, DecisionOutcomeRecord>();
+  const seen = new Set<string>();
+  let firstDateIso: string | null = null;
+  let lastDateIso: string | null = null;
+  let sampleDates = 0;
+
+  for (const dateIso of dates) {
+    const file = await readDecisionFile(dateIso, nowMs);
+    if (!file) continue;
+    let used = false;
+    for (const record of file.decisions) {
+      const outcome = record.outcome;
+      if (!outcome) continue;
+      const key = `${record.fixtureId}:${record.marketId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      used = true;
+
+      const row = tallies.get(outcome.marketType) ?? {
+        marketType: outcome.marketType,
+        settled: 0,
+        wins: 0,
+        losses: 0,
+        voids: 0,
+        hitRate: null,
+        stake: 0,
+        returns: 0,
+        netPnl: 0,
+        roi: null,
+      };
+      row.settled += 1;
+      if (outcome.settlement === 'Win' || outcome.settlement === 'Half Win') {
+        row.wins += 1;
+      } else if (
+        outcome.settlement === 'Lost' ||
+        outcome.settlement === 'Half Loss'
+      ) {
+        row.losses += 1;
+      } else {
+        row.voids += 1;
+      }
+      // Quarter-line halves risk half a stake; voids return it untouched.
+      const metrics = marketSettlementMetrics(outcome.settlement, record.odds);
+      row.stake += metrics.stake;
+      row.returns += metrics.returns;
+      tallies.set(outcome.marketType, row);
+    }
+    if (used) {
+      sampleDates += 1;
+      firstDateIso ??= dateIso;
+      lastDateIso = dateIso;
+    }
+  }
+
+  const rows = [...tallies.values()]
+    .map((row) => {
+      const decided = row.wins + row.losses;
+      const netPnl = row.returns - row.stake;
+      return {
+        ...row,
+        hitRate:
+          decided > 0 ? Math.round((row.wins / decided) * 1000) / 10 : null,
+        netPnl: Math.round(netPnl * 100) / 100,
+        roi: row.stake > 0 ? Math.round((netPnl / row.stake) * 1000) / 10 : null,
+      };
+    })
+    .sort((a, b) => a.marketType.localeCompare(b.marketType));
+
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    firstDateIso,
+    lastDateIso,
+    sampleDates,
+    rows,
+  };
 }
 
 /** ISO week key (Monday-based) used to scope weekly exposure. */

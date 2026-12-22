@@ -15,6 +15,7 @@ import {
   writeArchivedSlate,
 } from './slateArchive.ts';
 import { settleLedgerFromArchives, updateClosingPrices } from './ticketLedger.ts';
+import { settleDecisionOutcomes } from './frameworkDecisionLog.ts';
 
 /**
  * Automatic settlement sweep.
@@ -121,6 +122,8 @@ export interface SettlementSweepOptions {
   onFixturesUpdated?: (dateIso: string, fixtures: Fixture[]) => void;
   settleTickets?: boolean;
   settleScans?: boolean;
+  /** Write decided Won/Lost/Void outcomes onto the durable decision records. */
+  persistOutcomes?: boolean;
 }
 
 export interface SettlementSweepResult {
@@ -131,6 +134,8 @@ export interface SettlementSweepResult {
   stillOpen: number;
   requests: number;
   settledTickets: number;
+  /** Decision records that gained a persisted pick outcome. */
+  settledOutcomes: number;
   o25: { files: number; rows: number };
   errors: string[];
   skipped?: string;
@@ -167,6 +172,7 @@ export async function settlePendingResults(
     stillOpen: 0,
     requests: 0,
     settledTickets: 0,
+    settledOutcomes: 0,
     o25: { files: 0, rows: 0 },
     errors: [],
   };
@@ -277,6 +283,22 @@ export async function settlePendingResults(
         if (!written) continue;
         result.changedDates.push(dateIso);
         options.onFixturesUpdated?.(dateIso, fixtures);
+
+        // The final score just landed: score the system's picks against it
+        // while the fresh fixtures are still in hand.
+        if (options.persistOutcomes !== false) {
+          try {
+            const settled = await settleDecisionOutcomes(
+              [[dateIso, fixtures]],
+              nowMs
+            );
+            result.settledOutcomes += settled.records;
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            result.errors.push(`outcomes ${dateIso}: ${message}`);
+          }
+        }
       }
       stampCooldown = true;
     } catch (error) {

@@ -12,9 +12,12 @@ import {
   buildDecisionRecords,
   clearDecisionLogCache,
   decisionLogDir,
+  isSystemPickRecord,
   isoWeekKey,
   priorWeeklyStakeUnits,
   readDecisionFile,
+  settleDecisionOutcomes,
+  summariseDecisionOutcomes,
   writeDecisionRecords,
   type FrameworkDecisionRecord,
 } from './frameworkDecisionLog.ts';
@@ -176,6 +179,96 @@ test('copies mutable decision arrays instead of aliasing the assessment', () => 
   assert.deepEqual(decision.reasonCodes, ['EDGE_BELOW_MIN']);
   assert.deepEqual(decision.confidenceDowngrades, ['LOW_SAMPLE']);
   assert.deepEqual(decision.flags, ['LOW_SCORING_WARNING']);
+});
+
+function playedPick(
+  id: string,
+  status: Fixture['status'] = 'Finished',
+  frameworkStatus: FrameworkStatus = 'QUALIFIED'
+): Fixture {
+  const market = makeMarket(
+    `${id}-ou-25`,
+    1.9,
+    'Goals',
+    'Over 2.5 Goals',
+    'Book A'
+  );
+  market.framework = marketDecision(market.id, frameworkStatus, {
+    selectionKey: 'GOALS-O2.5',
+  });
+  return makeFixture({
+    id,
+    matchDateIso: dateIso,
+    status,
+    statusShort: status === 'Void' ? 'PST' : 'FT',
+    score: { home: 2, away: 1 },
+    markets: [market],
+  });
+}
+
+test('settles system picks once and keeps their outcome across decision rewrites', async (t) => {
+  await useDecisionDir(t);
+  const won = playedPick('f1');
+  const voided = playedPick('f2', 'Void');
+  const rejected = playedPick('f3', 'Finished', 'REJECTED');
+
+  await writeDecisionRecords(
+    dateIso,
+    [
+      ...buildDecisionRecords([won, voided, rejected], nowMs),
+    ],
+    nowMs
+  );
+
+  const first = await settleDecisionOutcomes(
+    [[dateIso, [won, voided, rejected]]],
+    nowMs + 1000
+  );
+  assert.deepEqual(first, { files: 1, records: 2 });
+
+  clearDecisionLogCache();
+  const file = await readDecisionFile(dateIso, nowMs + 2000);
+  assert.ok(file);
+  const outcomes = file.decisions.map((record) => record.outcome);
+  assert.equal(outcomes[0]?.settlement, 'Win');
+  assert.equal(outcomes[0]?.marketType, 'Goals');
+  assert.deepEqual(outcomes[0]?.score, { home: 2, away: 1 });
+  assert.equal(outcomes[1]?.settlement, 'Void');
+  // A rejected market is not a system pick, so it is never scored.
+  assert.equal(outcomes[2], undefined);
+  assert.equal(file.decisions.filter(isSystemPickRecord).length, 2);
+
+  // A second sweep sees the same results and writes nothing.
+  assert.deepEqual(
+    await settleDecisionOutcomes([[dateIso, [won, voided]]], nowMs + 3000),
+    { files: 0, records: 0 }
+  );
+
+  // A later re-assessment replaces the decision but keeps its outcome.
+  await writeDecisionRecords(
+    dateIso,
+    [{ ...file.decisions[0], status: 'REJECTED', outcome: undefined }],
+    nowMs + 4000
+  );
+  clearDecisionLogCache();
+  const rewritten = await readDecisionFile(dateIso, nowMs + 5000);
+  assert.equal(rewritten?.decisions[0].status, 'REJECTED');
+  assert.equal(rewritten?.decisions[0].outcome?.settlement, 'Win');
+
+  const summary = await summariseDecisionOutcomes(nowMs + 6000);
+  assert.equal(summary.sampleDates, 1);
+  assert.equal(summary.firstDateIso, dateIso);
+  assert.equal(summary.rows.length, 1);
+  const [goals] = summary.rows;
+  assert.equal(goals.marketType, 'Goals');
+  assert.deepEqual(
+    { wins: goals.wins, losses: goals.losses, voids: goals.voids },
+    { wins: 1, losses: 0, voids: 1 }
+  );
+  // The void returns its stake: only the winner is staked and returned.
+  assert.equal(goals.stake, 1);
+  assert.equal(goals.returns, 1.9);
+  assert.equal(goals.roi, 90);
 });
 
 test('isoWeekKey uses Monday-based ISO weeks across year boundaries', () => {

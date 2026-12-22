@@ -30,6 +30,7 @@ import {
   resolveMarketSelection,
 } from '../../src/utils/marketSelection.ts';
 import { marketProbability } from '../../src/utils/probability.ts';
+import { dnbPriceKind } from '../../src/utils/dnbPricing.ts';
 import { mapWithConcurrency } from './concurrency.ts';
 import { createTtlCache, registerAnalyticsCache } from './cache.ts';
 import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
@@ -42,6 +43,11 @@ import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
  * net P&L and ROI directly comparable between the featured picks (angle, cover,
  * note) and the individual markets on the board. Void picks return their stake
  * and stay out of both the hit rate and the ROI denominator.
+ *
+ * Draw No Bet rows dated before the 2026-12-12 feed fix are dropped: the
+ * archive stored First Half Winner prices under that label, and settling them
+ * as full-time DNB invents voids and inflates ROI (see dnbPricing.ts). The
+ * Match Slate filter study and the market-performance script do the same.
  */
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const STAKE_PER_PICK = 1;
@@ -232,6 +238,18 @@ function sampleFixture(fixture: Fixture, prematchOnly: boolean): boolean {
   return decided && (!prematchOnly || isStrictPrematchPrice(fixture));
 }
 
+/**
+ * True for a Draw No Bet market whose archived price is a First Half Winner
+ * quote (every matchday before the 2026-12-12 feed fix). Those rows cannot be
+ * settled as full-time DNB, so every roll-up skips them.
+ */
+function isInvalidDnb(market: MarketOption, dateIso: string): boolean {
+  return (
+    market.marketType === 'Draw No Bet' &&
+    dnbPriceKind(dateIso) === 'fh-winner'
+  );
+}
+
 function qualityKey(fixture: Fixture): 'prematch' | 'live' | 'unknown' {
   return fixture.priceQuality === 'prematch' || fixture.priceQuality === 'live'
     ? fixture.priceQuality
@@ -326,7 +344,7 @@ export async function computePickAnalytics(
       const featuredDate = getTally(featuredByDate, dateIso, dateIso);
       for (const source of ['angle', 'cover', 'note'] as const) {
         const market = resolveFeaturedPick(fixture, strategy, source);
-        if (!market) continue;
+        if (!market || isInvalidDnb(market, dateIso)) continue;
         const aggregate = source === 'angle' ? angle : source === 'cover' ? cover : note;
         recordFeaturedPick(
           source,
@@ -344,6 +362,7 @@ export async function computePickAnalytics(
       // board only sees five headlines. Older archives have no such field.
       for (const market of fixture.allMarkets ?? fixture.markets) {
         if (!isPriced(market)) continue;
+        if (isInvalidDnb(market, dateIso)) continue;
         const status = evaluateMarketSettlement(fixture, market);
         if (!isDecided(status)) continue;
 

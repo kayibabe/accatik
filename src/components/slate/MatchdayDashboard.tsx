@@ -1,0 +1,769 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  CalendarDays,
+  ClipboardList,
+  Clock3,
+  Target,
+} from 'lucide-react';
+import type { DailySlateResponse, Fixture } from '../../types/fixtures.ts';
+import type { PickAnalyticsResponse } from '../../types/analytics.ts';
+import type { LedgerSummary, LedgerTicket } from '../../types/ledger.ts';
+import type {
+  ModelRecord,
+  ScoredPickRow,
+} from '../../utils/slateDesk.ts';
+import {
+  countQualifiedPicks,
+  shortIsoDate,
+  slateOverview,
+  summarisePickRecord,
+  weekdayIsoDate,
+} from '../../utils/slateDesk.ts';
+import {
+  fmtCount,
+  fmtFixed,
+  fmtPercent,
+  fmtSignedPercent,
+  fmtUnits,
+} from '../../utils/format.ts';
+import { formatOddsValue } from '../../utils/oddsFormat.ts';
+import {
+  SORT_ASC,
+  SORT_DESC,
+  sortRows,
+  type SortAccessors,
+  type SortState,
+} from '../../utils/tableSort.ts';
+import { pnlTone } from '../../utils/uiTone.ts';
+import { InfoHint, MetricCell } from '../ui/DataCard.tsx';
+import {
+  RecordSortControl,
+  type RecordSortChoice,
+} from '../ui/RecordList.tsx';
+import { OddsFormatToggle, useOddsFormat } from '../ui/OddsFormat.tsx';
+import { SettlementLabel } from '../SettlementLabel.tsx';
+import { DashboardDisclosure } from './DashboardDisclosure.tsx';
+import { FixtureRegisterTable } from './FixtureRegisterTable.tsx';
+import { ScoredPickList } from './ScoredPickList.tsx';
+import {
+  DeskPanel,
+  LeagueSelect,
+  RoiValue,
+} from './deskShared.tsx';
+
+interface MatchdayDashboardProps {
+  slate: DailySlateResponse;
+  scoredPicks: ScoredPickRow[];
+  bestPicks: Map<string, ScoredPickRow>;
+  modelRecord: ModelRecord;
+  analytics: PickAnalyticsResponse | null;
+  analyticsLoading: boolean;
+  ledger: LedgerSummary | null;
+  ledgerLoading: boolean;
+  onOpenFixtures: () => void;
+  onOpenPicks: () => void;
+  /** Opens the full archive analytics for the tracked record. */
+  onOpenAnalytics: () => void;
+  /** Opens the full match-detail stack for one fixture. */
+  onOpenFixture: (fixture: Fixture) => void;
+}
+
+/** Below this many settled picks, a hit rate or ROI is only a small sample. */
+const SMALL_SAMPLE_SETTLED = 30;
+
+/** Archive capture stamp in matchday time, or a plain fallback. */
+function capturedLabel(iso: string | undefined): string {
+  if (!iso) return 'this matchday';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return 'this matchday';
+  return parsed.toLocaleString('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Africa/Blantyre',
+  });
+}
+
+/** `CAT (GMT+2) Kickoff Times` -> `CAT`; full labels stay unshortened. */
+function timezoneAbbreviation(label: string): string | null {
+  const match = /^([A-Z]{2,5})\b/.exec(label.trim());
+  return match ? match[1] : null;
+}
+
+/** `Updated 05:46 CAT` for the header freshness line. */
+function updatedLabel(iso: string | undefined, timezoneLabel: string): string {
+  if (!iso) return 'this matchday';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return 'this matchday';
+  const time = parsed.toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Africa/Blantyre',
+  });
+  const zone = timezoneAbbreviation(timezoneLabel);
+  return zone ? `${time} ${zone}` : time;
+}
+
+/** Flat-stake simulated net units for one settled ticket, or null if open. */
+function ticketNetUnits(ticket: LedgerTicket): number | null {
+  if (ticket.status === 'Win') {
+    const returned = ticket.settledReturn ?? ticket.stake * ticket.totalOdds;
+    return returned - ticket.stake;
+  }
+  if (ticket.status === 'Lost') return -ticket.stake;
+  if (ticket.status === 'Void') return 0;
+  return null;
+}
+
+function ticketFixtureLabel(ticket: LedgerTicket): string {
+  const first = ticket.legs[0];
+  if (!first) return ticket.label;
+  return `${first.homeTeam} v ${first.awayTeam}`;
+}
+
+function ticketPickLabel(ticket: LedgerTicket): string {
+  if (ticket.legs.length === 0) return ticket.label;
+  const selections = ticket.legs.map((leg) => leg.marketLabel);
+  const shown = selections.slice(0, 2).join(' + ');
+  return selections.length > 2
+    ? `${shown} +${selections.length - 2} more`
+    : shown;
+}
+
+const DASHBOARD_PICK_ACCESSORS: SortAccessors<ScoredPickRow> = {
+  kickoff: (row) => row.kickoffTimestamp,
+  fixture: (row) => `${row.fixture.homeTeam} ${row.fixture.awayTeam}`,
+  pick: (row) => row.selectionLabel,
+  odds: (row) => row.odds,
+  model: (row) => row.modelProbability,
+  book: (row) => row.bookProbability,
+  edge: (row) => row.edgePts,
+  result: (row) => row.result,
+};
+
+const DASHBOARD_PICK_SORT_CHOICES: ReadonlyArray<RecordSortChoice> = [
+  { key: 'default', label: 'Strongest picks first' },
+  { key: 'kickoff', label: 'Kick-off', defaultDirection: SORT_ASC },
+  { key: 'fixture', label: 'Fixture', defaultDirection: SORT_ASC },
+  { key: 'pick', label: 'Pick', defaultDirection: SORT_ASC },
+  { key: 'odds', label: 'Odds', defaultDirection: SORT_DESC },
+  { key: 'model', label: 'Model win %', defaultDirection: SORT_DESC },
+  { key: 'book', label: 'Market fair %', defaultDirection: SORT_DESC },
+  { key: 'edge', label: 'Edge (pp)', defaultDirection: SORT_DESC },
+  { key: 'result', label: 'Result', defaultDirection: SORT_ASC },
+];
+
+export function MatchdayDashboard({
+  slate,
+  scoredPicks,
+  bestPicks,
+  modelRecord,
+  analytics,
+  analyticsLoading,
+  ledger,
+  ledgerLoading,
+  onOpenFixtures,
+  onOpenPicks,
+  onOpenAnalytics,
+  onOpenFixture,
+}: MatchdayDashboardProps) {
+  const [league, setLeague] = useState('ALL');
+  const [pickSort, setPickSort] = useState<SortState>({
+    key: null,
+    direction: SORT_DESC,
+  });
+  const format = useOddsFormat();
+  const kickoffZone = timezoneAbbreviation(slate.timezoneLabel) ?? 'CAT';
+
+  const overview = useMemo(() => slateOverview(slate.fixtures), [slate.fixtures]);
+  const qualified = countQualifiedPicks(scoredPicks);
+  const qualifiedPicks = scoredPicks.filter((row) => row.qualified);
+  const pickPool = qualifiedPicks.length > 0 ? qualifiedPicks : scoredPicks;
+  const pickPoolLabel =
+    qualifiedPicks.length > 0 ? 'strong picks' : 'assessed picks';
+  // Sort the whole pool, then preview: sorting only the preview would reorder
+  // eight rows instead of showing the eight rows the chosen order ranks first.
+  const topPicks = sortRows(pickPool, pickSort, DASHBOARD_PICK_ACCESSORS).slice(
+    0,
+    8
+  );
+
+  // The tracked record covers the featured picks actually surfaced on the
+  // board; the all-assessed market figure stays the labelled baseline.
+  const featuredRecord = useMemo(
+    () => summarisePickRecord(analytics?.featured ?? []),
+    [analytics]
+  );
+
+  // Flat one-unit record for the picks shown, so the list is read with its
+  // actual result rather than only its wins and losses.
+  let topPickWins = 0;
+  let topPickLosses = 0;
+  let topPickUnits = 0;
+  for (const row of topPicks) {
+    if (row.result === 'Win') {
+      topPickWins += 1;
+      topPickUnits += row.odds - 1;
+    } else if (row.result === 'Half Win') {
+      topPickWins += 1;
+      topPickUnits += (row.odds - 1) / 2;
+    } else if (row.result === 'Lost') {
+      topPickLosses += 1;
+      topPickUnits -= 1;
+    } else if (row.result === 'Half Loss') {
+      topPickLosses += 1;
+      topPickUnits -= 0.5;
+    }
+  }
+
+  const registerFiltered = useMemo(() => {
+    const filtered =
+      league === 'ALL'
+        ? slate.fixtures
+        : slate.fixtures.filter((fixture) => fixture.competition === league);
+    return [...filtered].sort(
+      (a, b) =>
+        (a.kickoffTimestamp ?? Number.MAX_SAFE_INTEGER) -
+        (b.kickoffTimestamp ?? Number.MAX_SAFE_INTEGER)
+    );
+  }, [slate.fixtures, league]);
+  const registerFixtures = registerFiltered.slice(0, 12);
+
+  const dateSpan = analytics
+    ? `${shortIsoDate(analytics.firstDateIso)} – ${shortIsoDate(analytics.lastDateIso)}`
+    : null;
+
+  const recentSettled = useMemo(
+    () =>
+      (ledger?.recent ?? [])
+        .filter((ticket) => ticketNetUnits(ticket) !== null)
+        .sort((a, b) =>
+          (b.settledAt ?? b.createdAt).localeCompare(
+            a.settledAt ?? a.createdAt
+          )
+        )
+        .slice(0, 6),
+    [ledger]
+  );
+
+  const ledgerRange =
+    ledger && ledger.availableDates.length > 0
+      ? `${shortIsoDate(
+          ledger.availableDates[ledger.availableDates.length - 1]
+        )} – ${shortIsoDate(ledger.availableDates[0])}`
+      : null;
+
+  /** A settled ledger row opens its first leg's match detail. */
+  const openLedgerFixture = (ticket: LedgerTicket) => {
+    const leg = ticket.legs[0];
+    if (!leg) return;
+    const fixture = slate.fixtures.find((entry) => entry.id === leg.fixtureId);
+    onOpenFixture(
+      fixture ?? {
+        id: leg.fixtureId,
+        homeTeam: leg.homeTeam,
+        awayTeam: leg.awayTeam,
+        competition: leg.competition,
+        country: '',
+        matchDate: leg.matchDate ?? '',
+        matchDateIso: ticket.dateIso,
+        kickoffTime: leg.kickoffTime,
+        status: 'Scheduled',
+        venue: '',
+        formHome: '',
+        formAway: '',
+        tacticalSummary: '',
+        recommendedPickId: '',
+        hasLiveOdds: false,
+        markets: [],
+      }
+    );
+  };
+
+  const roiTone =
+    featuredRecord.roi === null || featuredRecord.roi === 0
+      ? 'text-slate-900'
+      : featuredRecord.roi > 0
+        ? 'text-emerald-700'
+        : 'text-red-600';
+
+  const trackedRecordDetail =
+    featuredRecord.settled > 0
+      ? `${fmtCount(featuredRecord.settled)} settled featured picks${
+          dateSpan ? ` · ${dateSpan}` : ''
+        } · flat 1u · pre-match only (in-play excluded)`
+      : analyticsLoading
+        ? 'Reading the settled record…'
+        : analytics
+          ? 'No settled featured picks yet'
+          : 'Settled record unavailable right now';
+
+  const cardActionClass =
+    'inline-flex items-center gap-0.5 font-semibold text-emerald-700 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700';
+
+  return (
+    <section aria-label="Matchday dashboard" className="space-y-6">
+      {/* Matchday hero: one dated snapshot with its freshness and scope. */}
+      <header className="overflow-hidden rounded-2xl border border-emerald-200/70 bg-gradient-to-br from-emerald-50 via-white to-slate-50 p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">
+              Matchday desk
+            </p>
+            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
+              {slate.displayDate}
+            </h1>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">
+              Fixtures, model picks and the tracked record in one snapshot.
+            </p>
+          </div>
+          <div className="flex flex-col items-end gap-1.5">
+            <OddsFormatToggle />
+            <span className="text-[11px] font-medium text-slate-500">
+              Odds display only
+            </span>
+          </div>
+        </div>
+
+        <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+          <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+            {weekdayIsoDate(slate.date)}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span
+            className="inline-flex items-center gap-1"
+            title={`Snapshot ${capturedLabel(slate.capturedAt)} · ${slate.timezoneLabel}`}
+          >
+            <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
+            Updated {updatedLabel(slate.capturedAt, slate.timezoneLabel)}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>{overview.leagues} leagues</span>
+        </p>
+      </header>
+
+      <div className="grid gap-3 md:grid-cols-3">
+        <MetricCell
+          label="Matches"
+          value={fmtCount(overview.total)}
+          detail={
+            <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span>
+                {overview.leagues} leagues · {overview.finished} finished
+              </span>
+              <button
+                type="button"
+                onClick={onOpenFixtures}
+                className={cardActionClass}
+              >
+                View fixtures
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </span>
+          }
+        />
+        <MetricCell
+          label="Picks to review"
+          value={fmtCount(qualified)}
+          detail={
+            <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span>{fmtCount(scoredPicks.length)} markets assessed</span>
+              <button
+                type="button"
+                onClick={onOpenPicks}
+                className={cardActionClass}
+              >
+                View picks
+                <ArrowRight className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </span>
+          }
+        />
+        <MetricCell
+          label="Tracked record"
+          infoKey="archiveRecord"
+          value={
+            <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+              <span>{fmtPercent(featuredRecord.hitRate, 1)}</span>
+              <span className="text-sm font-semibold text-slate-500">hit</span>
+              <span className={`ml-1 ${roiTone}`}>
+                {fmtSignedPercent(featuredRecord.roi, 1)}
+              </span>
+              <span className="text-sm font-semibold text-slate-500">ROI</span>
+            </span>
+          }
+          detail={
+            <span className="block space-y-1">
+              <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                <span>{trackedRecordDetail}</span>
+                <button
+                  type="button"
+                  onClick={onOpenAnalytics}
+                  className={cardActionClass}
+                >
+                  Full analytics
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+              {featuredRecord.settled > 0 && (
+                <span className="block text-xs text-slate-500">
+                  Avg odds {formatOddsValue(featuredRecord.avgOdds, format)} ·
+                  break-even {fmtPercent(featuredRecord.breakEvenHitRate, 1)} vs{' '}
+                  {fmtPercent(featuredRecord.hitRate, 1)} actual
+                  {featuredRecord.settled < SMALL_SAMPLE_SETTLED
+                    ? ` · small sample (${fmtCount(featuredRecord.settled)} settled)`
+                    : ''}
+                </span>
+              )}
+              {modelRecord.settled > 0 && (
+                <span className="block text-xs text-slate-500">
+                  All-assessed baseline:{' '}
+                  {fmtPercent(modelRecord.hitRate, 1)} hit ·{' '}
+                  {fmtSignedPercent(modelRecord.roi, 1)} ROI
+                </span>
+              )}
+            </span>
+          }
+        />
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-6">
+          <DeskPanel
+            title="Picks to review"
+            subtitle={
+              <>
+                {pickSort.key === null
+                  ? qualifiedPicks.length > 0
+                    ? 'Strongest picks first'
+                    : 'Highest model edges on the slate'
+                  : `Sorted by ${
+                      DASHBOARD_PICK_SORT_CHOICES.find(
+                        (choice) => choice.key === pickSort.key
+                      )?.label ?? pickSort.key
+                    }`}
+                {topPicks.length > 0 && (
+                  <>
+                    {' · '}
+                    <span className="tabular-nums">
+                      Showing {fmtCount(topPicks.length)} of{' '}
+                      {fmtCount(pickPool.length)} {pickPoolLabel} ·{' '}
+                      {topPickWins}W–{topPickLosses}L ·{' '}
+                      <span
+                        className={
+                          topPickUnits > 0
+                            ? 'text-emerald-700'
+                            : topPickUnits < 0
+                              ? 'text-red-600'
+                              : ''
+                        }
+                      >
+                        {fmtUnits(topPickUnits)}
+                      </span>
+                    </span>
+                  </>
+                )}
+              </>
+            }
+            actions={
+              <button
+                type="button"
+                onClick={onOpenPicks}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+              >
+                All picks
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            }
+          >
+            <div className="mb-2 flex justify-end px-1">
+              <RecordSortControl
+                value={pickSort.key ?? 'default'}
+                direction={pickSort.direction}
+                choices={DASHBOARD_PICK_SORT_CHOICES}
+                onChange={(key, direction) =>
+                  setPickSort({
+                    key: key === 'default' ? null : key,
+                    direction,
+                  })
+                }
+              />
+            </div>
+            <ScoredPickList
+              rows={topPicks}
+              kickoffZone={kickoffZone}
+              ariaLabel="Picks to review: the model's strongest picks on this matchday"
+              onOpenFixture={onOpenFixture}
+              empty={
+                <p className="rounded-xl border border-slate-200 bg-white px-4 py-6 text-sm text-slate-500">
+                  No pick on this slate clears the model&apos;s bar yet. Open
+                  Fixtures for the full list.
+                </p>
+              }
+            />
+            <p className="mt-2 flex flex-wrap items-center gap-1 text-xs leading-relaxed text-slate-600">
+              Odds are snapshot prices, not live, and may have changed. Strong
+              picks clear the model&apos;s minimum edge and probability
+              thresholds.
+              <InfoHint infoKey="archivedOdds" />
+            </p>
+          </DeskPanel>
+
+          <DeskPanel
+            title="Matchday register"
+            subtitle={`Showing ${fmtCount(registerFixtures.length)} of ${fmtCount(
+              registerFiltered.length
+            )} fixtures · ${
+              league === 'ALL' ? 'all leagues' : league
+            }`}
+            actions={
+              <>
+                <LeagueSelect
+                  fixtures={slate.fixtures}
+                  value={league}
+                  onChange={setLeague}
+                />
+                <button
+                  type="button"
+                  onClick={onOpenFixtures}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                >
+                  View all fixtures
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </>
+            }
+          >
+            <FixtureRegisterTable
+              fixtures={registerFixtures}
+              bestPicks={bestPicks}
+              caption="Matchday register: the first twelve fixtures with the model's strongest pick"
+              onOpenFixture={onOpenFixture}
+            />
+          </DeskPanel>
+        </div>
+
+        <aside className="min-w-0 space-y-6" aria-label="Simulated record sidebar">
+          <DeskPanel
+            title="Simulated ledger"
+            subtitle="Flat 1-unit record · no real money staked"
+          >
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              {ledger ? (
+                <>
+                  <dl className="grid grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <dt className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                        <ClipboardList
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                        Tracked picks
+                      </dt>
+                      <dd className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-800">
+                        {fmtCount(ledger.tickets)}
+                        <span className="ml-1 text-xs font-normal text-slate-500">
+                          {fmtCount(ledger.decided)} decided ·{' '}
+                          {fmtCount(ledger.live + ledger.pending)} open (
+                          {fmtCount(ledger.pending)} pending)
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="flex items-center gap-1 text-xs font-medium text-slate-500">
+                        <Target
+                          className="h-3.5 w-3.5"
+                          aria-hidden="true"
+                        />
+                        Net units
+                      </dt>
+                      <dd className="mt-1 font-mono text-lg font-bold tabular-nums">
+                        <span className={pnlTone(ledger.netPnl)}>
+                          {fmtUnits(ledger.netPnl)}
+                        </span>
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-slate-500">
+                        Units staked
+                      </dt>
+                      <dd className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-800">
+                        {fmtFixed(ledger.settledStake, 2)}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-slate-500">ROI</dt>
+                      <dd className="mt-1 font-mono text-sm font-semibold tabular-nums">
+                        <RoiValue value={ledger.roi} />
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-slate-500">
+                        Avg odds
+                      </dt>
+                      <dd className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-800">
+                        {formatOddsValue(
+                          ledger.avgOdds > 0 ? ledger.avgOdds : null,
+                          format
+                        )}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs font-medium text-slate-500">
+                        Break-even hit
+                      </dt>
+                      <dd
+                        className="mt-1 font-mono text-sm font-semibold tabular-nums text-slate-800"
+                        title="Hit rate needed at the average odds taken to break even"
+                      >
+                        {fmtPercent(ledger.breakEvenHitRate, 1)}
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-xs font-medium text-slate-500">
+                        Avg CLV
+                      </dt>
+                      <dd
+                        className={`mt-1 font-mono text-sm font-semibold tabular-nums ${
+                          ledger.avgClv === null
+                            ? 'text-slate-500'
+                            : pnlTone(ledger.avgClv)
+                        }`}
+                      >
+                        {fmtSignedPercent(ledger.avgClv, 1)}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {ledger.byPriceQuality.length > 0 && (
+                    <div className="mt-3 border-t border-slate-100 pt-2.5">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Pre-match vs in-play prices
+                      </p>
+                      <ul className="mt-1.5 space-y-1 text-xs">
+                        {ledger.byPriceQuality.map((row) => (
+                          <li
+                            key={row.key}
+                            className="flex flex-wrap items-baseline justify-between gap-x-2"
+                          >
+                            <span className="text-slate-600">{row.label}</span>
+                            <span className="font-mono tabular-nums text-slate-700">
+                              {fmtCount(row.tickets)} tickets ·{' '}
+                              {fmtPercent(row.hitRate)} hit ·{' '}
+                              {fmtSignedPercent(row.roi)} ROI
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <p className="mt-3 border-t border-slate-100 pt-2.5 text-xs leading-relaxed text-slate-600">
+                    Every tracked pick is recorded at the snapshot price with a
+                    flat 1u stake; any in-play price is kept separate and
+                    excluded from the headline ROI. Simulated — no real money is
+                    staked and never placed with a bookmaker.
+                    {ledgerRange && (
+                      <>
+                        {' '}
+                        <span className="whitespace-nowrap tabular-nums">
+                          {ledgerRange}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm text-slate-500">
+                  {ledgerLoading
+                    ? 'Reading the simulated ledger…'
+                    : 'The simulated ledger is unavailable right now.'}
+                </p>
+              )}
+            </div>
+          </DeskPanel>
+
+          <DeskPanel
+            title="Recently settled"
+            subtitle="Last settled tracked picks"
+            actions={
+              <button
+                type="button"
+                onClick={onOpenAnalytics}
+                className={cardActionClass}
+              >
+                Full analytics
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            }
+          >
+            <div className="rounded-xl border border-slate-200 bg-white">
+              {recentSettled.length > 0 ? (
+                <ul className="divide-y divide-slate-100">
+                  {recentSettled.map((ticket) => {
+                    const net = ticketNetUnits(ticket);
+                    return (
+                      <li
+                        key={ticket.id}
+                        className="flex items-start justify-between gap-3 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-slate-700">
+                            {shortIsoDate(ticket.dateIso)} ·{' '}
+                            <button
+                              type="button"
+                              onClick={() => openLedgerFixture(ticket)}
+                              title="Open match detail"
+                              className="font-normal text-slate-600 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                            >
+                              {ticketFixtureLabel(ticket)}
+                            </button>
+                          </p>
+                          <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
+                            {ticketPickLabel(ticket)}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            <span className="font-medium text-slate-600">
+                              Odds
+                            </span>{' '}
+                            <span className="font-mono tabular-nums text-slate-600">
+                              {formatOddsValue(ticket.totalOdds, format)}
+                            </span>
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
+                          <SettlementLabel status={ticket.status} past />
+                          <span
+                            className={`font-mono text-xs font-semibold tabular-nums ${
+                              net === null
+                                ? 'text-slate-500'
+                                : pnlTone(net)
+                            }`}
+                          >
+                            {fmtUnits(net)}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="px-3.5 py-4 text-sm text-slate-500">
+                  {ledgerLoading
+                    ? 'Reading settled tickets…'
+                    : ledger
+                      ? 'No settled tickets yet.'
+                      : 'Settled tickets are unavailable right now.'}
+                </p>
+              )}
+            </div>
+          </DeskPanel>
+        </aside>
+      </div>
+
+      <DashboardDisclosure />
+    </section>
+  );
+}

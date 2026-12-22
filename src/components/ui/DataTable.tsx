@@ -14,8 +14,10 @@ import {
 export interface DataTableColumn<T> {
   key: string;
   header: ReactNode;
+  /** Optional definition hint shown beside the header label. */
+  headerInfo?: ReactNode;
   cell: (row: T, index: number) => ReactNode;
-  /** Legacy hint; every column renders left-aligned so headers and cells line up. */
+  /** Aligns the header, its sort control and every cell in the column. */
   align?: 'left' | 'right';
   /** Primary columns stay on phones; secondary appear at sm, tertiary at lg. */
   priority?: 'primary' | 'secondary' | 'tertiary';
@@ -45,6 +47,8 @@ interface DataTableProps<T> {
   minWidth?: string;
   className?: string;
   compact?: boolean;
+  /** Caps the table height; the header stays pinned while rows scroll. */
+  maxHeight?: string;
 }
 
 /**
@@ -64,11 +68,17 @@ export function DataTable<T,>({
   minWidth = 'min-w-[640px]',
   className = '',
   compact = false,
+  maxHeight,
 }: DataTableProps<T>) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [sort, setSort] = useState<SortState>({ key: null, direction: SORT_ASC });
   const onSort = makeSortHandler(setSort);
   const cellPadding = compact ? 'px-3 py-3' : 'px-4 py-3.5';
+  // A capped table scrolls, so each header cell has to stick and carry its own
+  // background and bottom border or the header would scroll away.
+  const stickyHeader = maxHeight
+    ? 'sticky top-0 z-10 border-b border-slate-200 bg-slate-50'
+    : '';
 
   const sortableAccessors = useMemo(() => {
     const accessors: Record<string, (row: T) => SortValue> = {};
@@ -96,7 +106,12 @@ export function DataTable<T,>({
           ))}
         </div>
       )}
-      <div className={`relative overflow-x-auto rounded-xl border border-slate-200 bg-white ${renderCard ? 'hidden sm:block' : ''}`}>
+      <div
+        className={`relative overflow-x-auto rounded-xl border border-slate-200 bg-white ${
+          renderCard ? 'hidden sm:block' : ''
+        } ${maxHeight ? 'overflow-y-auto' : ''}`}
+        style={maxHeight ? { maxHeight } : undefined}
+      >
         <table className={`w-full ${minWidth} border-collapse text-left text-sm`}>
           <caption className="sr-only">{caption}</caption>
           <thead className="border-b border-slate-200 bg-slate-50 text-sm font-semibold text-slate-600">
@@ -110,35 +125,43 @@ export function DataTable<T,>({
                     : column.sortValue
                       ? 'none'
                       : undefined;
+                const alignClass =
+                  column.align === 'right' ? 'text-right' : 'text-left';
                 return (
                   <th
                     key={column.key}
                     scope="col"
                     aria-sort={ariaSort}
-                    className={`${cellPadding} text-left ${
+                    className={`${cellPadding} ${alignClass} ${stickyHeader} ${
                       PRIORITY_CLASS[column.priority ?? 'primary']
                     } ${column.className ?? ''}`}
                   >
                     {column.sortValue ? (
-                      <SortableTh
-                        bare
-                        label={column.header}
-                        columnKey={column.key}
-                        sort={sort}
-                        onSort={onSort}
-                        defaultDirection={
-                          column.defaultSortDirection ?? SORT_ASC
-                        }
-                        className="font-semibold"
-                      />
+                      <span className="inline-flex items-center">
+                        <SortableTh
+                          bare
+                          label={column.header}
+                          columnKey={column.key}
+                          sort={sort}
+                          onSort={onSort}
+                          defaultDirection={
+                            column.defaultSortDirection ?? SORT_ASC
+                          }
+                          className="font-semibold"
+                        />
+                        {column.headerInfo}
+                      </span>
                     ) : (
-                      column.header
+                      <span className="inline-flex items-center">
+                        {column.header}
+                        {column.headerInfo}
+                      </span>
                     )}
                   </th>
                 );
               })}
               {details && (
-                <th scope="col" className={`${cellPadding} lg:hidden`}>
+                <th scope="col" className={`${cellPadding} lg:hidden ${stickyHeader}`}>
                   <span className="sr-only">Row details</span>
                 </th>
               )}
@@ -154,7 +177,9 @@ export function DataTable<T,>({
                     {columns.map((column) => (
                       <td
                         key={column.key}
-                        className={`${cellPadding} align-middle text-left ${
+                        className={`${cellPadding} align-middle ${
+                          column.align === 'right' ? 'text-right' : 'text-left'
+                        } ${
                           PRIORITY_CLASS[column.priority ?? 'primary']
                         } ${column.className ?? ''}`}
                       >

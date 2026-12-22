@@ -5,7 +5,13 @@ import type { Fixture } from '../types/fixtures.ts';
  * API-Football standings, not a live table or an xG-style model estimate.
  */
 export const LEAGUE_POSITION_TITLE =
-  'League table position from API-Football standings when this pick was captured.';
+  'League table position when this pick was captured. A snapshot, not a live table.';
+
+/** Team names make the line readable; Home/Away is the fallback. */
+export interface LeaguePositionTeamNames {
+  homeTeam?: string | null;
+  awayTeam?: string | null;
+}
 
 /** Human ordinal, with the 11th/12th/13th exception handled explicitly. */
 export function fmtOrdinal(value: number | null | undefined): string {
@@ -21,12 +27,15 @@ export function fmtOrdinal(value: number | null | undefined): string {
 
 /** One display line for both sides, or null when neither has a position. */
 export function formatLeaguePosition(
-  fixture: Pick<Fixture, 'positionHome' | 'positionAway'>
+  fixture: Pick<Fixture, 'positionHome' | 'positionAway'>,
+  teams: LeaguePositionTeamNames = {}
 ): string | null {
   const home = fixture.positionHome ?? null;
   const away = fixture.positionAway ?? null;
   const hasHome = typeof home === 'number' && Number.isFinite(home);
   const hasAway = typeof away === 'number' && Number.isFinite(away);
   if (!hasHome && !hasAway) return null;
-  return `League position: Home ${fmtOrdinal(home)} / Away ${fmtOrdinal(away)}`;
+  const homeLabel = teams.homeTeam ?? 'Home';
+  const awayLabel = teams.awayTeam ?? 'Away';
+  return `League position: ${homeLabel} ${fmtOrdinal(home)} · ${awayLabel} ${fmtOrdinal(away)}`;
 }

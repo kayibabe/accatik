@@ -9,6 +9,8 @@ interface TabNavProps<T extends string> {
   onSelect: (id: T) => void;
   /** Accessible name and optional visible caption for the tab strip. */
   label?: string;
+  /** Whether the label is also rendered as a visible caption. */
+  showLabel?: boolean;
 }
 
 /**
@@ -20,13 +22,16 @@ export function TabNav<T extends string>({
   activeId,
   onSelect,
   label = 'Pages',
+  showLabel = true,
 }: TabNavProps<T>) {
   return (
     <nav aria-label={label} className="border-b border-slate-200">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="px-1 text-sm font-bold uppercase tracking-wide text-slate-600">
-          {label}
-        </span>
+        {showLabel ? (
+          <span className="px-1 text-sm font-bold uppercase tracking-wide text-slate-600">
+            {label}
+          </span>
+        ) : null}
         <div className="-mb-px flex flex-wrap gap-1">
           {items.map((item) => {
             const active = item.id === activeId;

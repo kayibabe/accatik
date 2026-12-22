@@ -25,6 +25,11 @@ import { FeaturedPicksTable } from './analytics/FeaturedPicksTable.tsx';
 import { MarketAnalyticsTable } from './analytics/MarketAnalyticsTable.tsx';
 import { SlateFilterPerformanceView } from './analytics/SlateFilterPerformanceView.tsx';
 import { CumulativePnlSection } from './analytics/CumulativePnlSection.tsx';
+import { ModelPerformancePanel } from './analytics/ModelPerformancePanel.tsx';
+import {
+  aggregateModelRecord,
+  summariseFamilyRecords,
+} from '../utils/slateDesk.ts';
 import { EmptyState, LoadingState } from './ui/States.tsx';
 import {
   FEATURED_ACCESSORS,
@@ -231,6 +236,14 @@ export function AnalyticsView({
     () => (data ? summarize(data.marketsByType) : null),
     [data]
   );
+  const familyRecords = useMemo(
+    () => summariseFamilyRecords(data?.marketsByType ?? []),
+    [data]
+  );
+  const modelRecord = useMemo(
+    () => aggregateModelRecord(familyRecords),
+    [familyRecords]
+  );
   const marketGroups = useMemo<MarketGroup[]>(() => {
     if (!data) return [];
     const byType = new Map<MarketType, MarketAnalyticsRow[]>();
@@ -401,6 +414,10 @@ export function AnalyticsView({
                 data={data}
                 featuredSummary={featuredSummary!}
                 marketSummary={marketSummary!}
+              />
+              <ModelPerformancePanel
+                familyRecords={familyRecords}
+                modelRecord={modelRecord}
               />
               <CumulativePnlSection days={data.daily} />
             </>

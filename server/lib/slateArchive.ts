@@ -178,6 +178,8 @@ export function recaptureFixturePrices(
           modelXgAway: fixture.modelXgAway ?? saved.modelXgAway,
           leagueId: fixture.leagueId ?? saved.leagueId,
           leagueSeason: fixture.leagueSeason ?? saved.leagueSeason,
+          round: fixture.round ?? saved.round,
+          referee: fixture.referee ?? saved.referee,
           homeTeamId: fixture.homeTeamId ?? saved.homeTeamId,
           awayTeamId: fixture.awayTeamId ?? saved.awayTeamId,
           positionHome: fixture.positionHome ?? saved.positionHome,
@@ -257,9 +259,16 @@ export function mergeArchivedPrices(
         : fixture;
     }
     if (fixture.status === 'Scheduled' && fixture.markets.length > 0) {
+      // A scheduled match is often repriced before the feed assigns a referee.
+      // Keep the archived name rather than erasing it with the fresh copy.
+      const carried = {
+        ...fixture,
+        round: fixture.round ?? saved.round,
+        referee: fixture.referee ?? saved.referee,
+      };
       return featuredPickSnapshots
-        ? { ...fixture, featuredPickSnapshots }
-        : fixture;
+        ? { ...carried, featuredPickSnapshots }
+        : carried;
     }
 
     return {
@@ -276,6 +285,8 @@ export function mergeArchivedPrices(
       modelXgAway: fixture.modelXgAway ?? saved.modelXgAway,
       leagueId: fixture.leagueId ?? saved.leagueId,
       leagueSeason: fixture.leagueSeason ?? saved.leagueSeason,
+      round: fixture.round ?? saved.round,
+      referee: fixture.referee ?? saved.referee,
       homeTeamId: fixture.homeTeamId ?? saved.homeTeamId,
       awayTeamId: fixture.awayTeamId ?? saved.awayTeamId,
       positionHome: fixture.positionHome ?? saved.positionHome,

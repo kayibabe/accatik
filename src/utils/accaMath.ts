@@ -7,7 +7,7 @@ import type {
   SettlementStatus,
 } from '../types/fixtures.ts';
 import { fmtMwk } from './format.ts';
-import { isTicketMarketAllowed } from './marketPolicy.ts';
+import { isTicketAllowed, isTicketMarketAllowed } from './marketPolicy.ts';
 import { resolveMarketSelection } from './marketSelection.ts';
 
 export function calculateTotalOdds(legs: AccaLeg[]): number {
@@ -60,6 +60,44 @@ export function isLosingSettlement(
   status: SettlementStatus
 ): status is 'Lost' | 'Half Loss' {
   return status === 'Lost' || status === 'Half Loss';
+}
+
+/**
+ * Won/lost/void counts for a set of settled selections.
+ *
+ * A quarter-line half result counts as a win or a loss (it is half a bet each
+ * way), and `Void` is its own bucket so a pushed stake never reads as a loss.
+ */
+export interface SettlementTally {
+  won: number;
+  lost: number;
+  voided: number;
+  live: number;
+  pending: number;
+  /** Selections with a final outcome: won + lost + voided. */
+  decided: number;
+}
+
+export function tallySettlements(
+  statuses: Iterable<SettlementStatus>
+): SettlementTally {
+  const tally: SettlementTally = {
+    won: 0,
+    lost: 0,
+    voided: 0,
+    live: 0,
+    pending: 0,
+    decided: 0,
+  };
+  for (const status of statuses) {
+    if (status === 'Win' || status === 'Half Win') tally.won += 1;
+    else if (status === 'Lost' || status === 'Half Loss') tally.lost += 1;
+    else if (status === 'Void') tally.voided += 1;
+    else if (status === 'Live') tally.live += 1;
+    else tally.pending += 1;
+  }
+  tally.decided = tally.won + tally.lost + tally.voided;
+  return tally;
 }
 
 export interface MarketSettlementMetrics {
@@ -417,9 +455,20 @@ export function evaluateTicketSettlement(
   };
 }
 
+export interface BuildLegsFromRefsOptions {
+  /**
+   * Market-priced tier mode. The refs were already chosen by the tier builder
+   * from de-vigged prices, so the legacy 70% fair-probability floor and
+   * framework-QUALIFIED gate do not apply; only barred selections are still
+   * rejected. Exact refs are required (no fallback to another market).
+   */
+  marketPriced?: boolean;
+}
+
 export function buildLegsFromRefs(
   fixtures: Fixture[],
-  refs: RecommendedPickRef[]
+  refs: RecommendedPickRef[],
+  options: BuildLegsFromRefsOptions = {}
 ): AccaLeg[] {
   const legs: AccaLeg[] = [];
   const seenFixtures = new Set<string>();
@@ -432,14 +481,28 @@ export function buildLegsFromRefs(
     const requested = pool.find((m) => m.id === ref.marketId);
     // An exact full-ladder ref must never fall back to a different board bet.
     // Only a stale/unknown ref uses the legacy board recommendation fallback.
-    const market = requested ??
-      fixture.markets.find((m) => m.id === fixture.recommendedPickId) ??
-      fixture.markets[0];
+    const market =
+      requested ??
+      (options.marketPriced
+        ? undefined
+        : fixture.markets.find((m) => m.id === fixture.recommendedPickId) ??
+          fixture.markets[0]);
     if (!market) continue;
     // Cached slates and AI-desk legs follow the same fair, selection and
     // framework-qualified admission policy as every other new ticket leg.
-    if (!isTicketMarketAllowed(market, fixture)) continue;
-    if (market.framework?.status !== 'QUALIFIED') continue;
+    if (options.marketPriced) {
+      if (!isTicketAllowed(market, fixture)) continue;
+      if (
+        typeof market.fairProbability !== 'number' ||
+        !Number.isFinite(market.fairProbability) ||
+        market.fairProbability <= 0
+      ) {
+        continue;
+      }
+    } else {
+      if (!isTicketMarketAllowed(market, fixture)) continue;
+      if (market.framework?.status !== 'QUALIFIED') continue;
+    }
 
     seenFixtures.add(fixture.id);
     legs.push({

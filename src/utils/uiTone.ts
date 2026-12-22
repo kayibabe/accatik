@@ -234,10 +234,35 @@ export const METRIC_INFO: Record<
     definition: 'Net profit divided by total stake across settled selections. Voids return stake but are excluded from hit rate.',
     source: 'Settled archive / saved slips',
   },
+  archiveRecord: {
+    label: 'Tracked record',
+    definition: 'Hit rate and ROI for the featured picks surfaced on the board (model angle, alternative cover and research note), settled at strictly pre-match archived prices with a flat 1-unit stake. Voids return stake and are excluded from hit rate. The all-assessed markets figure is the baseline, shown separately in Analytics. This is a research record, not betting advice.',
+    source: 'Settled pick archive · featured picks (angle, cover, note)',
+  },
+  modelWin: {
+    label: 'Model win %',
+    definition: 'The model framework’s estimated probability that this selection wins, in percent.',
+    source: 'Framework assessment at snapshot capture',
+  },
+  marketFair: {
+    label: 'Market fair %',
+    definition: 'The bookmaker’s implied probability with the bookmaker margin removed (de-vigged), in percent.',
+    source: 'Captured price snapshot · de-vigged price group',
+  },
+  edgePp: {
+    label: 'Edge (pp)',
+    definition: 'Model win % minus Market fair %, in percentage points. Positive means the model rates the selection more likely than the market’s fair price.',
+    source: 'Model win % − Market fair %',
+  },
+  archivedOdds: {
+    label: 'Archived odds',
+    definition: 'The captured price from the matchday snapshot, shown in your chosen odds format. Prices are not live and may have changed since capture.',
+    source: 'Frozen matchday archive · verify with your sportsbook before betting',
+  },
   clv: {
     label: 'Closing line value',
     definition: 'Change between the price taken and the last pre-match price observed. Positive means a better price was taken.',
-    source: 'Shadow ticket ledger · pre-match quote history',
+    source: 'Simulated ticket ledger · pre-match quote history',
   },
   confidence: {
     label: 'Confidence',
@@ -247,7 +272,7 @@ export const METRIC_INFO: Record<
   calibration: {
     label: 'Market calibration',
     definition: 'Brier score of the captured model probability against settled outcomes for this market. Lower is better; too few settled legs means calibration is unavailable.',
-    source: 'Settled shadow ledger · frozen matchday archive',
+    source: 'Settled simulated ledger · frozen matchday archive',
   },
   stake: {
     label: 'Suggested stake',

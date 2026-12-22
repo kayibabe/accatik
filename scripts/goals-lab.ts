@@ -44,7 +44,7 @@ import {
 import { readLedger } from '../server/lib/ticketLedger.ts';
 import { listArchivedSlateDates, readArchivedSlate } from '../server/lib/slateArchive.ts';
 
-const TARGET_KEYS = ['GOALS-O1.5', 'GOALS-U3.5', 'GOALS-U2.5', 'GOALS-O2.5'] as const;
+const TARGET_KEYS = ['GOALS-O1.5', 'GOALS-U3.5', 'GOALS-U2.5', 'GOALS-O2.5', 'GOALS-O3.5'] as const;
 type TargetKey = (typeof TARGET_KEYS)[number];
 
 const KEY_LABELS: Record<TargetKey, string> = {
@@ -52,6 +52,7 @@ const KEY_LABELS: Record<TargetKey, string> = {
   'GOALS-U3.5': 'Under 3.5 Goals',
   'GOALS-U2.5': 'Under 2.5 Goals',
   'GOALS-O2.5': 'Over 2.5 Goals',
+  'GOALS-O3.5': 'Over 3.5 Goals',
 };
 
 const TARGET_TICKET_KEYS = new Set<string>([
@@ -59,6 +60,7 @@ const TARGET_TICKET_KEYS = new Set<string>([
   'GOALS-U3.5',
   'GOALS-U2.5',
   'GOALS-O2.5',
+  'GOALS-O3.5',
 ]);
 
 interface LabRow {
@@ -329,6 +331,22 @@ function rulesFor(key: TargetKey): Rule[] {
     ];
   }
 
+  if (key === 'GOALS-O3.5') {
+    return [
+      ...common,
+      { label: 'odds < 2.00', test: (row) => row.odds < 2.0 },
+      { label: 'odds ≥ 2.00', test: (row) => row.odds >= 2.0 },
+      { label: 'odds ≥ 2.50', test: (row) => row.odds >= 2.5 },
+      { label: 'lambda ≥ 3.0', test: (row) => (row.lambdaTotal ?? 0) >= 3.0 },
+      { label: 'lambda ≥ 3.4', test: (row) => (row.lambdaTotal ?? 0) >= 3.4 },
+      { label: 'lambda ≥ 3.8', test: (row) => (row.lambdaTotal ?? 0) >= 3.8 },
+      {
+        label: 'edge ≥ 5pp & odds ≥ 2.00',
+        test: (row) => (row.edge ?? -1) >= 0.05 && row.odds >= 2.0,
+      },
+    ];
+  }
+
   return [
     ...common,
     { label: 'odds < 1.60', test: (row) => row.odds < 1.6 },
@@ -454,7 +472,13 @@ function walkForwardTable(
               { label: 'lambda ≤ 2.5 & p ≥ 0.72', test: (row) => (row.lambdaTotal ?? 99) <= 2.5 && row.pModel >= 0.72 },
               { label: 'edge ≥ 5pp', test: (row) => (row.edge ?? -1) >= 0.05 },
             ]
-          : [{ label: 'all', test: () => true }];
+          : key === 'GOALS-O3.5'
+            ? [
+                { label: 'all', test: () => true },
+                { label: 'edge ≥ 5pp', test: (row) => (row.edge ?? -1) >= 0.05 },
+                { label: 'odds ≥ 2.00', test: (row) => row.odds >= 2.0 },
+              ]
+            : [{ label: 'all', test: () => true }];
 
     for (const hypothesis of hypotheses) {
       const s = summarise(testRows.filter(hypothesis.test), fit);

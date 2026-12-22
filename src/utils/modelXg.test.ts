@@ -75,7 +75,7 @@ test('display falls back to a labelled market estimate', () => {
   const display = getXgDisplay(marketFixture);
   assert.ok(display);
   assert.equal(display.source, 'market');
-  assert.match(formatXg(display), /^xG \(market estimate\): Home /);
+  assert.match(formatXg(display), /^Goals forecast \(from the odds\): Home /);
   assert.equal(xgTitle(display), MARKET_XG_TITLE);
 
   const withFramework = {
@@ -90,7 +90,16 @@ test('formats the pair with home, away and total labels', () => {
   assert.ok(display);
   assert.equal(
     formatXg(display),
-    'xG (model): Home 1.23 / Away 0.87 · Total λ 2.10'
+    'Goals forecast (our model): Home 1.23 · Away 0.87 · 2.10 total'
+  );
+});
+
+test('team names replace the Home/Away placeholder when available', () => {
+  const display = getXgDisplay(withModelXg(1.22, 0.61));
+  assert.ok(display);
+  assert.equal(
+    formatXg(display, { homeTeam: 'Migori Youth', awayTeam: 'Bandari' }),
+    'Goals forecast (our model): Migori Youth 1.22 · Bandari 0.61 · 1.83 total'
   );
 });
 
@@ -101,6 +110,6 @@ test('rounds the total once from the raw lambdas', () => {
   assert.ok(display);
   assert.equal(
     formatXg(display),
-    'xG (model): Home 1.23 / Away 0.87 · Total λ 2.11'
+    'Goals forecast (our model): Home 1.23 · Away 0.87 · 2.11 total'
   );
 });

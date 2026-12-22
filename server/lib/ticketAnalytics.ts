@@ -227,7 +227,7 @@ export async function computeTicketAnalytics(
   // replay each distinct one once, then reuse it in every section.
   const byConfig = new Map<string, TicketReplayDay[]>();
   for (const variant of allVariants) {
-    const key = `${variant.strategy}:${variant.targetOdds}:${variant.maxLegs}`;
+    const key = `${variant.strategy}:${variant.targetOdds}:${variant.maxLegs ?? 'open'}`;
     if (byConfig.has(key)) continue;
     const daily: TicketReplayDay[] = [];
     for (const slate of slates) {
@@ -238,7 +238,7 @@ export async function computeTicketAnalytics(
   }
 
   const toRow = (variant: TicketVariantConfig): TicketReplayRow => {
-    const key = `${variant.strategy}:${variant.targetOdds}:${variant.maxLegs}`;
+    const key = `${variant.strategy}:${variant.targetOdds}:${variant.maxLegs ?? 'open'}`;
     const daily = byConfig.get(key) ?? [];
     return { ...variant, summary: summarizeTicketReplay(daily, variant), daily };
   };
@@ -246,7 +246,7 @@ export async function computeTicketAnalytics(
   const usedDates = slates
     .filter((slate) =>
       allVariants.some((variant) => {
-        const key = `${variant.strategy}:${variant.targetOdds}:${variant.maxLegs}`;
+        const key = `${variant.strategy}:${variant.targetOdds}:${variant.maxLegs ?? 'open'}`;
         return (byConfig.get(key) ?? []).some((day) => day.dateIso === slate.dateIso);
       })
     )

@@ -59,7 +59,7 @@ const TICKET_POLICY: Record<string, MarketTicketPolicy> = {
   'GOALS-U3.5': {
     allowInTicket: false,
     reason:
-      'Under 3.5 is excluded from tickets: the market is unlogged and uncalibrated; analytics only.',
+      'Under 3.5 is excluded from tickets: the goals lab found no rule with a durable calibrated edge; analytics only.',
   },
 };
 

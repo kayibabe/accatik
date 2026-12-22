@@ -12,7 +12,7 @@ interface SortableThProps {
   onSort: (key: string, defaultDirection?: SortDirection) => void;
   /** Direction the first click on this column applies. */
   defaultDirection?: SortDirection;
-  /** Legacy hint; headers are always left-aligned to match their cells. */
+  /** Header alignment. In `bare` mode the owning table cell decides it. */
   align?: 'left' | 'right';
   className?: string;
   title?: string;
@@ -37,6 +37,7 @@ export function SortableTh({
   sort,
   onSort,
   defaultDirection = SORT_ASC,
+  align = 'left',
   className = '',
   title,
   ariaLabel,
@@ -92,7 +93,7 @@ export function SortableTh({
     <th
       scope="col"
       aria-sort={ariaSort}
-      className={`text-left ${className}`}
+      className={`${align === 'right' ? 'text-right' : 'text-left'} ${className}`}
       title={title}
     >
       {button}

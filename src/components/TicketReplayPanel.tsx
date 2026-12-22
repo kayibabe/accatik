@@ -34,11 +34,16 @@ interface TicketReplayPanelProps {
 type ReplayTab = 'shape' | 'strategy' | 'odds' | 'legs';
 
 const TABS: Array<{ id: ReplayTab; label: string; hint: string }> = [
-  { id: 'shape', label: 'Ticket shapes', hint: 'The four presets on the slip' },
-  { id: 'strategy', label: 'Strategy', hint: 'Current target and leg cap held fixed' },
-  { id: 'odds', label: 'Min odds', hint: 'Current strategy and leg cap held fixed' },
-  { id: 'legs', label: 'Max legs', hint: 'Current strategy and target held fixed' },
+  { id: 'shape', label: 'Ticket shapes', hint: 'The presets on the slip' },
+  { id: 'strategy', label: 'Strategy', hint: 'Current target held fixed; no leg cap' },
+  { id: 'odds', label: 'Min odds', hint: 'Current strategy held fixed; no leg cap' },
+  { id: 'legs', label: 'Leg budget', hint: 'Historical leg-budget sensitivity' },
 ];
+
+/** Open-ended variants carry no maxLegs; a fixed budget still shows as a count. */
+function legsLabel(maxLegs?: number): string {
+  return maxLegs === undefined ? 'no leg cap' : `${maxLegs} legs`;
+}
 
 function rowsForTab(data: TicketReplayResponse, tab: ReplayTab): TicketReplayRow[] {
   switch (tab) {
@@ -185,7 +190,7 @@ export function TicketReplayPanel({
               {row.label}
             </button>
             <span className="ml-2 text-xs text-slate-600">
-              {fmtOdds(row.targetOdds)}+ · {row.maxLegs} legs
+              {fmtOdds(row.targetOdds)}+ · {legsLabel(row.maxLegs)}
             </span>
           </>
         );
@@ -487,7 +492,7 @@ export function TicketReplayPanel({
                   </span>
                 </span>
                 <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-xs text-slate-500">
-                  <span>{fmtOdds(row.targetOdds)}+ · {row.maxLegs} legs</span>
+                  <span>{fmtOdds(row.targetOdds)}+ · {legsLabel(row.maxLegs)}</span>
                   <span>{fmtCount(row.summary.tickets)} tickets</span>
                   <span>
                     {recordLabel(

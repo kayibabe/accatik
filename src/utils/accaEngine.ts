@@ -35,8 +35,12 @@ export function legFromMarket(fixture: Fixture, market: MarketOption): AccaLeg {
   };
 }
 
-/** The framework caps accumulators at three legs (§14.1). */
-export const MAX_ACCA_LEGS = 3;
+/**
+ * Open-ended default: the builder stops at the target or when the qualified
+ * pool runs out. The structural guard still grades the result and withholds
+ * the recommendation label when the leg count gets expensive.
+ */
+export const OPEN_ENDED_LEGS = Number.POSITIVE_INFINITY;
 
 function hasFrameworkDecision(fixture: Fixture): boolean {
   return Boolean(
@@ -54,6 +58,12 @@ export interface BuildOptions {
    * a framework-QUALIFIED assessment on every added leg.
    */
   allowUnassessedReplay?: boolean;
+  /**
+   * Explicit research override: once the qualified pool is exhausted, admit
+   * markets that were assessed but did not clear the framework gate. Never
+   * set by the default builder; the ticket labels the result as research.
+   */
+  allowUnqualified?: boolean;
 }
 
 function bestMarketFor(
@@ -78,15 +88,27 @@ function bestMarketFor(
     (market) => market.framework?.status === 'QUALIFIED'
   );
   // Product, replay and measurement tickets all stop here. An unqualified leg
-  // can remain visible as research, but it cannot enter a recorded ticket.
-  if (qualified.length === 0) return null;
+  // can remain visible as research, but it cannot enter a recorded ticket
+  // unless the caller explicitly asked for a research boost.
+  if (qualified.length === 0 && !options.allowUnqualified) return null;
 
-  if (resolved?.framework?.status === 'QUALIFIED') {
+  const pool =
+    qualified.length > 0
+      ? qualified
+      : options.allowUnqualified
+        ? eligible
+        : [];
+  if (pool.length === 0) return null;
+
+  if (
+    resolved &&
+    pool.some((market) => market.id === resolved.id)
+  ) {
     return { market: resolved, score: scoreMarket(fixture, resolved, strategy) };
   }
 
   let best: { market: MarketOption; score: number } | null = null;
-  for (const market of qualified) {
+  for (const market of pool) {
     const score = scoreMarket(fixture, market, strategy);
     if (!best || score > best.score) best = { market, score };
   }
@@ -124,6 +146,22 @@ function rankForDisplay(legs: AccaLeg[], strategy: AccaStrategy): AccaLeg[] {
   );
 }
 
+/** Outcome of one tops-up attempt, including why it stopped short. */
+export interface AccaBuild {
+  legs: AccaLeg[];
+  targetOdds: number;
+  reached: boolean;
+  /** The leg budget stopped the build before the target. */
+  cappedAtLegs: boolean;
+  /**
+   * The qualified pool ran out before the target. No shape or Boost can add
+   * another leg automatically; only a manual pick can.
+   */
+  poolExhausted: boolean;
+  /** Qualified fixture candidates the build could draw from. */
+  candidateCount: number;
+}
+
 /**
  * Tops an accumulator up to `targetOdds` using the same ranking rules the
  * server uses for its curated ticket, so the recommended slip and the
@@ -134,18 +172,39 @@ export function completeAccaToTargetOdds(
   existingLegs: AccaLeg[],
   targetOdds: number,
   strategy: AccaStrategy,
-  maxLegs = MAX_ACCA_LEGS,
+  maxLegs = OPEN_ENDED_LEGS,
   options: BuildOptions = {}
 ): AccaLeg[] {
+  return buildAccaToTargetOdds(
+    fixtures,
+    existingLegs,
+    targetOdds,
+    strategy,
+    maxLegs,
+    options
+  ).legs;
+}
+
+/**
+ * The full build with diagnostics. `completeAccaToTargetOdds` is the legs-only
+ * wrapper; callers that need to explain a shortfall read this instead.
+ */
+export function buildAccaToTargetOdds(
+  fixtures: Fixture[],
+  existingLegs: AccaLeg[],
+  targetOdds: number,
+  strategy: AccaStrategy,
+  maxLegs = OPEN_ENDED_LEGS,
+  options: BuildOptions = {}
+): AccaBuild {
   // Existing legs can come from a cached slate, a saved slip or a manual click.
   // Re-check selection and fair probability before the early target return can
   // preserve them. A manual pick is an explicit user choice, so it survives a
   // rebuild even when the framework would not have chosen it or it sits below
   // the floor; auto-built legs must still clear both gates.
-  const legCap = Math.min(
-    Math.max(1, Math.round(maxLegs)),
-    MAX_ACCA_LEGS
-  );
+  const legCap = Number.isFinite(maxLegs)
+    ? Math.max(1, Math.round(maxLegs))
+    : OPEN_ENDED_LEGS;
   const legs: AccaLeg[] = filterTicketLegs(existingLegs)
     .filter(
       (leg) =>
@@ -154,6 +213,7 @@ export function completeAccaToTargetOdds(
     .filter(
       (leg) =>
         options.allowUnassessedReplay === true ||
+        options.allowUnqualified === true ||
         leg.manual === true ||
         leg.framework?.status === 'QUALIFIED'
     )
@@ -162,7 +222,14 @@ export function completeAccaToTargetOdds(
 
   let currentProduct = legs.reduce((acc, leg) => acc * leg.odds, 1);
   if (legs.length > 0 && currentProduct >= targetOdds) {
-    return rankForDisplay(legs, strategy);
+    return {
+      legs: rankForDisplay(legs, strategy),
+      targetOdds,
+      reached: true,
+      cappedAtLegs: false,
+      poolExhausted: false,
+      candidateCount: 0,
+    };
   }
 
   const candidates = selectPools(fixtures, usedFixtureIds)
@@ -206,7 +273,18 @@ export function completeAccaToTargetOdds(
   // Deliberately no "upgrade unlocked legs" pass here. Swapping a
   // recommended 1.25 pick for a 3.00 longshot to reach a headline target is
   // how a high-probability slip became a negative-EV lottery ticket.
-  return rankForDisplay(legs, strategy);
+  const reached = currentProduct >= targetOdds;
+  const cappedAtLegs = !reached && legs.length >= legCap;
+  return {
+    legs: rankForDisplay(legs, strategy),
+    targetOdds,
+    reached,
+    cappedAtLegs,
+    // The loop only ends without the target when the pool ran out or the
+    // budget stopped it, so an uncapped shortfall means nothing is left.
+    poolExhausted: !reached && !cappedAtLegs,
+    candidateCount: candidates.length,
+  };
 }
 
 /** The curated slip shown on load: the engine run with no pre-existing legs. */
@@ -214,7 +292,7 @@ export function buildRecommendedAcca(
   fixtures: Fixture[],
   targetOdds: number,
   strategy: AccaStrategy,
-  maxLegs = MAX_ACCA_LEGS,
+  maxLegs = OPEN_ENDED_LEGS,
   options: BuildOptions = {}
 ): AccaLeg[] {
   return completeAccaToTargetOdds(fixtures, [], targetOdds, strategy, maxLegs, options);
