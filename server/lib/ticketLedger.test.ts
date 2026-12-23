@@ -11,6 +11,7 @@ import {
   backfillTicketGateVerdicts,
   closingQuotesBySelection,
   readLedger,
+  recordClosingQuotes,
   recordRoiShadowTickets,
   recordShadowTickets,
   settleTicketsWithFixtures,
@@ -341,6 +342,40 @@ test('ignores quotes captured after kickoff when closing the line', async () => 
     ),
     'a stale Scheduled fixture must not contribute an in-play closing quote'
   );
+});
+
+test('an observed closing quote is written directly, newest wins', async () => {
+  const observed = [pricedFixture('o')];
+  await recordShadowTickets('2026-11-22', observed, NOW);
+
+  const later = new Date(NOW + 10 * 60_000).toISOString();
+  const earlier = new Date(NOW + 5 * 60_000).toISOString();
+  const beforePlaced = new Date(NOW - 90_000).toISOString();
+
+  const tooEarly = await recordClosingQuotes([
+    { fixtureId: 'o', marketId: 'o-1x2-h', closingOdds: 1.2, closingPricedAt: beforePlaced },
+  ]);
+  assert.equal(tooEarly, 0, 'a quote before the placed capture is ignored');
+
+  const first = await recordClosingQuotes([
+    { fixtureId: 'o', marketId: 'o-1x2-h', closingOdds: 1.4, closingPricedAt: later },
+  ]);
+  assert.ok(first > 0, 'expected ledger tickets to gain a closing quote');
+
+  const second = await recordClosingQuotes([
+    { fixtureId: 'o', marketId: 'o-1x2-h', closingOdds: 1.1, closingPricedAt: earlier },
+  ]);
+  assert.equal(second, 0, 'an older observation never overwrites a newer one');
+
+  const tickets = (await readLedger()).tickets.filter(
+    (ticket) => ticket.dateIso === '2026-11-22'
+  );
+  const oLeg = tickets.flatMap((ticket) => ticket.legs).find(
+    (leg) => leg.marketId === 'o-1x2-h'
+  );
+  assert.equal(oLeg?.closingOdds, 1.4);
+  assert.equal(oLeg?.closingPricedAt, later);
+  assert.ok(tickets.every((ticket) => typeof ticket.clvPct === 'number'));
 });
 
 test('shadow recording rejects tickets when the framework qualifies nothing', async () => {

@@ -250,6 +250,27 @@ export function calibratePlattProbability(
   return clipProbability(sigmoid(fit.slope * logit(probability) + fit.intercept));
 }
 
+/**
+ * Market-anchored blend on the log-odds scale:
+ *   p = sigmoid(logit(pFair) + alpha * (logit(pModel) - logit(pFair)))
+ *
+ * alpha = 0 is the book, alpha = 1 is the raw model. Unlike a linear blend it
+ * stays a probability by construction and treats equal relative odds ratios
+ * symmetrically, so a small alpha is an honest "short leash" on the model.
+ */
+export function blendLogit(
+  pModel: number,
+  pFair: number,
+  alpha: number
+): number {
+  const bounded = Math.min(1, Math.max(0, alpha));
+  const fair = clipProbability(pFair);
+  const model = clipProbability(pModel);
+  return clipProbability(
+    sigmoid(logit(fair) + bounded * (logit(model) - logit(fair)))
+  );
+}
+
 /** Expected value of a 1-unit win-only bet at decimal odds. */
 export function expectedValue(probability: number, odds: number): number {
   return probability * odds - 1;

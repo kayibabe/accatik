@@ -154,6 +154,81 @@ test('missing archive fixtures and void outcomes contribute no calibration recor
   assert.deepEqual(computeMarketCalibration(ledger, fixtures), {});
 });
 
+test('whitelist promotion needs positive CLV in both halves', () => {
+  const fixtures = new Map<string, Fixture>();
+  const makePromoLeg = (id: string, closingOdds: number): LedgerLeg => {
+    fixtures.set(id, {
+      ...finishedFixture(id, 2, 1),
+      kickoffTimestamp: Date.UTC(2026, 10, 22, 16),
+    });
+    return {
+      fixtureId: id,
+      homeTeam: 'Home FC',
+      awayTeam: 'Away FC',
+      competition: 'Premier League',
+      matchDate: '22 Nov 2026',
+      kickoffTime: '18:00 CAT',
+      marketId: `${id}-o05`,
+      marketLabel: 'Over 0.5 Goals',
+      marketType: 'Goals',
+      odds: 1.5,
+      impliedProbability: 66.7,
+      rationale: 'test leg',
+      priceQuality: 'prematch',
+      closingOdds,
+      placedPricedAt: '2026-11-22T10:00:00.000Z',
+      closingPricedAt: '2026-11-22T15:00:00.000Z',
+    };
+  };
+
+  // First half strongly positive, second half strongly negative: the overall
+  // mean is positive, but the run is not stable.
+  const unstable: LedgerLeg[] = [
+    ...Array.from({ length: 50 }, (_, index) => makePromoLeg(`a${index}`, 1.2)),
+    ...Array.from({ length: 50 }, (_, index) => makePromoLeg(`b${index}`, 1.9)),
+  ];
+  const unstableLedger: LedgerFile = {
+    version: 1,
+    updatedAt: '2026-11-22T18:00:00.000Z',
+    tickets: [
+      { ...ticket('t1', unstable.slice(0, 50), 'Win'), dateIso: '2026-11-20' },
+      { ...ticket('t2', unstable.slice(50), 'Win'), dateIso: '2026-11-22' },
+    ],
+  };
+  const unstableEntry = deriveRestrictedMarketLeagueWhitelist(
+    unstableLedger,
+    fixtures
+  )[0];
+  assert.ok(unstableEntry.clvPct > 0, 'overall CLV is positive');
+  assert.equal(unstableEntry.enabled, false, 'one negative half blocks promotion');
+
+  // The same sample made stable in both halves promotes.
+  const stableFixtures = new Map<string, Fixture>();
+  const stableLegs = Array.from({ length: 100 }, (_, index) => {
+    const id = `s${index}`;
+    stableFixtures.set(id, {
+      ...finishedFixture(id, 2, 1),
+      kickoffTimestamp: Date.UTC(2026, 10, 22, 16),
+    });
+    return {
+      ...makePromoLeg(id, 1.3),
+    };
+  });
+  const stableLedger: LedgerFile = {
+    version: 1,
+    updatedAt: '2026-11-22T18:00:00.000Z',
+    tickets: [
+      { ...ticket('t3', stableLegs.slice(0, 50), 'Win'), dateIso: '2026-11-20' },
+      { ...ticket('t4', stableLegs.slice(50), 'Win'), dateIso: '2026-11-22' },
+    ],
+  };
+  const stableEntry = deriveRestrictedMarketLeagueWhitelist(
+    stableLedger,
+    stableFixtures
+  )[0];
+  assert.equal(stableEntry.enabled, true);
+});
+
 test('restricted whitelist needs 100 unique settled legs and positive CLV', () => {
   const fixtures = new Map<string, Fixture>();
   const legs: LedgerLeg[] = [];

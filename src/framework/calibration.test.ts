@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  blendLogit,
   brierScore,
   calibratePlattProbability,
   calibrateProbability,
@@ -18,6 +19,20 @@ function points(
 ): CalibrationPoint[] {
   return entries.map(([probability, outcome]) => ({ probability, outcome }));
 }
+
+test('blendLogit is the market at alpha 0 and the model at alpha 1', () => {
+  assert.ok(Math.abs(blendLogit(0.8, 0.5, 0) - 0.5) < 1e-9);
+  assert.ok(Math.abs(blendLogit(0.8, 0.5, 1) - 0.8) < 1e-9);
+  const quarter = blendLogit(0.8, 0.5, 0.25);
+  const half = blendLogit(0.8, 0.5, 0.5);
+  assert.ok(0.5 < quarter && quarter < half && half < 0.8);
+  // Out-of-range alpha is clamped, never extrapolated.
+  assert.ok(Math.abs(blendLogit(0.8, 0.5, -3) - 0.5) < 1e-9);
+  assert.ok(Math.abs(blendLogit(0.8, 0.5, 7) - 0.8) < 1e-9);
+  // Extreme inputs still return a probability strictly inside (0, 1).
+  const extreme = blendLogit(1, 0, 1);
+  assert.ok(extreme > 0 && extreme < 1);
+});
 
 test('fitCalibration returns null below two points', () => {
   assert.equal(fitCalibration([]), null);

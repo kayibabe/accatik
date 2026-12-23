@@ -666,6 +666,74 @@ export async function updateClosingPrices(
   });
 }
 
+/** A pre-kickoff quote observed directly from the odds feed. */
+export interface ObservedClosingQuote {
+  fixtureId: string;
+  marketId: string;
+  closingOdds: number;
+  /** Capture timestamp of the observation (ISO). */
+  closingPricedAt: string;
+}
+
+/**
+ * Records closing quotes observed at capture time, without depending on the
+ * archive still holding them.
+ *
+ * `updateClosingPrices` can only use whatever the archived price block happens
+ * to contain. This path accepts a quote captured near kickoff and writes it
+ * onto every open leg of that selection. The newest observation wins, a quote
+ * must postdate the placed capture, and a leg without a placed timestamp is
+ * skipped rather than guessed.
+ */
+export async function recordClosingQuotes(
+  quotes: ObservedClosingQuote[]
+): Promise<number> {
+  if (quotes.length === 0) return 0;
+  const byKey = new Map<string, ObservedClosingQuote>();
+  for (const quote of quotes) {
+    const key = `${quote.fixtureId}:${quote.marketId}`;
+    const prior = byKey.get(key);
+    // Newest observation wins even inside one batch.
+    if (
+      !prior ||
+      Date.parse(quote.closingPricedAt) > Date.parse(prior.closingPricedAt)
+    ) {
+      byKey.set(key, quote);
+    }
+  }
+
+  return withLedgerIfChanged((ledger) => {
+    let tickets = 0;
+    for (const ticket of ledger.tickets) {
+      if (!OPEN_STATUSES.includes(ticket.status)) continue;
+      let changed = false;
+      for (const leg of ticket.legs) {
+        const quote = byKey.get(`${leg.fixtureId}:${leg.marketId}`);
+        if (!quote || !(quote.closingOdds > 1)) continue;
+        const quoteMs = Date.parse(quote.closingPricedAt);
+        if (!Number.isFinite(quoteMs)) continue;
+        const placedMs = leg.placedPricedAt
+          ? Date.parse(leg.placedPricedAt)
+          : Number.NaN;
+        if (!Number.isFinite(placedMs) || quoteMs <= placedMs) continue;
+        const priorMs = leg.closingPricedAt
+          ? Date.parse(leg.closingPricedAt)
+          : Number.NaN;
+        if (Number.isFinite(priorMs) && priorMs >= quoteMs) continue;
+
+        leg.closingOdds = quote.closingOdds;
+        leg.closingPricedAt = quote.closingPricedAt;
+        changed = true;
+      }
+      if (changed) {
+        recomputeClosing(ticket);
+        tickets += 1;
+      }
+    }
+    return { changed: tickets > 0, result: tickets };
+  });
+}
+
 /**
  * Settles open tickets from a freshly loaded matchday. Tickets whose fixtures
  * are not all present are left untouched rather than partially settled.

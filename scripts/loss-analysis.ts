@@ -11,7 +11,11 @@ import { isStrictPrematchPrice } from '../src/utils/priceQuality.ts';
 import { resolveMarketSelection } from '../src/utils/marketSelection.ts';
 import { resolveFeaturedPick } from '../src/utils/featuredPickSnapshot.ts';
 import { isAccaStrategy } from '../src/utils/strategy.ts';
-import { isPickSurfaceAllowed, isTicketAllowedLeg } from '../src/utils/marketPolicy.ts';
+import {
+  isFeaturedPickAllowed,
+  isPickSurfaceAllowed,
+  isTicketAllowedLeg,
+} from '../src/utils/marketPolicy.ts';
 import { listArchivedSlateDates, readArchivedSlate } from '../server/lib/slateArchive.ts';
 import { readLedger, ticketGates } from '../server/lib/ticketLedger.ts';
 import { computeSelectionClv } from '../server/lib/selectionClv.ts';
@@ -340,7 +344,7 @@ async function scanArchive(): Promise<ArchiveScan> {
         if (!isDecidedSettlement(status)) continue;
         record(tallyFor(featuredByCard, source), market.odds, status);
         record(tallyFor(featuredByBand, bandFor(market.odds).label), market.odds, status);
-        if (isPickSurfaceAllowed(market, fixture)) {
+        if (isFeaturedPickAllowed(market, fixture)) {
           record(featuredAllowed, market.odds, status);
         } else {
           record(featuredBarred, market.odds, status);
@@ -1022,7 +1026,7 @@ function section7PolicyReplay(scan: ArchiveScan, ledgerTickets: LedgerTicket[]):
   );
 
   printSummary(
-    `7b. featured cards - the same bar on what the board recommended (${STRATEGY})`,
+    `7b. featured cards - the featured admission (>=70% fair, <=1.6 odds, no tail) on what the board recommended (${STRATEGY})`,
     rows([
       ['featured cards (as was)', totalTally([...scan.featuredByBand.values()])],
       ['featured now barred', scan.featuredBarred],
@@ -1106,11 +1110,13 @@ async function main(): Promise<void> {
     );
   } else {
     console.log(
-      `  ${selection.covered}/${selection.total} covered, avg ${(selection.sumPct / selection.covered).toFixed(3)}%, ${selection.positive}/${selection.covered} positive`
+      `  ${selection.covered}/${selection.total} covered, mean ${selection.meanPct?.toFixed(3) ?? '-'}%, ` +
+        `95% CI ${selection.ci95 ? `${selection.ci95[0].toFixed(2)}%..${selection.ci95[1].toFixed(2)}%` : 'insufficient sample'}, ` +
+        `${selection.positive}/${selection.covered} positive, ${selection.staleQuotes} stale quote(s) excluded`
     );
     for (const row of selection.bySelection.filter((entry) => entry.covered > 0).slice(0, 10)) {
       console.log(
-        `  ${row.label.padEnd(28)} ${String(row.covered).padStart(4)}/${String(row.total).padEnd(4)} avg ${(row.sumPct / row.covered).toFixed(3).padStart(7)}%  positive ${row.positive}/${row.covered}`
+        `  ${row.label.padEnd(28)} ${String(row.covered).padStart(4)}/${String(row.total).padEnd(4)} mean ${(row.meanPct ?? 0).toFixed(3).padStart(7)}%  positive ${row.positive}/${row.covered}`
       );
     }
   }

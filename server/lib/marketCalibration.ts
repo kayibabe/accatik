@@ -15,6 +15,7 @@ import {
 import { resolveMarketSelection } from '../../src/utils/marketSelection.ts';
 import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
 import { readLedger } from './ticketLedger.ts';
+import { MAX_CLOSING_QUOTE_AGE_MS } from './selectionClv.ts';
 
 /**
  * Market Brier scores from settled shadow-ledger legs.
@@ -138,6 +139,8 @@ export function deriveRestrictedMarketLeagueWhitelist(
     sample: number;
     covered: number;
     clvSumPct: number;
+    /** Dated observations so stability can be checked across both halves. */
+    values: Array<{ dateIso: string; clvPct: number }>;
   }
   const segments = new Map<string, Segment>();
   const seen = new Set<string>();
@@ -175,6 +178,7 @@ export function deriveRestrictedMarketLeagueWhitelist(
         sample: 0,
         covered: 0,
         clvSumPct: 0,
+        values: [],
       };
       segments.set(segmentKey, segment);
       segment.sample += 1;
@@ -197,12 +201,15 @@ export function deriveRestrictedMarketLeagueWhitelist(
         !Number.isFinite(closingMs) ||
         placedMs >= kickoffMs ||
         closingMs < placedMs ||
-        closingMs >= kickoffMs
+        closingMs >= kickoffMs ||
+        kickoffMs - closingMs > MAX_CLOSING_QUOTE_AGE_MS
       ) {
         continue;
       }
       segment.covered += 1;
-      segment.clvSumPct += (leg.odds / leg.closingOdds - 1) * 100;
+      const clvPct = (leg.odds / leg.closingOdds - 1) * 100;
+      segment.clvSumPct += clvPct;
+      segment.values.push({ dateIso: ticket.dateIso, clvPct });
     }
   }
 
@@ -211,6 +218,18 @@ export function deriveRestrictedMarketLeagueWhitelist(
     .map((segment) => {
       const clvPct =
         Math.round((segment.clvSumPct / segment.covered) * 100) / 100;
+      // Promotion needs stability, not one hot run: both halves of the
+      // segment's own date range must be positive as well.
+      const dates = [...new Set(segment.values.map((entry) => entry.dateIso))].sort();
+      const midpoint = dates[Math.floor((dates.length - 1) / 2)] ?? '';
+      const meanIn = (predicate: (entry: { dateIso: string }) => boolean) => {
+        const list = segment.values.filter(predicate);
+        return list.length > 0
+          ? list.reduce((sum, entry) => sum + entry.clvPct, 0) / list.length
+          : null;
+      };
+      const firstHalf = meanIn((entry) => entry.dateIso <= midpoint);
+      const secondHalf = meanIn((entry) => entry.dateIso > midpoint);
       return {
         marketKey: segment.marketKey,
         league: segment.league,
@@ -219,7 +238,11 @@ export function deriveRestrictedMarketLeagueWhitelist(
         enabled:
           segment.sample >= MIN_CALIBRATED_SEGMENT_SAMPLE &&
           segment.covered >= MIN_CALIBRATED_SEGMENT_SAMPLE &&
-          clvPct > 0,
+          clvPct > 0 &&
+          firstHalf !== null &&
+          secondHalf !== null &&
+          firstHalf > 0 &&
+          secondHalf > 0,
       };
     })
     .sort(

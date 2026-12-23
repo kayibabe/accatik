@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Fixture, MarketOption } from '../../src/types/fixtures.ts';
-import { makeFixture, makeMarket } from '../../src/utils/testFactories.ts';
+import { makeFixture, makeLeg, makeMarket } from '../../src/utils/testFactories.ts';
 import {
   readArchivedSlate,
   writeArchivedSlate,
@@ -13,7 +13,7 @@ import {
   resetSettlementCooldowns,
   settlePendingResults,
 } from './resultSettlement.ts';
-import { readLedger, recordShadowTickets } from './ticketLedger.ts';
+import { readLedger, recordRoiShadowTickets, recordShadowTickets } from './ticketLedger.ts';
 import {
   buildDecisionRecords,
   clearDecisionLogCache,
@@ -129,6 +129,69 @@ function finishedFixture(id: string): Fixture {
     recommendedPickId: `${id}-ou-25`,
   });
 }
+
+test('the sweep captures a fresh close inside the kickoff window', async () => {
+  await withTempDirs(async () => {
+    const soon = makeFixture({
+      id: '4004',
+      status: 'Scheduled',
+      statusShort: 'NS',
+      awaitingResult: false,
+      score: { home: null, away: null },
+      kickoffTimestamp: NOW + 20 * 60 * 1000,
+      pricedAt: new Date(NOW - 30 * 60 * 1000).toISOString(),
+      priceQuality: 'prematch',
+      markets: [makeMarket('4004-ou-25', 1.9, 'Goals', 'Over 2.5 Goals')],
+      recommendedPickId: '4004-ou-25',
+    });
+    await writeArchivedSlate({
+      dateIso: DATE,
+      capturedAt: '2026-11-17T16:00:00.000Z',
+      updatedAt: '2026-11-17T16:00:00.000Z',
+      fixtures: [soon],
+    });
+
+    const leg = makeLeg('4004', '4004-ou-25', 1.9, {
+      marketLabel: 'Over 2.5 Goals',
+      marketType: 'Goals',
+      fairProbability: 75,
+    });
+    await recordRoiShadowTickets(
+      DATE,
+      [soon],
+      [
+        {
+          strategy: 'goals',
+          label: 'closing test',
+          targetOdds: 2,
+          maxLegs: 2,
+          legs: [leg],
+        },
+      ],
+      NOW
+    );
+
+    const fetched: string[] = [];
+    const result = await settlePendingResults({
+      nowMs: NOW,
+      settleScans: false,
+      fetchFixtures: async () => [],
+      captureClosing: true,
+      fetchClosingOdds: async (fixture) => {
+        fetched.push(fixture.id);
+        return [makeMarket(`${fixture.id}-ou-25`, 1.8, 'Goals', 'Over 2.5 Goals')];
+      },
+    });
+
+    assert.deepEqual(fetched, ['4004']);
+    assert.equal(result.closingQuotes, 1);
+    assert.ok(result.closingTickets > 0);
+    const saved = (await readLedger()).tickets
+      .flatMap((ticket) => ticket.legs)
+      .find((entry) => entry.marketId === '4004-ou-25');
+    assert.equal(saved?.closingOdds, 1.8);
+  });
+});
 
 test('a live match settles in the archive without replacing frozen prices', async () => {
   await withTempDirs(async () => {

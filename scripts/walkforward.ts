@@ -33,6 +33,7 @@ import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_FRAMEWORK_CONFIG } from '../src/framework/config.ts';
 import {
+  blendLogit,
   calibratePlattProbability,
   fitPlattCalibration,
   type PlattCalibrationFit,
@@ -201,6 +202,75 @@ function gatedCalibrated(rows: Row[], lambda: number, fits: Calibrators): Row[] 
   });
 }
 
+const pUsedLogit = (row: Row, alpha: number): number =>
+  blendLogit(row.pModel, row.pFair, alpha);
+
+/**
+ * Chooses the logit leash on the latest quarter of the training matchdays.
+ * alpha is the only parameter, so the split is an out-of-sample check against
+ * rows the validation fold will never see.
+ */
+function chooseLogitAlpha(train: Row[]): number {
+  const dates = [...new Set(train.map((row) => row.dateIso))].sort();
+  if (dates.length < 4) return 0;
+  const split = Math.max(1, Math.floor(dates.length * 0.75));
+  const tuneDates = new Set(dates.slice(split));
+  const tune = train.filter((row) => tuneDates.has(row.dateIso));
+  if (tune.length === 0) return 0;
+
+  let best = 0;
+  let bestBrier = Number.POSITIVE_INFINITY;
+  for (const alpha of LAMBDA_GRID) {
+    const score = brier(tune, (row) => pUsedLogit(row, alpha));
+    if (score < bestBrier - 1e-12) {
+      bestBrier = score;
+      best = alpha;
+    }
+  }
+  return best;
+}
+
+function gatedLogit(rows: Row[], alpha: number): Row[] {
+  return rows.filter((row) => {
+    const used = pUsedLogit(row, alpha);
+    const edgeUsed = used - row.pFair;
+    const ev = used * row.odds - 1;
+    const pStress = used - cfg.stressShrinkage * (used - row.pFair);
+    const evStress = pStress * row.odds - 1;
+    return (
+      row.odds >= cfg.minOdds &&
+      edgeUsed >= cfg.minEdge &&
+      ev > 0 &&
+      evStress > 0
+    );
+  });
+}
+
+function roiSummaryLogit(rows: Row[], alpha: number): RoiSummary {
+  if (rows.length === 0) {
+    return { n: 0, wins: 0, roi: null, ci: [0, 0], meanClaimedEv: null };
+  }
+  const wins = rows.reduce((sum, row) => sum + row.outcome, 0);
+  const roi =
+    rows.reduce((sum, row) => sum + (row.outcome ? row.odds : 0), 0) /
+      rows.length -
+    1;
+  const ci = clusterRoiCi(
+    rows.map((row) => ({
+      dateIso: row.dateIso,
+      odds: row.odds,
+      won: row.outcome === 1,
+    })),
+    2000
+  );
+  const meanClaimedEv =
+    rows.reduce(
+      (sum, row) => sum + (pUsedLogit(row, alpha) * row.odds - 1),
+      0
+    ) / rows.length;
+  return { n: rows.length, wins, roi, ci, meanClaimedEv };
+}
+
 function roiSummaryCalibrated(
   rows: Row[],
   lambda: number,
@@ -315,6 +385,9 @@ function main(): void {
     validBrierCalibrated: number;
     validBrierCalibratedUsed: number;
     gatedCalibratedStar: RoiSummary;
+    logitAlphaStar: number;
+    validBrierLogit: number;
+    gatedLogitStar: RoiSummary;
   }
   const folds: Fold[] = [];
   const calibratedArtifacts = new Map<
@@ -332,6 +405,7 @@ function main(): void {
     const lambdaStar = chooseLambda(train);
     const calibratedLambdaStar = chooseCalibratedLambda(train);
     const fits = fitCalibrators(train);
+    const logitAlphaStar = chooseLogitAlpha(train);
     calibratedArtifacts.set(validDate, { lambda: calibratedLambdaStar, fits });
     folds.push({
       validDate,
@@ -353,6 +427,12 @@ function main(): void {
         gatedCalibrated(valid, calibratedLambdaStar, fits),
         calibratedLambdaStar,
         fits
+      ),
+      logitAlphaStar,
+      validBrierLogit: brier(valid, (row) => pUsedLogit(row, logitAlphaStar)),
+      gatedLogitStar: roiSummaryLogit(
+        gatedLogit(valid, logitAlphaStar),
+        logitAlphaStar
       ),
     });
   }
@@ -384,16 +464,32 @@ function main(): void {
     );
   }
 
+  console.log('\n---- logit market-anchored blend (validation matchday) ----');
+  console.log('date        α*      Brier blend   gated n= ROI');
+  for (const fold of folds) {
+    const star = fold.gatedLogitStar;
+    console.log(
+      `${fold.validDate}  ${fold.logitAlphaStar.toFixed(2)}    ` +
+        `${fold.validBrierLogit.toFixed(4)}` +
+        `${String(star.n).padStart(12)}  ${signed(star.roi).padStart(8)}`
+    );
+  }
+
   // Aggregate validation rows (each matchday validated exactly once).
   const validatedDates = new Set(folds.map((fold) => fold.validDate));
   const validRows = rows.filter((row) => validatedDates.has(row.dateIso));
   const lambdaWins = new Map<number, number>();
   const calibratedLambdaWins = new Map<number, number>();
+  const logitAlphaWins = new Map<number, number>();
   for (const fold of folds) {
     lambdaWins.set(fold.lambdaStar, (lambdaWins.get(fold.lambdaStar) ?? 0) + 1);
     calibratedLambdaWins.set(
       fold.calibratedLambdaStar,
       (calibratedLambdaWins.get(fold.calibratedLambdaStar) ?? 0) + 1
+    );
+    logitAlphaWins.set(
+      fold.logitAlphaStar,
+      (logitAlphaWins.get(fold.logitAlphaStar) ?? 0) + 1
     );
   }
 
@@ -443,6 +539,39 @@ function main(): void {
     return { n: calibratedStarEntries.length, wins, roi, ci, meanClaimedEv };
   })();
 
+  const logitStarEntries = folds.flatMap((fold) =>
+    gatedLogit(
+      validRows.filter((row) => row.dateIso === fold.validDate),
+      fold.logitAlphaStar
+    ).map((row) => ({ row, alpha: fold.logitAlphaStar }))
+  );
+  const logitStarSummary = (() => {
+    if (logitStarEntries.length === 0) {
+      return { n: 0, wins: 0, roi: null, ci: [0, 0] as [number, number], meanClaimedEv: null };
+    }
+    const wins = logitStarEntries.reduce((sum, entry) => sum + entry.row.outcome, 0);
+    const roi =
+      logitStarEntries.reduce(
+        (sum, entry) => sum + (entry.row.outcome ? entry.row.odds : 0),
+        0
+      ) / logitStarEntries.length - 1;
+    const ci = clusterRoiCi(
+      logitStarEntries.map((entry) => ({
+        dateIso: entry.row.dateIso,
+        odds: entry.row.odds,
+        won: entry.row.outcome === 1,
+      })),
+      2000
+    );
+    const meanClaimedEv =
+      logitStarEntries.reduce(
+        (sum, entry) =>
+          sum + (pUsedLogit(entry.row, entry.alpha) * entry.row.odds - 1),
+        0
+      ) / logitStarEntries.length;
+    return { n: logitStarEntries.length, wins, roi, ci, meanClaimedEv };
+  })();
+
   console.log('\n---- aggregate over all validated matchdays ----');
   console.log(`validation rows: ${validRows.length} across ${validatedDates.size} matchdays`);
   console.log(`Brier  pFair (market):      ${brier(validRows, (row) => row.pFair).toFixed(4)}`);
@@ -463,8 +592,13 @@ function main(): void {
       ? pUsedCalibrated(row, artifact.lambda, artifact.fits)
       : row.pFair;
   });
+  const logitBrier = brier(validRows, (row) => {
+    const fold = folds.find((entry) => entry.validDate === row.dateIso);
+    return pUsedLogit(row, fold?.logitAlphaStar ?? 0);
+  });
   console.log(`Brier  pCalibrated (fold): ${calibratedBrier.toFixed(4)}`);
   console.log(`Brier  pUsed (fold λcal*): ${calibratedUsedBrier.toFixed(4)}`);
+  console.log(`Brier  pUsed (logit α*):   ${logitBrier.toFixed(4)}`);
 
   console.log('\nλ* chosen per fold:');
   for (const [lambda, count] of [...lambdaWins].sort((a, b) => a[0] - b[0])) {
@@ -473,6 +607,10 @@ function main(): void {
   console.log('\nλcal* chosen per fold (Platt, inner temporal split):');
   for (const [lambda, count] of [...calibratedLambdaWins].sort((a, b) => a[0] - b[0])) {
     console.log(`  λ=${lambda.toFixed(2)}: ${count}/${folds.length} folds`);
+  }
+  console.log('\nα* chosen per fold (logit market-anchored blend):');
+  for (const [alpha, count] of [...logitAlphaWins].sort((a, b) => a[0] - b[0])) {
+    console.log(`  α=${alpha.toFixed(2)}: ${count}/${folds.length} folds`);
   }
 
   const starSummary = (() => {
@@ -506,6 +644,7 @@ function main(): void {
   printPicks('gated picks under fold λ* ', starSummary);
   printPicks('gated picks under λ=1 (old)', roiSummary(onePicks, 1));
   printPicks('gated picks under fold λcal*', calibratedStarSummary);
+  printPicks('gated picks under logit α*', logitStarSummary);
   console.log('gated picks under λ=0 (current default): by construction edgeUsed = 0, so none');
 
   console.log('\n---- verdict ----');
@@ -563,6 +702,23 @@ function main(): void {
       `${calibratedStarSummary.ci[1].toFixed(1)}) does not clear zero. Keep λ=0.`
     );
   }
+  if (logitBrier >= fairBrier) {
+    console.log(
+      `The logit market-anchored blend does not beat the book out of sample ` +
+      `(Brier ${logitBrier.toFixed(4)} vs ${fairBrier.toFixed(4)}). Keep α=0.`
+    );
+  } else if (logitStarSummary.ci[0] > 0) {
+    console.log(
+      'Logit blend beats the book and its gated picks have a positive clustered ' +
+      'CI: candidate for an explicit, versioned promotion.'
+    );
+  } else {
+    console.log(
+      `Logit blend beats the book on Brier, but gated-pick ROI ` +
+      `(${signed(logitStarSummary.roi)}, CI ${logitStarSummary.ci[0].toFixed(1)}..` +
+      `${logitStarSummary.ci[1].toFixed(1)}) does not clear zero. Keep α=0.`
+    );
+  }
 
   if (JSON_INDEX >= 0 && args[JSON_INDEX + 1]) {
     const out = {
@@ -579,9 +735,12 @@ function main(): void {
         brierCalibratedUsed: calibratedUsedBrier,
         lambdaWinCounts: Object.fromEntries(lambdaWins),
         calibratedLambdaWinCounts: Object.fromEntries(calibratedLambdaWins),
+        logitAlphaWinCounts: Object.fromEntries(logitAlphaWins),
         gatedStar: starSummary,
         gatedLambdaOne: roiSummary(onePicks, 1),
         gatedCalibratedStar: calibratedStarSummary,
+        gatedLogitStar: logitStarSummary,
+        brierLogit: logitBrier,
       },
     };
     fs.writeFileSync(args[JSON_INDEX + 1], JSON.stringify(out, null, 2));

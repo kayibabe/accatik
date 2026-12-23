@@ -575,11 +575,13 @@ async function ledgerSection(fixturesById: Map<string, Fixture>): Promise<void> 
     );
   } else {
     console.log(
-      `  ${selection.covered}/${selection.total} legs covered, avg CLV ${(selection.sumPct / selection.covered).toFixed(2)}%, ${selection.positive}/${selection.covered} positive`
+      `  ${selection.covered}/${selection.total} legs covered, mean CLV ${selection.meanPct?.toFixed(2) ?? '-'}% ` +
+        `95% CI ${selection.ci95 ? `${selection.ci95[0].toFixed(2)}%..${selection.ci95[1].toFixed(2)}%` : 'insufficient sample'} ` +
+        `${selection.positive}/${selection.covered} positive · ${selection.staleQuotes} stale quote(s) excluded`
     );
     for (const row of selection.bySelection.filter((entry) => entry.covered > 0).slice(0, 15)) {
       console.log(
-        `  ${row.label.padEnd(28)} ${String(row.covered).padStart(4)}/${String(row.total).padEnd(4)} avg ${(row.sumPct / row.covered).toFixed(2).padStart(7)}%  positive ${row.positive}/${row.covered}`
+        `  ${row.label.padEnd(28)} ${String(row.covered).padStart(4)}/${String(row.total).padEnd(4)} mean ${(row.meanPct ?? 0).toFixed(2).padStart(7)}%  positive ${row.positive}/${row.covered}`
       );
     }
   }

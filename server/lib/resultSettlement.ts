@@ -1,12 +1,13 @@
-import type { Fixture } from '../../src/types/fixtures.ts';
+import type { Fixture, MarketOption } from '../../src/types/fixtures.ts';
 import { clearAnalyticsCaches } from './cache.ts';
 import {
   fetchApiFootball,
   getApiFootballLimits,
   resolveApiFootballKey,
   type RawApiFixture,
+  type RawApiOddsItem,
 } from './apiFootball.ts';
-import { toFixture } from './markets.ts';
+import { buildMarketsFromOdds, toFixture } from './markets.ts';
 import { settleSavedO25Scans } from './o25Scans.ts';
 import {
   isFixtureFinal,
@@ -14,7 +15,12 @@ import {
   readArchivedSlate,
   writeArchivedSlate,
 } from './slateArchive.ts';
-import { settleLedgerFromArchives, updateClosingPrices } from './ticketLedger.ts';
+import {
+  recordClosingQuotes,
+  settleLedgerFromArchives,
+  updateClosingPrices,
+  type ObservedClosingQuote,
+} from './ticketLedger.ts';
 import { settleDecisionOutcomes } from './frameworkDecisionLog.ts';
 
 /**
@@ -33,6 +39,17 @@ import { settleDecisionOutcomes } from './frameworkDecisionLog.ts';
 
 const ID_BATCH_SIZE = 20;
 const DEFAULT_MIN_QUOTA_REMAINING = 5;
+
+/**
+ * Closing capture: a fresh odds quote inside this window before kickoff is a
+ * usable closing line (the CLV reader accepts a close up to 60 minutes old).
+ * The per-fixture cooldown stops a one-minute sweep from re-requesting the same
+ * match every pass; the newest quote overwrites the older one.
+ */
+const CLOSING_WINDOW_MS = 45 * 60 * 1000;
+const CLOSING_CAPTURE_COOLDOWN_MS = 30 * 60 * 1000;
+const CLOSING_CAPTURE_MAX_FIXTURES = 15;
+const lastClosingCaptureAt = new Map<string, number>();
 
 /** Result fields only; archived prices, picks and snapshots stay frozen. */
 function overlayResults(archived: Fixture[], fresh: Fixture[]): Fixture[] {
@@ -118,6 +135,15 @@ export interface SettlementSweepOptions {
     dateIso: string,
     nowMs: number
   ) => Promise<Fixture[]>;
+  /**
+   * Capture a fresh odds quote for fixtures about to kick off, so the ledger
+   * holds a real closing line instead of whatever the archive last saw.
+   */
+  captureClosing?: boolean;
+  /** How close to kickoff a fixture must be to capture (default 45 min). */
+  closingWindowMs?: number;
+  /** Injected for tests; the default calls API-Football `/odds?fixture=`. */
+  fetchClosingOdds?: (fixture: Fixture) => Promise<MarketOption[]>;
   /** Lets the running server update its in-memory slate/result caches. */
   onFixturesUpdated?: (dateIso: string, fixtures: Fixture[]) => void;
   settleTickets?: boolean;
@@ -134,6 +160,10 @@ export interface SettlementSweepResult {
   stillOpen: number;
   requests: number;
   settledTickets: number;
+  /** Closing quotes captured near kickoff and written onto ledger legs. */
+  closingQuotes: number;
+  /** Ledger tickets that received a fresher closing quote. */
+  closingTickets: number;
   /** Decision records that gained a persisted pick outcome. */
   settledOutcomes: number;
   o25: { files: number; rows: number };
@@ -146,6 +176,7 @@ const lastCheckedAt = new Map<string, number>();
 /** Clears the in-process cooldown memory; useful for tests and manual runs. */
 export function resetSettlementCooldowns(): void {
   lastCheckedAt.clear();
+  lastClosingCaptureAt.clear();
 }
 
 async function fetchFixturesFromFeed(
@@ -161,6 +192,23 @@ async function fetchFixturesFromFeed(
   );
 }
 
+/** Fresh odds for one fixture, priced the same way the slate prices them. */
+async function fetchClosingOddsFromFeed(
+  fixture: Fixture
+): Promise<MarketOption[]> {
+  const response = await fetchApiFootball<RawApiOddsItem>('/odds', {
+    fixture: fixture.id,
+  });
+  const item = response.response?.[0];
+  if (!item) return [];
+  return buildMarketsFromOdds(
+    fixture.id,
+    fixture.homeTeam,
+    fixture.awayTeam,
+    item
+  ).allMarkets;
+}
+
 export async function settlePendingResults(
   options: SettlementSweepOptions = {}
 ): Promise<SettlementSweepResult> {
@@ -172,6 +220,8 @@ export async function settlePendingResults(
     stillOpen: 0,
     requests: 0,
     settledTickets: 0,
+    closingQuotes: 0,
+    closingTickets: 0,
     settledOutcomes: 0,
     o25: { files: 0, rows: 0 },
     errors: [],
@@ -188,6 +238,9 @@ export async function settlePendingResults(
 
   const dates = await listArchivedSlateDates();
   const closingCandidates: Fixture[] = [];
+  const captureCandidates: Fixture[] = [];
+  const seenClosing = new Set<string>();
+  const closingWindowMs = options.closingWindowMs ?? CLOSING_WINDOW_MS;
 
   for (const dateIso of dates) {
     const slate = await readArchivedSlate(dateIso);
@@ -199,6 +252,27 @@ export async function settlePendingResults(
     // fixtures and skips the write when nothing changed.
     if (options.settleTickets !== false) {
       closingCandidates.push(...slate.fixtures);
+    }
+
+    if (
+      options.captureClosing &&
+      seenClosing.size < CLOSING_CAPTURE_MAX_FIXTURES
+    ) {
+      for (const fixture of slate.fixtures) {
+        if (seenClosing.size >= CLOSING_CAPTURE_MAX_FIXTURES) break;
+        if (fixture.status !== 'Scheduled' || fixture.awaitingResult) continue;
+        if (!/^\d+$/.test(fixture.id)) continue;
+        if (typeof fixture.kickoffTimestamp !== 'number') continue;
+        if (fixture.kickoffTimestamp <= nowMs) continue;
+        if (fixture.kickoffTimestamp - nowMs > closingWindowMs) continue;
+        if (fixture.markets.length === 0) continue;
+        const last = lastClosingCaptureAt.get(fixture.id);
+        if (last !== undefined && nowMs - last < CLOSING_CAPTURE_COOLDOWN_MS) {
+          continue;
+        }
+        seenClosing.add(fixture.id);
+        captureCandidates.push(fixture);
+      }
     }
 
     const pollable = slate.fixtures.filter((fixture) =>
@@ -318,6 +392,44 @@ export async function settlePendingResults(
   }
 
   if (result.changedDates.length > 0) clearAnalyticsCaches();
+
+  // Capture a fresh close for fixtures about to start. This is a ledger
+  // observation only: the frozen archive is not touched, and a failure here
+  // must not block settlement.
+  if (options.captureClosing && captureCandidates.length > 0) {
+    const fetchClosing = options.fetchClosingOdds ?? fetchClosingOddsFromFeed;
+    const capturedAt = new Date(nowMs).toISOString();
+    const quotes: ObservedClosingQuote[] = [];
+    for (const fixture of captureCandidates) {
+      if (
+        quotaExhausted(options.minQuotaRemaining ?? DEFAULT_MIN_QUOTA_REMAINING)
+      ) {
+        result.skipped = 'API-Football quota is nearly exhausted; retrying later.';
+        break;
+      }
+      lastClosingCaptureAt.set(fixture.id, nowMs);
+      try {
+        const markets = await fetchClosing(fixture);
+        result.requests += 1;
+        for (const market of markets) {
+          if (!(market.odds > 1)) continue;
+          quotes.push({
+            fixtureId: fixture.id,
+            marketId: market.id,
+            closingOdds: market.odds,
+            closingPricedAt: capturedAt,
+          });
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        result.errors.push(`closing ${fixture.id}: ${message}`);
+      }
+    }
+    if (quotes.length > 0) {
+      result.closingQuotes = quotes.length;
+      result.closingTickets = await recordClosingQuotes(quotes);
+    }
+  }
 
   if (options.settleTickets !== false) {
     if (closingCandidates.length > 0) {

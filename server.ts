@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import path from 'node:path';
+import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { getHealth, publishRefreshedResults } from './server/api.ts';
 import { getApiFootballLimits } from './server/lib/apiFootball.ts';
@@ -64,6 +65,7 @@ async function runSettlementSweep(): Promise<void> {
   const started = Date.now();
   try {
     const result = await settlePendingResults({
+      captureClosing: true,
       onFixturesUpdated: publishRefreshedResults,
     });
     if (result.errors.length > 0) {
@@ -72,6 +74,7 @@ async function runSettlementSweep(): Promise<void> {
     if (
       result.changedDates.length > 0 ||
       result.settledTickets > 0 ||
+      result.closingTickets > 0 ||
       result.o25.files > 0
     ) {
       console.log(
@@ -79,6 +82,7 @@ async function runSettlementSweep(): Promise<void> {
           `${result.finished} finished · ${result.voided} void · ` +
           `${result.stillOpen} still open · ${result.requests} request(s) · ` +
           `${result.settledTickets} ledger ticket(s) settled · ` +
+          `${result.closingTickets} closing quote(s) refreshed · ` +
           `${result.o25.files} O25 scan file(s) settled · ` +
           `${Date.now() - started}ms`
       );
@@ -122,6 +126,10 @@ async function createServer() {
     res.status(404).json({ error: 'Unknown API endpoint.' });
   });
 
+  // Created before Vite so HMR can attach its WebSocket to this server.
+  // Listening starts only after all middleware is registered (see below).
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV === 'production') {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -131,7 +139,13 @@ async function createServer() {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        // Attach HMR's WebSocket to the Express server instead of letting Vite
+        // open its default HMR port (24678). On Windows that port can fall in a
+        // reserved/excluded range, which fails with EACCES: permission denied.
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -150,7 +164,7 @@ async function createServer() {
     });
   });
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`MatchSlip server listening on http://localhost:${PORT}`);
     if (SETTLEMENT_DISABLED) {
       console.log('[settlement] automatic result settlement is disabled.');
