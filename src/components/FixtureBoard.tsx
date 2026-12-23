@@ -40,7 +40,7 @@ import { goalMarketParts } from '../utils/marketLadder.ts';
 import { isPreMatchFixture } from '../utils/priceQuality.ts';
 import {
   angleConfidence,
-  buildRecommendedAngle,
+  buildFeaturedAngle,
 } from '../utils/recommendedAngle.ts';
 import {
   MARKET_FILTERS,
@@ -274,13 +274,14 @@ export function FixtureBoard({
   }, [fixtures, slateFilters]);
 
   // One angle per fixture, shared by the filters, the facet counts and the
-  // cards so the screen cannot rank the same match two different ways.
+  // cards so the screen cannot rank the same match two different ways. The
+  // featured admission (high fair, short price, no tail) lives in the builder.
   const anglesByFixture = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof buildRecommendedAngle>>();
+    const map = new Map<string, ReturnType<typeof buildFeaturedAngle>>();
     for (const fixture of fixtures) {
       map.set(
         fixture.id,
-        buildRecommendedAngle(fixture, strategy, marketPools.get(fixture.id))
+        buildFeaturedAngle(fixture, strategy, marketPools.get(fixture.id))
       );
     }
     return map;

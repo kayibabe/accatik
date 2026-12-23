@@ -1,5 +1,5 @@
 import type { AccaStrategy, Fixture, MarketOption } from '../types/fixtures.ts';
-import { isTicketAllowed } from './marketPolicy.ts';
+import { isFeaturedPickAllowed, isTicketAllowed } from './marketPolicy.ts';
 import {
   isHalfGoalSelectionKey,
   resolveMarketSelection,
@@ -105,4 +105,25 @@ export function buildRecommendedAngle(
     shortestPrice,
     shortestPriceProbability: marketProbability(shortestPrice),
   };
+}
+
+/**
+ * The angle as it may be *featured* on the board.
+ *
+ * The descriptive angle above answers "what is the best read on this match?"
+ * This gate answers "may the product put it in front of a user as a pick?":
+ * only a high-fair, short-price selection qualifies (see marketPolicy). A
+ * cover that fails is dropped rather than poisoning the whole card.
+ */
+export function buildFeaturedAngle(
+  fixture: Fixture,
+  strategy: AccaStrategy,
+  pool?: MarketOption[]
+): RecommendedAngle | null {
+  const angle = buildRecommendedAngle(fixture, strategy, pool);
+  if (!angle || !isFeaturedPickAllowed(angle.market, fixture)) return null;
+  if (angle.cover && !isFeaturedPickAllowed(angle.cover, fixture)) {
+    return { ...angle, cover: null, coverProbability: 0 };
+  }
+  return angle;
 }

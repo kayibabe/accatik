@@ -183,16 +183,26 @@ export function buildMarketsFromOdds(
     return sources;
   };
 
-  /** First preferred bookmaker quoting a value, not just the first bookmaker. */
+  /**
+   * Best price across every quoting bookmaker, not just the first preferred
+   * one. Taking the top price costs nothing and raises the return on every
+   * winner; the bookmaker attribution follows the price actually shown.
+   */
   const findValue = (
     sources: BetSource[],
     matches: (value: string) => boolean
   ) => {
+    let best: { odd: string; bookmaker: string; price: number } | undefined;
     for (const source of sources) {
       const value = source.bet.values.find((v) => matches(v.value));
-      if (value) return { odd: value.odd, bookmaker: source.bookmaker };
+      if (!value) continue;
+      const price = Number(value.odd);
+      if (!Number.isFinite(price)) continue;
+      if (!best || price > best.price) {
+        best = { odd: value.odd, bookmaker: source.bookmaker, price };
+      }
     }
-    return undefined;
+    return best ? { odd: best.odd, bookmaker: best.bookmaker } : undefined;
   };
 
   const matchWinner = findBets(1, 'match winner');
@@ -274,6 +284,15 @@ export function buildMarketsFromOdds(
     under?: { odd: string; bookmaker: string };
   };
 
+  /** Keeps the longer price for one side of a line across bookmakers. */
+  const bestPrice = (
+    current: { odd: string; bookmaker: string } | undefined,
+    candidate: { odd: string; bookmaker: string }
+  ): { odd: string; bookmaker: string } => {
+    if (!current) return candidate;
+    return Number(candidate.odd) > Number(current.odd) ? candidate : current;
+  };
+
   /**
    * Merges one goal-line ladder across bookmakers. A line comes from the most
    * preferred bookmaker that quotes that side; another book can still supply
@@ -296,8 +315,8 @@ export function buildMarketsFromOdds(
         if (!Number.isFinite(line) || line < 0.5 || line > 6.5) continue;
         const entry = lines.get(match[2]) ?? {};
         const price = { odd: value.odd, bookmaker: source.bookmaker };
-        if (match[1].toLowerCase() === 'over') entry.over ??= price;
-        else entry.under ??= price;
+        if (match[1].toLowerCase() === 'over') entry.over = bestPrice(entry.over, price);
+        else entry.under = bestPrice(entry.under, price);
         lines.set(match[2], entry);
       }
     }
@@ -459,11 +478,20 @@ export function buildMarketsFromOdds(
 
 export function chooseRecommendedMarket(markets: MarketOption[]): string {
   if (markets.length === 0) return '';
+  // Within the accumulator band, prefer the highest de-vigged probability:
+  // the leg record's loss per pick falls monotonically as fair chance rises.
+  const bestIn = (list: MarketOption[]): MarketOption =>
+    list.reduce((best, market) =>
+      (market.fairProbability ?? market.impliedProbability) >
+      (best.fairProbability ?? best.impliedProbability)
+        ? market
+        : best
+    );
   // Prefer the accumulator sweet spot (1.30 - 1.95)
-  const sweetSpot = markets.find((m) => m.odds >= 1.3 && m.odds <= 1.95);
-  if (sweetSpot) return sweetSpot.id;
-  const reasonable = markets.find((m) => m.odds >= 1.18 && m.odds <= 2.35);
-  return reasonable?.id ?? markets[0].id;
+  const sweetSpot = markets.filter((m) => m.odds >= 1.3 && m.odds <= 1.95);
+  if (sweetSpot.length > 0) return bestIn(sweetSpot).id;
+  const reasonable = markets.filter((m) => m.odds >= 1.18 && m.odds <= 2.35);
+  return reasonable.length > 0 ? bestIn(reasonable).id : markets[0].id;
 }
 
 export function toFixture(

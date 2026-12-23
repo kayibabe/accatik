@@ -1,5 +1,5 @@
 import type { AccaStrategy, Fixture, MarketOption } from '../types/fixtures.ts';
-import { isTicketAllowed } from './marketPolicy.ts';
+import { isTicketAllowed, MIN_PICK_FAIR_PROBABILITY } from './marketPolicy.ts';
 import { marketProbability } from './probability.ts';
 
 /**
@@ -85,6 +85,15 @@ export function resolvePick(
 ): MarketOption | null {
   const priced = (pool ?? fixture.markets)
     .filter(isPriced)
+    // The fair-probability floor: a selection the market itself makes a
+    // longshot is a known loser at every price band in the record. Callers
+    // without a fair estimate (older archives) keep the metadata-only answer.
+    .filter(
+      (market) =>
+        typeof market.fairProbability !== 'number' ||
+        !Number.isFinite(market.fairProbability) ||
+        market.fairProbability >= MIN_PICK_FAIR_PROBABILITY
+    )
     .filter((market) => isTicketAllowed(market, fixture));
   if (priced.length === 0) return null;
 

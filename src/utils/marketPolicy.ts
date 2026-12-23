@@ -19,8 +19,9 @@ import {
  * Longshot totals stay analytics-only above 4.5. The inception loss review
  * found Over 4.5+ and Under 0.5 among the largest loss concentrations, with
  * hit rates of roughly 3–18%. The operator re-enabled the 4.5 line on both
- * sides, so only goal lines above 4.5 and Under 0.5 remain barred; the raw
- * ladder is always visible for research and settlement.
+ * sides, so goal lines above 4.5 stay barred, and the leg review extended the
+ * same rule to Under 1.5 and below (Under 1: 7.8% hit, -44.2% ROI; Under 1.5:
+ * 22.6%, -12.0%). The raw ladder is always visible for research and settlement.
  *
  * `12`, `Over 0.5` and `Under 4.5` are now restricted too: they are only
  * admitted on tickets when a calibrated market × league whitelist entry shows
@@ -30,6 +31,23 @@ import {
 
 /** Every auto/recommended ticket leg needs this de-vigged probability. */
 export const MIN_TICKET_FAIR_PROBABILITY = 70;
+
+/**
+ * No pick surface may name a selection below this de-vigged probability.
+ *
+ * The inception leg review (109k settled legs) found legs under ~20% fair win
+ * 2-3 points less often than the market says and lose 25-43% of stake: the
+ * model's tail is its worst estimate, so the tail is not a pick.
+ */
+export const MIN_PICK_FAIR_PROBABILITY = 20;
+
+/**
+ * Featured angle/cover admission. Every price band lost, but the loss per leg
+ * fell monotonically with probability (70-80% fair: -5.6%; 7.00+ odds: -40%),
+ * so the featured cards only show a high-fair, short-price selection.
+ */
+export const MIN_FEATURED_FAIR_PROBABILITY = 70;
+export const MAX_FEATURED_ODDS = 1.6;
 
 /** Odds below this make Over 0.5 / Under 4.5 ultra-short and always barred. */
 export const ULTRA_SHORT_RESTRICTED_ODDS = 1.35;
@@ -87,6 +105,11 @@ export interface SelectionIdentity {
   league?: string;
   /** Draw probability as a fraction (0..1), when the model provides it. */
   drawProbability?: number;
+  /**
+   * De-vigged probability in percent. When supplied, the longshot floor is
+   * enforced; a caller without a fair estimate keeps the metadata-only answer.
+   */
+  fairProbability?: number;
 }
 
 const ALLOWED: MarketTicketPolicy = { allowInTicket: true, reason: '' };
@@ -215,7 +238,9 @@ function longshotGoalPolicy(key: string): MarketTicketPolicy | null {
   const goal = /^GOALS-([OU])(\d+(?:\.\d+)?)$/.exec(key);
   if (!goal) return null;
   const line = Number(goal[2]);
-  if (line > 4.5 || (goal[1] === 'U' && line <= 0.5)) {
+  // Under 1.5 and below joins the tail bar: Under 1 settled at 7.8% hit
+  // (-44.2% ROI) and Under 1.5 at 22.6% (-12.0%) across the archive.
+  if (line > 4.5 || (goal[1] === 'U' && line <= 1.5)) {
     return {
       allowInTicket: false,
       reason: `${goal[1] === 'O' ? 'Over' : 'Under'} ${goal[2]} is excluded from picks and tickets: longshot goal lines dominated the loss review; analytics only.`,
@@ -243,6 +268,22 @@ function policyForKey(key: string): MarketTicketPolicy {
 }
 
 /**
+ * The fair-probability floor, applied only when the caller knows the de-vigged
+ * price. Without that context the policy keeps its metadata-only answer.
+ */
+function lowProbabilityPolicy(
+  selection: SelectionIdentity
+): MarketTicketPolicy | null {
+  const fair = selection.fairProbability;
+  if (typeof fair !== 'number' || !Number.isFinite(fair)) return null;
+  if (fair >= MIN_PICK_FAIR_PROBABILITY) return null;
+  return {
+    allowInTicket: false,
+    reason: `Below ${MIN_PICK_FAIR_PROBABILITY}% fair chance is a known longshot loser: analytics only.`,
+  };
+}
+
+/**
  * Selection policy for any surface that presents a pick — tickets, covers,
  * and the research note alike. The longshot rule and the half-time analytics
  * bar apply everywhere; the older Over 1.5 / Under 3.5 bars came from the
@@ -254,8 +295,35 @@ export function isPickSurfaceAllowed(
   fixture?: TicketFixtureContext
 ): boolean {
   const key = resolveMarketSelection(selection, fixture).key;
-  return halfGoalPolicy(key) === null && longshotGoalPolicy(key) === null;
+  if (halfGoalPolicy(key) !== null || longshotGoalPolicy(key) !== null) {
+    return false;
+  }
+  const low = lowProbabilityPolicy(selection);
+  return low === null || low.allowInTicket;
 }
+
+/**
+ * Whether a selection may appear as the board's featured angle or cover.
+ *
+ * Stricter than the ticket gate: the featured cards are the product's actual
+ * pick, so they take only high-fair, short-price legs. Missing fair context
+ * (older archives) keeps the previous behaviour rather than erasing history.
+ */
+export function isFeaturedPickAllowed(
+  selection: SelectionIdentity,
+  fixture?: TicketFixtureContext
+): boolean {
+  if (!isPickSurfaceAllowed(selection, fixture)) return false;
+  const fair = selection.fairProbability;
+  if (typeof fair !== 'number' || !Number.isFinite(fair)) return true;
+  if (fair < MIN_FEATURED_FAIR_PROBABILITY) return false;
+  return !(
+    typeof selection.odds === 'number' &&
+    Number.isFinite(selection.odds) &&
+    selection.odds > MAX_FEATURED_ODDS
+  );
+}
+
 
 /** Canonical-key form used by AI/research picks that no longer hold a market. */
 export function isTicketSelectionKeyAllowed(
@@ -275,6 +343,8 @@ export function ticketPolicyFor(
   const key = resolveMarketSelection(selection, fixture).key;
   const base = policyForKey(key);
   if (!base.allowInTicket) return base;
+  const low = lowProbabilityPolicy(selection);
+  if (low) return low;
   return restrictedMarketPolicy(key, selection) ?? ALLOWED;
 }
 
@@ -297,6 +367,7 @@ export function isTicketMarketAllowed(
         label: market.label,
         marketType: market.marketType,
         odds: market.odds,
+        fairProbability: market.fairProbability,
         league: fixture?.competition,
         drawProbability: drawProbabilityFor(fixture),
       },
@@ -327,6 +398,7 @@ export function isTicketAllowedLeg(leg: AccaLeg): boolean {
     label: leg.marketLabel,
     marketType: leg.marketType,
     odds: leg.odds,
+    fairProbability: leg.fairProbability,
     league: leg.competition,
   });
 }
@@ -339,8 +411,8 @@ export function filterTicketLegs(legs: AccaLeg[]): AccaLeg[] {
 /** The canonical keys explicitly covered by policy tests and UI copy. */
 export function barredTicketSelectionKeys(): string[] {
   const dynamic = [
-    'GOALS-U0.5',
-    ...[5, 5.5, 6, 6.5].flatMap((line) => [
+    ...[0.5, 0.75, 1, 1.25, 1.5].map((line) => `GOALS-U${line}`),
+    ...[4.75, 5, 5.25, 5.5, 5.75, 6, 6.25, 6.5].flatMap((line) => [
       `GOALS-O${line}`,
       `GOALS-U${line}`,
     ]),

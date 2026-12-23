@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   angleConfidence,
+  buildFeaturedAngle,
   buildRecommendedAngle,
 } from './recommendedAngle.ts';
 import { makeFixture, makeMarket } from './testFactories.ts';
@@ -113,6 +114,62 @@ test('the cover is a safer outcome from a different market', () => {
   // (71.4%) is the cover the card can actually recommend.
   assert.equal(angle?.cover?.id, 'f-btts-y');
   assert.equal(angle?.coverProbability, 71.4);
+});
+
+test('the featured angle only shows high-fair, short-price picks', () => {
+  const high = {
+    ...makeMarket('f-1x2-h', 1.5, '1X2', 'Home Win'),
+    fairProbability: 72,
+  };
+  const low = {
+    ...makeMarket('f-1x2-a', 4.0, '1X2', 'Away Win'),
+    fairProbability: 24,
+  };
+
+  const featured = makeFixture({
+    id: 'f1',
+    markets: [high, low],
+    recommendedPickId: 'f-1x2-h',
+  });
+  assert.equal(buildFeaturedAngle(featured, 'balanced')?.market.id, 'f-1x2-h');
+
+  const onlyLongshot = makeFixture({
+    id: 'f2',
+    markets: [high, low],
+    recommendedPickId: 'f-1x2-a',
+  });
+  // The descriptive angle follows the recommendation...
+  assert.equal(buildRecommendedAngle(onlyLongshot, 'balanced')?.market.id, 'f-1x2-a');
+  // ...but the featured card refuses it instead of silently re-ranking.
+  assert.equal(buildFeaturedAngle(onlyLongshot, 'balanced'), null);
+});
+
+test('no featured angle when nothing clears the admission', () => {
+  const fixture = makeFixture({
+    id: 'f1',
+    markets: [
+      {
+        ...makeMarket('f-1x2-h', 2.0, '1X2', 'Home Win'),
+        fairProbability: 50,
+      },
+    ],
+    recommendedPickId: 'f-1x2-h',
+  });
+  assert.equal(buildFeaturedAngle(fixture, 'balanced'), null);
+});
+
+test('a high-fair pick above the featured odds cap is held back', () => {
+  const fixture = makeFixture({
+    id: 'f1',
+    markets: [
+      {
+        ...makeMarket('f-1x2-h', 1.8, '1X2', 'Home Win'),
+        fairProbability: 75,
+      },
+    ],
+    recommendedPickId: 'f-1x2-h',
+  });
+  assert.equal(buildFeaturedAngle(fixture, 'balanced'), null);
 });
 
 test('a safer side of the same market is not a cover', () => {

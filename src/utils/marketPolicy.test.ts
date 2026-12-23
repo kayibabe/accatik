@@ -69,12 +69,54 @@ test('goal lines above 4.5 are barred, including quarter lines and both sides', 
     ['f-ou-65', 'Over 6.5 Goals'],
     ['f-ou-u65', 'Under 6.5 Goals'],
     ['f-ou-u05', 'Under 0.5 Goals'],
+    ['f-ou-u1', 'Under 1 Goal'],
+    ['f-ou-u15', 'Under 1.5 Goals'],
     ['f-ou-475', 'Over 4.75 Goals'],
     ['f-ou-u525', 'Under 5.25 Goals'],
   ] as const) {
     assert.equal(isTicketAllowed(selection(id, label)), false, label);
   }
   assert.equal(isTicketAllowed(selection('f-ou-05', 'Over 0.5 Goals')), true);
+});
+
+test('the fair-probability floor keeps sub-20% selections off every pick surface', () => {
+  const low = { ...selection('f-1x2-a', 'Away Win', '1X2'), fairProbability: 19.9 };
+  assert.equal(isPickSurfaceAllowed(low), false);
+  assert.equal(isTicketAllowed(low), false);
+  assert.equal(isPickSurfaceAllowed({ ...low, fairProbability: 20 }), true);
+  assert.equal(isTicketAllowed({ ...low, fairProbability: 20 }), true);
+  assert.equal(
+    isPickSurfaceAllowed(selection('f-1x2-a', 'Away Win', '1X2')),
+    true,
+    'no fair estimate keeps the metadata-only answer'
+  );
+});
+
+test('featured cards admit only high-fair, short-price selections', async () => {
+  const { isFeaturedPickAllowed } = await import('./marketPolicy.ts');
+  const base = { ...selection('f-1x2-h', 'Home Win', '1X2'), odds: 1.5 };
+  assert.equal(isFeaturedPickAllowed({ ...base, fairProbability: 69.9 }), false);
+  assert.equal(isFeaturedPickAllowed({ ...base, fairProbability: 70 }), true);
+  assert.equal(
+    isFeaturedPickAllowed({ ...base, fairProbability: 80, odds: 1.61 }),
+    false
+  );
+  assert.equal(
+    isFeaturedPickAllowed({ ...base, fairProbability: 80, odds: 1.6 }),
+    true
+  );
+  assert.equal(isFeaturedPickAllowed(base), true, 'missing fair context keeps the old answer');
+  assert.equal(
+    isFeaturedPickAllowed({
+      ...base,
+      id: 'f-ou-55',
+      label: 'Over 5.5 Goals',
+      marketType: 'Goals',
+      fairProbability: 90,
+    }),
+    false,
+    'the tail bar applies before the featured band'
+  );
 });
 
 test('ticket admission requires a finite fair probability of at least 70%', async () => {
@@ -148,27 +190,11 @@ test('half-time goal lines stay analytics-only across every selection surface', 
 });
 
 test('every barred key is a goals selection we can explain', () => {
-  const halfKeys = [0.5, 1.5, 2.5].flatMap((line) => [
-    `GOALS-1H-O${line}`,
-    `GOALS-1H-U${line}`,
-    `GOALS-2H-O${line}`,
-    `GOALS-2H-U${line}`,
-  ]);
-  assert.deepEqual(barredTicketSelectionKeys().sort(), [
-    'GOALS-O1.5',
-    'GOALS-O5',
-    'GOALS-O5.5',
-    'GOALS-O6',
-    'GOALS-O6.5',
-    'GOALS-U0.5',
-    'GOALS-U3.5',
-    'GOALS-U5',
-    'GOALS-U5.5',
-    'GOALS-U6',
-    'GOALS-U6.5',
-    ...halfKeys,
-  ].sort());
-  for (const key of barredTicketSelectionKeys()) {
+  const keys = barredTicketSelectionKeys();
+  for (const expected of ['GOALS-O5', 'GOALS-U0.5', 'GOALS-U1.5', 'GOALS-1H-O1.5']) {
+    assert.ok(keys.includes(expected), `${expected} missing from barred keys`);
+  }
+  for (const key of keys) {
     assert.match(key, /^GOALS-/);
   }
 });

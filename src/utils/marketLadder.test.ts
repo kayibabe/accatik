@@ -163,8 +163,7 @@ test('the default ladder keeps main ±1, pins decisions, drops barred longshots'
   ];
   const pinned = { ...goalMarket(1.5, 'O', 1.3), id: 'f-ou-pinned' };
   const qualified = {
-    ...goalMarket(1.5, 'U', 3.2),
-    id: 'f-ou-qualified',
+    ...makeMarket('f-1x2-qualified', 2.1, '1X2', 'Away Win'),
     framework: framework(),
   };
   const fixture = makeFixture({ id: 'f', markets: ladder });
@@ -191,7 +190,7 @@ test('the default ladder keeps main ±1, pins decisions, drops barred longshots'
     'the selected market stays even outside the window'
   );
   assert.ok(
-    curated.primary.some((market) => market.id === 'f-ou-qualified'),
+    curated.primary.some((market) => market.id === 'f-1x2-qualified'),
     'a qualified decision is actionable'
   );
   assert.ok(

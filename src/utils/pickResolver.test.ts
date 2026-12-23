@@ -118,6 +118,31 @@ test('rebuilt high-yield prefers the qualified short-price band and rejects long
   );
 });
 
+test('the fair-probability floor keeps known longshot losers off the pick', () => {
+  const fixture = makeFixture({
+    id: 'floor',
+    markets: [
+      {
+        ...makeMarket('floor-away', 5.0, '1X2', 'Away Win'),
+        fairProbability: 18,
+      },
+      {
+        ...makeMarket('floor-home', 1.8, '1X2', 'Home Win'),
+        fairProbability: 52,
+      },
+    ],
+    recommendedPickId: 'floor-away',
+  });
+
+  for (const strategy of STRATEGIES) {
+    assert.notEqual(
+      resolvePick(fixture, strategy)?.id,
+      'floor-away',
+      `${strategy}: an 18% fair selection must not be the pick`
+    );
+  }
+});
+
 test('the shortest price is exposed as context, not as the pick', () => {
   const angle = buildRecommendedAngle(favouriteFixture(), 'balanced');
 

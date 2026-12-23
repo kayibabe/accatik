@@ -8,7 +8,7 @@ import type {
 import { resolveAnalystNoteMarket } from './analystNote.ts';
 import { resolveMarketSelection } from './marketSelection.ts';
 import { isPriced } from './pickResolver.ts';
-import { buildRecommendedAngle } from './recommendedAngle.ts';
+import { buildFeaturedAngle, buildRecommendedAngle } from './recommendedAngle.ts';
 
 /**
  * Durable record of the three featured cards.
@@ -49,7 +49,7 @@ export function buildFeaturedPickSnapshot(
   strategy: AccaStrategy,
   capturedAt: string
 ): FeaturedPickSnapshot {
-  const angle = buildRecommendedAngle(fixture, strategy);
+  const angle = buildFeaturedAngle(fixture, strategy);
   return {
     capturedAt,
     strategy,

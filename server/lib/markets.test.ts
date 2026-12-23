@@ -93,6 +93,54 @@ test('every published selection is archived, including the extra lines', () => {
   );
 });
 
+test('every selection takes the longest price across bookmakers', () => {
+  const feed: RawApiOddsItem = {
+    fixture: { id: 77 },
+    bookmakers: [
+      {
+        id: 8,
+        name: 'Bet365',
+        bets: [
+          {
+            id: 1,
+            name: 'Match Winner',
+            values: [
+              { value: 'Home', odd: '2.00' },
+              { value: 'Draw', odd: '3.20' },
+              { value: 'Away', odd: '3.40' },
+            ],
+          },
+        ],
+      },
+      {
+        id: 2,
+        name: 'Marathonbet',
+        bets: [
+          {
+            id: 1,
+            name: 'Match Winner',
+            values: [
+              { value: 'Home', odd: '2.15' },
+              { value: 'Draw', odd: '3.10' },
+              { value: 'Away', odd: '3.60' },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
+  const result = buildMarketsFromOdds('77', 'Alpha', 'Beta', feed);
+  const byId = (id: string) => result.allMarkets.find((market) => market.id === id);
+
+  assert.equal(byId('77-1x2-h')?.odds, 2.15);
+  assert.equal(byId('77-1x2-h')?.bookmaker, 'Marathonbet');
+  assert.equal(byId('77-1x2-d')?.odds, 3.2);
+  assert.equal(byId('77-1x2-d')?.bookmaker, 'Bet365');
+  assert.equal(byId('77-1x2-a')?.odds, 3.6);
+  assert.equal(byId('77-1x2-a')?.bookmaker, 'Marathonbet');
+});
+
 test('the goal ladder merges lines across bookmakers instead of stopping at one book', () => {
   const feed: RawApiOddsItem = {
     fixture: { id: 77 },
@@ -250,10 +298,10 @@ test('first and second half ladders merge across books and keep period attributi
 
   assert.equal(
     byId('77-ou-1h-15')?.bookmaker,
-    'Bet365',
-    'the preferred book keeps the side it quotes'
+    'Marathonbet',
+    'the longest price wins across books'
   );
-  assert.equal(byId('77-ou-1h-15')?.odds, 2.4);
+  assert.equal(byId('77-ou-1h-15')?.odds, 2.5);
   assert.equal(byId('77-ou-1h-25')?.bookmaker, 'Marathonbet');
   assert.equal(byId('77-ou-1h-25')?.odds, 4.2);
   assert.equal(byId('77-ou-u1h-25')?.odds, 1.22);

@@ -278,7 +278,7 @@ test('the ladder defaults to the main line and expands to every line', async () 
   const text = container.textContent ?? '';
   assert.match(text, /main/);
   assert.match(text, /3\.5/);
-  assert.match(text, /Under 1\.5 Goals/, 'standard half lines always show');
+  assert.match(text, /Under 2\.5 Goals/, 'standard half lines always show');
   assert.doesNotMatch(text, /Over 2\.25 Goals/);
   assert.doesNotMatch(text, /Over 5\.5 Goals/);
 
