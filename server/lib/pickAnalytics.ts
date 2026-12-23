@@ -221,6 +221,12 @@ function recordFeaturedPick(
     won: isWinningSettlement(status),
     stake: metrics.stake,
     returned: metrics.returns,
+    status,
+    fixtureId: fixture.id,
+    homeTeam: fixture.homeTeam,
+    awayTeam: fixture.awayTeam,
+    competition: fixture.competition,
+    marketLabel: resolved.label,
   });
   samples.set(key, list);
 }

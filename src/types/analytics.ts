@@ -105,6 +105,15 @@ export interface FeaturedPickSample {
   stake?: number;
   /** Cash returned on that stake. Absent means `won ? odds : 0`. */
   returned?: number;
+  /** Exact settlement, so a half win or push is not flattened to won/lost. */
+  status?: SettlementStatus;
+  /** Fixture context, attached by the inception scan for the results digest. */
+  fixtureId?: string;
+  homeTeam?: string;
+  awayTeam?: string;
+  competition?: string;
+  /** Selection label as published, for example `Over 2.5 Goals`. */
+  marketLabel?: string;
 }
 
 /** Match Slate angle performance after a probability floor and selection pool. */

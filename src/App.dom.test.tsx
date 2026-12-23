@@ -4,6 +4,7 @@ import { installDomTestEnv } from './utils/domTestEnv.ts';
 import { SAVED_TICKET_KEY_PREFIX, SAVED_TICKETS_LEGACY_KEY } from './utils/ticketArchive.ts';
 import { makeFixture, makeLeg, makeMarket, makeTicket } from './utils/testFactories.ts';
 import type { DailySlateResponse, Fixture, SavedTicket } from './types/fixtures.ts';
+import type { PickAnalyticsResponse } from './types/analytics.ts';
 import type { LedgerSummary, LedgerTicket } from './types/ledger.ts';
 
 installDomTestEnv();
@@ -131,6 +132,26 @@ let requests: { path: string; date?: string; marketTier?: string }[] = [];
 let mounted: { container: HTMLElement; root: Root } | null = null;
 /** Ledger payload served by the mocked summary endpoint for the next render. */
 let ledgerSummary: LedgerSummary = EMPTY_LEDGER_SUMMARY;
+
+/** The settled featured-pick archive the dashboard reads before the ledger. */
+const EMPTY_PICK_ANALYTICS: PickAnalyticsResponse = {
+  strategy: 'balanced',
+  generatedAt: '2026-12-23T00:00:00.000Z',
+  firstDateIso: null,
+  lastDateIso: null,
+  sampleDates: 0,
+  sampleFixtures: 0,
+  marketPicks: 0,
+  stakePerPick: 1,
+  priceQuality: { prematch: 0, live: 0, unknown: 0 },
+  featured: [],
+  featuredBySelection: [],
+  marketsByType: [],
+  marketsBySelection: [],
+  daily: [],
+  featuredSelectionSamples: [],
+};
+let pickAnalytics: PickAnalyticsResponse = EMPTY_PICK_ANALYTICS;
 
 function jsonResponse(data: unknown): Response {
   return {
@@ -555,6 +576,7 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/');
   requests = [];
   ledgerSummary = EMPTY_LEDGER_SUMMARY;
+  pickAnalytics = EMPTY_PICK_ANALYTICS;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     let date: string | undefined;
@@ -587,6 +609,9 @@ beforeEach(() => {
         records: [],
         generatedAt: '2026-12-11T00:00:00.000Z',
       });
+    }
+    if (path.includes('/api/analytics/picks')) {
+      return jsonResponse(pickAnalytics);
     }
     if (path.includes('/api/ledger/summary')) {
       return jsonResponse(ledgerSummary);
@@ -1383,7 +1408,69 @@ test('recently settled groups one selection recorded by several strategies', asy
     'the repeated selection is printed once'
   );
   assert.match(text, /×2/);
-  assert.match(text, /-2\.00u/);
+  assert.match(text, /-1\.00u/);
   assert.match(text, /Home Win/);
   assert.match(text, /\+1\.00u/);
+});
+
+test('recently settled shows featured picks, including wins, once per selection', async () => {
+  pickAnalytics = {
+    ...EMPTY_PICK_ANALYTICS,
+    firstDateIso: '2026-12-22',
+    lastDateIso: '2026-12-23',
+    sampleDates: 2,
+    sampleFixtures: 2,
+    marketPicks: 3,
+    featuredSelectionSamples: [
+      {
+        key: 'angle:GOALS-O2.5',
+        dateIso: '2026-12-23',
+        odds: 1.7,
+        won: true,
+        status: 'Win',
+        fixtureId: 'featured-win',
+        homeTeam: 'Alpha',
+        awayTeam: 'Beta',
+        competition: 'League',
+        marketLabel: 'Over 2.5 Goals',
+      },
+      {
+        key: 'cover:GOALS-O2.5',
+        dateIso: '2026-12-23',
+        odds: 1.7,
+        won: true,
+        status: 'Win',
+        fixtureId: 'featured-win',
+        homeTeam: 'Alpha',
+        awayTeam: 'Beta',
+        competition: 'League',
+        marketLabel: 'Over 2.5 Goals',
+      },
+      {
+        key: 'angle:1X2-H',
+        dateIso: '2026-12-22',
+        odds: 2,
+        won: false,
+        status: 'Lost',
+        fixtureId: 'featured-loss',
+        homeTeam: 'Gamma',
+        awayTeam: 'Delta',
+        competition: 'League',
+        marketLabel: 'Gamma Win',
+      },
+    ],
+  };
+
+  const container = await renderApp();
+  await waitFor(
+    () => (container.textContent ?? '').includes('×2'),
+    'the featured repeat badge'
+  );
+
+  const text = container.textContent ?? '';
+  assert.match(text, /Alpha v Beta/);
+  assert.match(text, /Over 2\.5 Goals/);
+  assert.match(text, /\+0\.70u/);
+  assert.match(text, /Gamma v Delta/);
+  assert.match(text, /-1\.00u/);
 });

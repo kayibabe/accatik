@@ -6,7 +6,7 @@ import {
   Clock3,
   Target,
 } from 'lucide-react';
-import type { DailySlateResponse, Fixture } from '../../types/fixtures.ts';
+import type { DailySlateResponse, Fixture, SettlementStatus } from '../../types/fixtures.ts';
 import type { PickAnalyticsResponse } from '../../types/analytics.ts';
 import type { LedgerSummary, LedgerTicket } from '../../types/ledger.ts';
 import type {
@@ -116,12 +116,6 @@ function ticketNetUnits(ticket: LedgerTicket): number | null {
   return null;
 }
 
-function ticketFixtureLabel(ticket: LedgerTicket): string {
-  const first = ticket.legs[0];
-  if (!first) return ticket.label;
-  return `${first.homeTeam} v ${first.awayTeam}`;
-}
-
 function ticketPickLabel(ticket: LedgerTicket): string {
   if (ticket.legs.length === 0) return ticket.label;
   const selections = ticket.legs.map((leg) => leg.marketLabel);
@@ -132,23 +126,111 @@ function ticketPickLabel(ticket: LedgerTicket): string {
 }
 
 /**
- * Display identity for a settled pick. The shadow ledger records the same
- * selection once per strategy variant, so the digest groups identical legs at
- * the same date, status and price instead of printing the same row five times.
+ * One row of the settled-picks digest. Repeat tracking of the same selection
+ * collapses into one row: the net is a single pick's result and `picks` says
+ * how many records backed it.
  */
-function settledPickIdentity(ticket: LedgerTicket): string {
-  const legs = ticket.legs
-    .map((leg) => `${leg.fixtureId}:${leg.marketId}`)
-    .sort()
-    .join('|');
-  return `${ticket.dateIso}|${ticket.status}|${ticket.totalOdds.toFixed(2)}|${legs}`;
-}
-
 interface SettledPickGroup {
   key: string;
-  ticket: LedgerTicket;
-  tickets: number;
+  sortKey: string;
+  dateIso: string;
+  fixtureId: string | null;
+  homeTeam: string;
+  awayTeam: string;
+  competition: string;
+  kickoffTime: string;
+  pickLabel: string;
+  odds: number;
+  status: SettlementStatus;
+  picks: number;
   net: number;
+}
+
+/**
+ * The app's featured picks, settled. These are the picks the product actually
+ * published, so the digest reads like the tracked record above it instead of a
+ * wall of shadow-ledger research arms.
+ */
+function featuredSettledGroups(
+  analytics: PickAnalyticsResponse | null
+): SettledPickGroup[] {
+  const groups = new Map<string, SettledPickGroup>();
+  for (const sample of analytics?.featuredSelectionSamples ?? []) {
+    const stake = sample.stake ?? 1;
+    const returned =
+      sample.returned ?? (sample.won ? sample.odds * stake : 0);
+    const status = sample.status ?? (sample.won ? 'Win' : 'Lost');
+    const pickLabel = sample.marketLabel ?? sample.key;
+    const fixtureId = sample.fixtureId ?? null;
+    const key = [
+      sample.dateIso,
+      fixtureId ?? pickLabel,
+      pickLabel,
+      sample.odds.toFixed(2),
+      status,
+    ].join('|');
+    const existing = groups.get(key);
+    if (existing) {
+      existing.picks += 1;
+      continue;
+    }
+    groups.set(key, {
+      key,
+      sortKey: sample.dateIso,
+      dateIso: sample.dateIso,
+      fixtureId,
+      homeTeam: sample.homeTeam ?? '',
+      awayTeam: sample.awayTeam ?? '',
+      competition: sample.competition ?? '',
+      kickoffTime: '',
+      pickLabel,
+      odds: sample.odds,
+      status,
+      picks: 1,
+      net: returned - stake,
+    });
+  }
+  return [...groups.values()];
+}
+
+/**
+ * Shadow-ledger fallback for when the featured archive is unavailable. The
+ * ledger records the same selection once per strategy variant, so identical
+ * legs at the same date, status and price are grouped too.
+ */
+function ledgerSettledGroups(ledger: LedgerSummary | null): SettledPickGroup[] {
+  const groups = new Map<string, SettledPickGroup>();
+  for (const ticket of ledger?.recent ?? []) {
+    const net = ticketNetUnits(ticket);
+    if (net === null) continue;
+    const legs = ticket.legs
+      .map((leg) => `${leg.fixtureId}:${leg.marketId}`)
+      .sort()
+      .join('|');
+    const key = `${ticket.dateIso}|${ticket.status}|${ticket.totalOdds.toFixed(2)}|${legs}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.picks += 1;
+      continue;
+    }
+    const first = ticket.legs[0];
+    groups.set(key, {
+      key,
+      sortKey: ticket.settledAt ?? ticket.createdAt,
+      dateIso: ticket.dateIso,
+      fixtureId: first?.fixtureId ?? null,
+      homeTeam: first?.homeTeam ?? '',
+      awayTeam: first?.awayTeam ?? '',
+      competition: first?.competition ?? '',
+      kickoffTime: first?.kickoffTime ?? '',
+      pickLabel: ticketPickLabel(ticket),
+      odds: ticket.totalOdds,
+      status: ticket.status,
+      picks: 1,
+      net,
+    });
+  }
+  return [...groups.values()];
 }
 
 const DASHBOARD_PICK_ACCESSORS: SortAccessors<ScoredPickRow> = {
@@ -255,27 +337,14 @@ export function MatchdayDashboard({
     : null;
 
   const recentSettled = useMemo(() => {
-    const groups = new Map<string, SettledPickGroup>();
-    for (const ticket of ledger?.recent ?? []) {
-      const net = ticketNetUnits(ticket);
-      if (net === null) continue;
-      const key = settledPickIdentity(ticket);
-      const group = groups.get(key);
-      if (group) {
-        group.tickets += 1;
-        group.net += net;
-      } else {
-        groups.set(key, { key, ticket, tickets: 1, net });
-      }
-    }
-    return [...groups.values()]
-      .sort((a, b) =>
-        (b.ticket.settledAt ?? b.ticket.createdAt).localeCompare(
-          a.ticket.settledAt ?? a.ticket.createdAt
-        )
-      )
+    const featured = featuredSettledGroups(analytics);
+    // Featured picks are the product's own record; the shadow ledger only
+    // fills in when the featured archive has nothing to show.
+    const groups = featured.length > 0 ? featured : ledgerSettledGroups(ledger);
+    return [...groups]
+      .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
       .slice(0, 6);
-  }, [ledger]);
+  }, [analytics, ledger]);
 
   const ledgerRange =
     ledger && ledger.availableDates.length > 0
@@ -284,21 +353,20 @@ export function MatchdayDashboard({
         )} – ${shortIsoDate(ledger.availableDates[0])}`
       : null;
 
-  /** A settled ledger row opens its first leg's match detail. */
-  const openLedgerFixture = (ticket: LedgerTicket) => {
-    const leg = ticket.legs[0];
-    if (!leg) return;
-    const fixture = slate.fixtures.find((entry) => entry.id === leg.fixtureId);
+  /** A settled row opens its match detail when the fixture is known. */
+  const openSettledFixture = (group: SettledPickGroup) => {
+    if (!group.fixtureId) return;
+    const fixture = slate.fixtures.find((entry) => entry.id === group.fixtureId);
     onOpenFixture(
       fixture ?? {
-        id: leg.fixtureId,
-        homeTeam: leg.homeTeam,
-        awayTeam: leg.awayTeam,
-        competition: leg.competition,
+        id: group.fixtureId,
+        homeTeam: group.homeTeam,
+        awayTeam: group.awayTeam,
+        competition: group.competition,
         country: '',
-        matchDate: leg.matchDate ?? '',
-        matchDateIso: ticket.dateIso,
-        kickoffTime: leg.kickoffTime,
+        matchDate: '',
+        matchDateIso: group.dateIso,
+        kickoffTime: group.kickoffTime,
         status: 'Scheduled',
         venue: '',
         formHome: '',
@@ -733,7 +801,10 @@ export function MatchdayDashboard({
               {recentSettled.length > 0 ? (
                 <ul className="divide-y divide-slate-100">
                   {recentSettled.map((group) => {
-                    const { ticket, tickets, net } = group;
+                    const fixtureLabel =
+                      group.homeTeam && group.awayTeam
+                        ? `${group.homeTeam} v ${group.awayTeam}`
+                        : 'Featured pick';
                     return (
                       <li
                         key={group.key}
@@ -741,47 +812,53 @@ export function MatchdayDashboard({
                       >
                         <div className="min-w-0 flex-1">
                           <p className="text-xs font-semibold text-slate-700">
-                            {shortIsoDate(ticket.dateIso)} ·{' '}
-                            <button
-                              type="button"
-                              onClick={() => openLedgerFixture(ticket)}
-                              title="Open match detail"
-                              className="font-normal text-slate-600 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-                            >
-                              {ticketFixtureLabel(ticket)}
-                            </button>
+                            {shortIsoDate(group.dateIso)} ·{' '}
+                            {group.fixtureId ? (
+                              <button
+                                type="button"
+                                onClick={() => openSettledFixture(group)}
+                                title="Open match detail"
+                                className="font-normal text-slate-600 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                              >
+                                {fixtureLabel}
+                              </button>
+                            ) : (
+                              <span className="font-normal text-slate-600">
+                                {fixtureLabel}
+                              </span>
+                            )}
                           </p>
                           <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
-                            {ticketPickLabel(ticket)}
+                            {group.pickLabel}
                           </p>
                           <p className="mt-0.5 text-xs text-slate-500">
                             <span className="font-medium text-slate-600">
                               Odds
                             </span>{' '}
                             <span className="font-mono tabular-nums text-slate-600">
-                              {formatOddsValue(ticket.totalOdds, format)}
+                              {formatOddsValue(group.odds, format)}
                             </span>
-                            {tickets > 1 && (
+                            {group.picks > 1 && (
                               <span
                                 className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-500"
-                                title={`${tickets} shadow tickets tracked this same selection at a flat 1u stake`}
+                                title={`${group.picks} tracked records backed this same selection`}
                               >
-                                ×{tickets}
+                                ×{group.picks}
                               </span>
                             )}
                           </p>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
-                          <SettlementLabel status={ticket.status} past />
+                          <SettlementLabel status={group.status} past />
                           <span
-                            className={`font-mono text-xs font-semibold tabular-nums ${pnlTone(net)}`}
+                            className={`font-mono text-xs font-semibold tabular-nums ${pnlTone(group.net)}`}
                             title={
-                              tickets > 1
-                                ? `Combined result of ${tickets} flat 1u shadow tickets on the same selection`
+                              group.picks > 1
+                                ? `One flat 1u result, repeated across ${group.picks} tracked records`
                                 : undefined
                             }
                           >
-                            {fmtUnits(net)}
+                            {fmtUnits(group.net)}
                           </span>
                         </div>
                       </li>
@@ -790,11 +867,11 @@ export function MatchdayDashboard({
                 </ul>
               ) : (
                 <p className="px-3.5 py-4 text-sm text-slate-500">
-                  {ledgerLoading
-                    ? 'Reading settled tickets…'
-                    : ledger
-                      ? 'No settled tickets yet.'
-                      : 'Settled tickets are unavailable right now.'}
+                  {analyticsLoading || ledgerLoading
+                    ? 'Reading settled picks…'
+                    : analytics || ledger
+                      ? 'No settled picks yet.'
+                      : 'Settled picks are unavailable right now.'}
                 </p>
               )}
             </div>

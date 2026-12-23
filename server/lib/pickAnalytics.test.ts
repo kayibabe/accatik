@@ -141,6 +141,19 @@ test('pick analytics prices featured picks and individual markets at one flat un
       ['2026-01-02', -0.5, -0.5, 1.5, 1],
     ]
   );
+
+  // Each sample carries the fixture context the dashboard digest renders, so
+  // a settled pick can be shown with its match and exact result.
+  const samples = result.featuredSelectionSamples ?? [];
+  const wonSample = samples.find((row) => row.fixtureId === 'm1');
+  assert.ok(wonSample);
+  assert.equal(wonSample.homeTeam, 'Alpha');
+  assert.equal(wonSample.awayTeam, 'Beta');
+  assert.equal(wonSample.marketLabel, 'Home Win');
+  assert.equal(wonSample.status, 'Win');
+  const lostSample = samples.find((row) => row.fixtureId === 'm2');
+  assert.ok(lostSample);
+  assert.equal(lostSample.status, 'Lost');
 });
 
 test('selections use canonical keys and read the full priced ladder', async (t) => {
