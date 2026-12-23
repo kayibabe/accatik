@@ -338,6 +338,14 @@ export interface TicketEconomicsSummary {
    * guard had to fall back to the quoted prices, which understates the loss.
    */
   basis: 'fair' | 'implied';
+  /** Fair combined price for the model/fair joint probability. */
+  fairOdds?: number;
+  /** Joint model probability as a percentage, when model probabilities exist. */
+  modelChance?: number;
+  /** Expected value of the ticket as a fraction (e.g. 0.06 = +6%). */
+  expectedValue?: number;
+  /** Fractional-Kelly suggested stake as a fraction of bankroll. */
+  kellyStakePct?: number;
 }
 
 export interface TicketGuardSummary {
@@ -356,6 +364,21 @@ export interface TicketGuardSummary {
   marketLabel?: string;
   /** Average bookmaker margin paid per leg, percent. */
   averageMargin?: number;
+  /** Joint model probability as a percentage, when model probabilities exist. */
+  jointProbability?: number;
+  /** Fair combined odds implied by the joint model probability. */
+  fairOdds?: number | null;
+  /** Ticket expected value as a fraction. */
+  ticketEv?: number;
+  /** Quarter-Kelly stake suggestion as a percentage of bankroll, after caps. */
+  stakePct?: number;
+  /** True when joint probability is below the normal-stake minimum. */
+  lottery?: boolean;
+  /** Every leg clears the hard p × odds − 1 EV gate. */
+  legEvGatePassed?: boolean;
+  /** One leg per match, max two per league and family concentration. */
+  exposureOk?: boolean;
+  exposureViolations?: string[];
 }
 
 /** Honest economics of a market-priced tier ticket carried on the slate. */

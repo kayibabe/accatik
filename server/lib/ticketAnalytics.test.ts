@@ -24,14 +24,29 @@ async function useArchiveDir(t: { after: (fn: () => Promise<void>) => void }) {
   return dir;
 }
 
-function winningFixture(id: string, dateIso: string): Fixture {
+const WINNING_MARKETS = [
+  { suffix: '1x2-h', type: '1X2' as const, label: 'Home Win' },
+  { suffix: 'u25', type: 'Goals' as const, label: 'Under 2.5 Goals' },
+  { suffix: 'dc-1x', type: 'Double Chance' as const, label: '1X (Home or Draw)' },
+  { suffix: 'dnb-h', type: 'Draw No Bet' as const, label: '1 (DNB)' },
+] as const;
+
+function winningFixture(id: string, dateIso: string, index: number): Fixture {
+  const market = WINNING_MARKETS[index % WINNING_MARKETS.length]!;
+  const marketId = `${id}-${market.suffix}`;
   return makeFixture({
     id,
     matchDateIso: dateIso,
-    recommendedPickId: `${id}-1x2-h`,
+    competition: `League ${Math.floor(index / 2)}`,
+    recommendedPickId: marketId,
     priceQuality: 'prematch',
     score: { home: 2, away: 0 },
-    markets: [{ ...makeMarket(`${id}-1x2-h`, 2, '1X2', 'Home Win'), fairProbability: 75 }],
+    markets: [
+      {
+        ...makeMarket(marketId, 2, market.type, market.label),
+        fairProbability: 75,
+      },
+    ],
   });
 }
 
@@ -95,10 +110,10 @@ test('ticket replay rebuilds each slip control from clean pre-match archives', a
 
   for (const dateIso of ['2026-01-01', '2026-01-02']) {
     const fixtures = [
-      winningFixture(`${dateIso}-a`, dateIso),
-      winningFixture(`${dateIso}-b`, dateIso),
-      winningFixture(`${dateIso}-c`, dateIso),
-      winningFixture(`${dateIso}-d`, dateIso),
+      winningFixture(`${dateIso}-a`, dateIso, 0),
+      winningFixture(`${dateIso}-b`, dateIso, 1),
+      winningFixture(`${dateIso}-c`, dateIso, 2),
+      winningFixture(`${dateIso}-d`, dateIso, 3),
       makeFixture({
         id: `${dateIso}-live`,
         matchDateIso: dateIso,
@@ -129,7 +144,7 @@ test('ticket replay rebuilds each slip control from clean pre-match archives', a
   assert.equal(result.shapes.length, 3);
   assert.equal(result.strategies.length, 4);
   assert.equal(result.odds.length, 3);
-  assert.equal(result.legs.length, 2);
+  assert.equal(result.legs.length, 4);
   assert.ok(result.current);
 
   const balanced = result.shapes.find((row) => row.id === 'shape:balanced');
@@ -159,13 +174,14 @@ test('ticket replay rebuilds each slip control from clean pre-match archives', a
     ['2026-01-01', '2026-01-02']
   );
 
-  // A 10.00+ target needs all four 2.00 legs here: the target decides the leg
-  // count, and the builder is no longer stopped at three.
+  // A 10.00+ target is a high-odds request: it stops at three legs rather
+  // than padding the ticket to chase the headline price. Four 2.00 legs would
+  // pay 16.00 but are no longer built; three pay 8.00 and the target is short.
   const longshot = result.odds.find((row) => row.id === 'odds:10');
   assert.ok(longshot);
-  assert.equal(longshot.summary.targetHitRate, 100);
-  assert.equal(longshot.summary.avgLegs, 4);
-  assert.ok(longshot.daily.every((day) => day.legs === 4));
+  assert.equal(longshot.summary.targetHitRate, 0);
+  assert.equal(longshot.summary.avgLegs, 3);
+  assert.ok(longshot.daily.every((day) => day.legs === 3));
 });
 
 test('ticket controls reject invalid values but keep legacy targets', () => {
@@ -179,7 +195,7 @@ test('ticket controls reject invalid values but keep legacy targets', () => {
   );
   assert.deepEqual(
     normalizeTicketControls({ strategy: 'unknown', minOdds: 999, maxLegs: 8 }),
-    { strategy: 'balanced', minOdds: 3.5, maxLegs: 3 }
+    { strategy: 'balanced', minOdds: 3.5, maxLegs: 5 }
   );
   // A target saved by an older build is still the user's real current shape.
   assert.deepEqual(

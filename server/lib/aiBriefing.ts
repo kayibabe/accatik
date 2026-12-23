@@ -26,10 +26,22 @@ import type {
 } from '../../src/types/ai.ts';
 import { resolveMarketSelection } from '../../src/utils/marketSelection.ts';
 import {
+  isAutoTicketSelectionKeyAllowed,
   isTicketAllowed,
   isTicketSelectionKeyAllowed,
   MIN_TICKET_FAIR_PROBABILITY,
 } from '../../src/utils/marketPolicy.ts';
+import {
+  HIGH_ODDS_REQUEST_MAX_LEGS,
+  HIGH_ODDS_REQUEST_THRESHOLD,
+  MIN_TICKET_EV,
+  MIN_TICKET_JOINT_PROBABILITY,
+  checkTicketExposure,
+  fairOddsFor,
+  jointProbability,
+  passesLegEvGate,
+  suggestTicketStake,
+} from '../../src/utils/ticketPolicy.ts';
 
 /**
  * Free, deterministic football analytics ensemble.
@@ -642,27 +654,45 @@ export interface AccumulatorInput {
   riskMode: AiRiskMode;
   /** Same 0..100 bar the desk uses to shortlist picks; 0 keeps every pick. */
   minScore?: number;
+  /**
+   * Offline research override for the de-vigged probability floor. The product
+   * keeps the default 70% floor; a backtest may pass 0 to measure the stated
+   * EV/leg/market rules on a wider historical sample.
+   */
+  minFairProbability?: number;
 }
 
 interface CandidateSet {
   legs: AiPick[];
   totalOdds: number;
+  /** Product of stressed decision probabilities. */
   probability: number;
+  /** Product of model probabilities. */
+  jointProbability: number;
   ev: number;
+  ticketEv: number;
   avgScore: number;
   avgConfidence: number;
   sharedCompetitions: number;
+  exposureOk: boolean;
 }
 
-/** Hard ceiling for AI desk accumulators, matching the framework's three-leg cap. */
+/** Hard ceiling for AI desk accumulators under the 2–5 leg ticket policy. */
 export const MAX_AI_ACCUMULATOR_LEGS = AI_MAX_ACCUMULATOR_LEGS;
 
-/** Enumerate small leg sets, then pick the best risk-adjusted combination. */
+/** Enumerate leg sets that pass the hard EV, probability and exposure gates. */
 export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorResponse {
   const { dateIso, picks, riskMode } = input;
   const maxLegs = clamp(Math.floor(input.maxLegs), 2, MAX_AI_ACCUMULATOR_LEGS);
   const targetOdds = clamp(input.targetOdds, 1.5, 100);
   const minScore = clamp(input.minScore ?? 0, 0, 100);
+  // A high-odds request is a short-ticket lottery request: stop adding legs
+  // instead of padding toward a headline price the eligible pool cannot reach
+  // without destroying joint probability.
+  const effectiveMaxLegs =
+    Number.isFinite(targetOdds) && targetOdds >= HIGH_ODDS_REQUEST_THRESHOLD
+      ? Math.min(maxLegs, HIGH_ODDS_REQUEST_MAX_LEGS)
+      : maxLegs;
 
   const minBand: AiConfidenceBand[] =
     riskMode === 'conservative'
@@ -670,44 +700,51 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
       : riskMode === 'balanced'
         ? ['High', 'Solid', 'Moderate']
         : ['High', 'Solid', 'Moderate', 'Speculative'];
-  // A small model edge does not justify a near-lottery ticket. Even the wide
-  // mode keeps a floor on the combined hit chance before odds are considered.
-  // That floor is deliberately on the *combined* chance: a five-leg ticket needs
-  // stronger per-leg confidence than a two-leg one, so raising the leg ceiling
-  // never quietly turns a conservative desk into a lottery ticket generator.
   const minHitProbability =
     riskMode === 'conservative' ? 0.12 : riskMode === 'balanced' ? 0.06 : 0.03;
-  // The score bar excludes picks from the ticket exactly as it does from the
-  // ranked list on screen; without this the ticket could include picks the
-  // user had filtered out.
-  // The builder draws from the same shortlist the desk shows: framework
-  // value-rejections are allowed because the ensemble already re-evaluated
-  // them (with a confidence haircut and a visible risk flag), and EV is a
-  // disclosed diagnostic rather than a hidden gate. Hard data/price failures
-  // never reach this list.
+  const minFairProbability = clamp(
+    input.minFairProbability ?? MIN_TICKET_FAIR_PROBABILITY,
+    0,
+    100
+  );
+
+  const policyReason = (pick: AiPick): string | null => {
+    if (pick.pFair * 100 < minFairProbability) {
+      return `Fair probability ${(pick.pFair * 100).toFixed(1)}% is below the ${minFairProbability}% floor`;
+    }
+    if (
+      !isAutoTicketSelectionKeyAllowed(pick.selectionKey, {
+        odds: pick.odds,
+        league: pick.competition,
+      })
+    ) {
+      return pick.selectionKey === 'DC-12' || pick.selectionKey === 'GOALS-O0.5'
+        ? 'Selection is excluded from automatic tickets by market policy'
+        : 'Selection is analytics-only or awaiting positive-CLV calibration';
+    }
+    if (!passesLegEvGate(pick.odds, pick.pModel)) {
+      return `Leg EV ${((pick.pModel * pick.odds - 1) * 100).toFixed(1)}% fails the hard p × odds − 1 gate`;
+    }
+    return null;
+  };
+
   const pool = picks
     .filter(
       (pick) =>
         pick.aiScore >= minScore &&
         minBand.includes(pick.band) &&
-        pick.pFair * 100 >= MIN_TICKET_FAIR_PROBABILITY &&
-        isTicketSelectionKeyAllowed(pick.selectionKey)
+        policyReason(pick) === null
     )
     .slice(0, 22);
   const policyRejected = picks
-    .filter(
-      (pick) =>
-        pick.pFair * 100 < MIN_TICKET_FAIR_PROBABILITY ||
-        !isTicketSelectionKeyAllowed(pick.selectionKey)
-    )
+    .filter((pick) => pick.aiScore >= minScore && minBand.includes(pick.band))
+    .map((pick) => ({ pick, reason: policyReason(pick) }))
+    .filter((row): row is { pick: AiPick; reason: string } => row.reason !== null)
     .slice(0, 8)
-    .map((pick) => ({
-      fixtureId: pick.fixtureId,
-      marketId: pick.marketId,
-      reason:
-        pick.pFair * 100 < MIN_TICKET_FAIR_PROBABILITY
-          ? `Fair probability ${(pick.pFair * 100).toFixed(1)}% is below the ${MIN_TICKET_FAIR_PROBABILITY}% floor`
-          : 'Selection is analytics-only under the goal-line policy',
+    .map((row) => ({
+      fixtureId: row.pick.fixtureId,
+      marketId: row.pick.marketId,
+      reason: row.reason,
     }));
 
   const maxPerCompetition = riskMode === 'conservative' ? 1 : 2;
@@ -716,25 +753,38 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
   const evaluate = (legs: AiPick[]): void => {
     const totalOdds = legs.reduce((product, leg) => product * leg.odds, 1);
     const probability = legs.reduce((product, leg) => product * leg.pStress, 1);
+    const modelProbability = jointProbability(legs.map((leg) => leg.pModel));
     const ev = probability * totalOdds - 1;
     const counts = new Map<string, number>();
     for (const leg of legs) counts.set(leg.competition, (counts.get(leg.competition) ?? 0) + 1);
     const sharedCompetitions = [...counts.values()].filter((count) => count > 1).length;
+    const exposure = checkTicketExposure(
+      legs.map((leg) => ({
+        fixtureId: leg.fixtureId,
+        competition: leg.competition,
+        marketType: leg.marketType,
+        label: leg.label,
+        selectionKey: leg.selectionKey,
+      }))
+    );
     candidates.push({
       // Copy: the recursive builder reuses and pops `chosen` after each visit.
       legs: [...legs],
       totalOdds,
       probability,
+      jointProbability: modelProbability,
       ev,
+      ticketEv: modelProbability * totalOdds - 1,
       avgScore: legs.reduce((sum, leg) => sum + leg.aiScore, 0) / legs.length,
       avgConfidence: legs.reduce((sum, leg) => sum + leg.confidence, 0) / legs.length,
       sharedCompetitions,
+      exposureOk: exposure.ok,
     });
   };
 
   const visit = (start: number, chosen: AiPick[], competitionCounts: Map<string, number>): void => {
     if (chosen.length >= 2) evaluate(chosen);
-    if (chosen.length === maxLegs) return;
+    if (chosen.length === effectiveMaxLegs) return;
     for (let index = start; index < pool.length; index += 1) {
       const leg = pool[index];
       if (chosen.some((existing) => existing.fixtureId === leg.fixtureId)) continue;
@@ -751,12 +801,22 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
 
   const scoreSet = (set: CandidateSet): number =>
     set.probability * 2.2 +
+    set.jointProbability * 0.8 +
+    // Dampen the EV term so profitable extra legs do not pad a ticket past
+    // its target at the cost of a much lower joint chance.
+    Math.log1p(Math.max(-0.99, set.ticketEv)) * 0.15 +
     (set.avgScore / 100) * 0.3 +
     Math.log(set.totalOdds) * 0.05 -
     set.sharedCompetitions * 0.04 -
-    (set.legs.length === 2 && maxLegs > 2 ? 0.02 : 0);
+    (set.legs.length === 2 && effectiveMaxLegs > 2 ? 0.02 : 0);
 
-  const admissible = candidates.filter((set) => set.probability >= minHitProbability);
+  const admissible = candidates.filter(
+    (set) =>
+      set.exposureOk &&
+      set.probability >= minHitProbability &&
+      set.jointProbability >= MIN_TICKET_JOINT_PROBABILITY &&
+      set.ticketEv >= MIN_TICKET_EV
+  );
   const onTarget = admissible.filter((set) => set.totalOdds >= targetOdds);
   const ranked = [...(onTarget.length ? onTarget : admissible)].sort(
     (a, b) => scoreSet(b) - scoreSet(a)
@@ -788,33 +848,41 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
       legs: [],
       totalOdds: 0,
       hitProbability: 0,
+      jointProbability: 0,
+      fairOdds: null,
       breakEvenProbability: 0,
       evStress: 0,
+      ticketEv: 0,
       stakePct: 0,
+      lottery: false,
+      noValue: true,
       targetReached: false,
       reason:
-        `No qualifying selections cleared the ${minScore > 0 ? `model-score bar of ${minScore}, stressed-EV, ` : 'stressed-EV, '}` +
-        'confidence and combined hit-probability gate for this risk mode. ' +
-        'An empty ticket is the correct answer on a thin slate.',
+        `No value today. No qualifying selections cleared the ${
+          minScore > 0 ? `model-score bar of ${minScore}, ` : ''
+        }hard leg-EV, ${MIN_TICKET_JOINT_PROBABILITY * 100}% joint-probability, ` +
+        `${MIN_TICKET_EV * 100}% ticket-EV, confidence and hit-probability gate for this risk mode.`,
       risks: [],
-      rejected: [],
+      rejected,
       disclaimer: 'Research/shadow only. Accumulator probabilities assume independent outcomes.',
     };
   }
 
   const odds = Math.round(best.totalOdds * 100) / 100;
   const breakEvenProbability = 1 / odds;
-  const b = odds - 1;
-  const fullKelly = (best.probability * b - (1 - best.probability)) / b;
-  const stakePct = clamp(
-    fullKelly > 0 ? fullKelly * 0.25 * best.avgConfidence : 0,
-    0,
-    0.01
-  );
+  const stake = suggestTicketStake({
+    probability: best.jointProbability,
+    odds,
+  });
 
   const risks: string[] = [
     'Combined hit probability assumes independent outcomes; shared competitions are penalised but not eliminated.',
   ];
+  if (effectiveMaxLegs < maxLegs) {
+    risks.push(
+      `High-odds request capped at ${effectiveMaxLegs} legs: extra legs are not added just to chase ${targetOdds.toFixed(2)}+ odds.`
+    );
+  }
   if (best.sharedCompetitions > 0) {
     risks.push(`${best.sharedCompetitions} competition overlap increases correlation risk.`);
   }
@@ -822,6 +890,12 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
     risks.push(`Target of ${targetOdds.toFixed(2)} was not reachable without lowering selection quality.`);
   }
   if (best.ev <= 0) risks.push('Combined stressed EV is not positive.');
+  if (best.ticketEv < MIN_TICKET_EV) risks.push('Ticket model EV is below the target threshold.');
+  if (stake.capped) {
+    risks.push(
+      `Quarter-Kelly stake was capped at ${(stake.stakePct * 100).toFixed(2)}% of bankroll.`
+    );
+  }
   const frameworkRejected = best.legs.filter(
     (leg) => leg.frameworkStatus && leg.frameworkStatus !== 'QUALIFIED'
   ).length;
@@ -845,6 +919,11 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
     odds: leg.odds,
     pModel: leg.pModel,
     pStress: leg.pStress,
+    pFair: leg.pFair,
+    selectionKey: leg.selectionKey,
+    ev: leg.ev,
+    evStress: leg.evStress,
+    bookmaker: leg.bookmaker,
     aiScore: leg.aiScore,
     band: leg.band,
   }));
@@ -858,15 +937,20 @@ export function buildAiAccumulator(input: AccumulatorInput): AiAccumulatorRespon
     legs,
     totalOdds: odds,
     hitProbability: best.probability,
+    jointProbability: best.jointProbability,
+    fairOdds: fairOddsFor(best.jointProbability),
     breakEvenProbability,
     evStress: best.ev,
-    stakePct,
+    ticketEv: best.ticketEv,
+    stakePct: stake.stakePct,
+    lottery: stake.lottery,
+    noValue: false,
     targetReached: best.totalOdds >= targetOdds,
     reason:
       `${legs.length} legs from ${new Set(legs.map((leg) => leg.fixtureId)).size} matches, ` +
-      `combined ${odds.toFixed(2)} odds and ${(best.probability * 100).toFixed(1)}% model hit chance ` +
-      `against ${(breakEvenProbability * 100).toFixed(1)}% break-even. ` +
-      `Ranked on combined hit chance (${(best.probability * 100).toFixed(1)}%), not on the size of the odds.`,
+      `combined ${odds.toFixed(2)} odds and ${(best.jointProbability * 100).toFixed(1)}% joint model chance ` +
+      `(fair odds ${fairOddsFor(best.jointProbability)?.toFixed(2) ?? '-'}) ` +
+      `against ${(breakEvenProbability * 100).toFixed(1)}% break-even; ticket EV ${(best.ticketEv * 100).toFixed(1)}%.`,
     risks,
     rejected,
     disclaimer: 'Research/shadow only. Accumulator probabilities assume independent outcomes.',

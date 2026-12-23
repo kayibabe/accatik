@@ -16,7 +16,7 @@ import {
   buildRecommendedAngle,
   type AngleConfidence,
 } from './recommendedAngle.ts';
-import { guardTicket, type TicketGuardResult } from './ticketGuard.ts';
+import { guardTicket, MAX_RECOMMENDED_LEGS, type TicketGuardResult } from './ticketGuard.ts';
 
 /**
  * "How to choose the actual picks" as an executable checklist.
@@ -120,7 +120,7 @@ export interface PickCandidate {
 }
 
 export interface PickSelectionOptions {
-  /** The guide builds a three-leg teaching shape by default. */
+  /** The guide uses the standard 2–5 leg policy shape by default. */
   maxLegs?: number;
 }
 
@@ -305,7 +305,7 @@ export function buildPickSelection(
   strategy: Parameters<typeof buildRecommendedAngle>[1],
   options: PickSelectionOptions = {}
 ): PickSelection {
-  const maxLegs = Math.max(2, Math.min(5, options.maxLegs ?? 3));
+  const maxLegs = Math.max(2, Math.min(MAX_RECOMMENDED_LEGS, options.maxLegs ?? MAX_RECOMMENDED_LEGS));
   const candidates = fixtures
     .map((fixture) => evaluatePickCandidate(fixture, strategy))
     .filter((candidate): candidate is PickCandidate => candidate !== null);

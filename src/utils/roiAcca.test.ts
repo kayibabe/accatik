@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { Fixture, MarketOption } from '../types/fixtures.ts';
+import type { Fixture, MarketOption, MarketType } from '../types/fixtures.ts';
 import type { FeaturedPickSource, RoiRegistryEntry } from '../types/analytics.ts';
 import {
   buildRoiAcca,
@@ -42,13 +42,36 @@ function entry(
   };
 }
 
-function eligibleMarket(market: MarketOption): MarketOption {
+type TestSelectionKey =
+  | '1X2-H'
+  | 'GOALS-O2.5'
+  | 'GOALS-U2.5'
+  | 'BTTS-YES'
+  | 'DNB-1'
+  | 'DNB-2';
+
+const TEST_MARKETS: Record<
+  TestSelectionKey,
+  { suffix: string; type: MarketType; label: string }
+> = {
+  '1X2-H': { suffix: '1x2-h', type: '1X2', label: 'Home FC Win' },
+  'GOALS-O2.5': { suffix: 'ou-25', type: 'Goals', label: 'Over 2.5 Goals' },
+  'GOALS-U2.5': { suffix: 'u25', type: 'Goals', label: 'Under 2.5 Goals' },
+  'BTTS-YES': { suffix: 'btts-y', type: 'BTTS', label: 'BTTS Yes' },
+  'DNB-1': { suffix: 'dnb-h', type: 'Draw No Bet', label: '1 (DNB)' },
+  'DNB-2': { suffix: 'dnb-a', type: 'Draw No Bet', label: '2 (DNB)' },
+};
+
+function eligibleMarket(
+  market: MarketOption,
+  selectionKey: TestSelectionKey = '1X2-H'
+): MarketOption {
   return {
     ...market,
     fairProbability: 75,
     framework: {
       marketId: market.id,
-      selectionKey: market.id.includes('dnb') ? 'DNB-1' : '1X2-H',
+      selectionKey,
       status: 'QUALIFIED',
       reasonCodes: [],
       pModel: 0.75,
@@ -73,24 +96,47 @@ function eligibleMarket(market: MarketOption): MarketOption {
   };
 }
 
-function homeFixture(id: string, odds = 1.35): Fixture {
+function homeFixture(
+  id: string,
+  odds = 1.6,
+  competition = 'Premier League',
+  selectionKey: TestSelectionKey = '1X2-H'
+): Fixture {
+  const spec = TEST_MARKETS[selectionKey];
+  const marketId = `${id}-${spec.suffix}`;
   return makeFixture({
     id,
+    competition,
     status: 'Scheduled',
     statusShort: 'NS',
     priceQuality: 'prematch',
     score: { home: null, away: null },
     kickoffTimestamp: Date.UTC(2026, 10, 20, 16),
-    recommendedPickId: `${id}-1x2-h`,
-    markets: [eligibleMarket(makeMarket(`${id}-1x2-h`, odds, '1X2', 'Home FC Win'))],
+    recommendedPickId: marketId,
+    markets: [
+      eligibleMarket(
+        makeMarket(marketId, odds, spec.type, spec.label),
+        selectionKey
+      ),
+    ],
   });
 }
 
 const later = Date.UTC(2026, 10, 20, 10);
 
 test('uses only promoted pairs and reaches a 5.00 target within the three-leg cap', () => {
-  const fixtures = Array.from({ length: 6 }, (_, i) => homeFixture(`f${i}`, 1.75));
-  const registry = [entry('angle', '1X2-H')];
+  const keys: TestSelectionKey[] = [
+    '1X2-H',
+    'GOALS-O2.5',
+    'BTTS-YES',
+    'GOALS-U2.5',
+    'DNB-1',
+    '1X2-H',
+  ];
+  const fixtures = keys.map((key, index) =>
+    homeFixture(`f${index}`, 1.75, `League ${index}`, key)
+  );
+  const registry = [...new Set(keys)].map((key) => entry('angle', key));
 
   const built = buildRoiAcca(fixtures, registry, 'balanced', {
     targetOdds: 5,
@@ -102,7 +148,7 @@ test('uses only promoted pairs and reaches a 5.00 target within the three-leg ca
   assert.equal(built.targetReached, true);
   assert.ok(built.totalOdds >= 5);
   assert.equal(new Set(built.legs.map((leg) => leg.fixtureId)).size, 3);
-  assert.ok(built.legs.every((leg) => leg.marketId.endsWith('-1x2-h')));
+  assert.equal(new Set(built.legs.map((leg) => leg.marketType)).size, 3);
 });
 
 test('never combines two selections from one fixture', () => {
@@ -115,9 +161,12 @@ test('never combines two selections from one fixture', () => {
     kickoffTimestamp: Date.UTC(2026, 10, 20, 16),
     recommendedPickId: 'multi-1x2-h',
     markets: [
-      eligibleMarket(makeMarket('multi-1x2-h', 1.35, '1X2', 'Home FC Win')),
+      eligibleMarket(makeMarket('multi-1x2-h', 1.6, '1X2', 'Home FC Win'), '1X2-H'),
       {
-        ...eligibleMarket(makeMarket('multi-ou-25', 1.25, 'Goals', 'Over 2.5 Goals')),
+        ...eligibleMarket(
+          makeMarket('multi-ou-25', 1.6, 'Goals', 'Over 2.5 Goals'),
+          'GOALS-O2.5'
+        ),
         fairProbability: 80,
       },
     ],
@@ -148,8 +197,8 @@ test('rejects opposite DNB sides from the same match', () => {
     modelAdvice: 'Away Win',
     analystNoteMarketId: 'dnb-dnb-a',
     markets: [
-      eligibleMarket(makeMarket('dnb-dnb-h', 1.5, 'Draw No Bet', '1 (DNB)')),
-      eligibleMarket(makeMarket('dnb-dnb-a', 2.1, 'Draw No Bet', '2 (DNB)')),
+      eligibleMarket(makeMarket('dnb-dnb-h', 1.5, 'Draw No Bet', '1 (DNB)'), 'DNB-1'),
+      eligibleMarket(makeMarket('dnb-dnb-a', 2.1, 'Draw No Bet', '2 (DNB)'), 'DNB-2'),
     ],
   });
   const registry = [entry('angle', 'DNB-1'), entry('note', 'DNB-2')];
@@ -166,9 +215,67 @@ test('rejects opposite DNB sides from the same match', () => {
   );
 });
 
+test('applies the hard leg-EV gate and per-league exposure cap', () => {
+  const weak = homeFixture('weak', 1.2, 'League A');
+  const sameLeague = [
+    homeFixture('l1', 1.75, 'League B', '1X2-H'),
+    homeFixture('l2', 1.75, 'League B', 'GOALS-O2.5'),
+    homeFixture('l3', 1.75, 'League B', 'BTTS-YES'),
+  ];
+  const registry = ['1X2-H', 'GOALS-O2.5', 'BTTS-YES'].map((key) =>
+    entry('angle', key)
+  );
+
+  const weakBuilt = buildRoiAcca([weak], registry, 'balanced', {
+    targetOdds: 5,
+    maxLegs: 5,
+    nowMs: later,
+  });
+  assert.equal(weakBuilt.legs.length, 0);
+  assert.ok(
+    weakBuilt.rejected.some((row) => row.reason.includes('hard model-EV gate'))
+  );
+
+  const concentrated = buildRoiAcca(sameLeague, registry, 'balanced', {
+    targetOdds: 10,
+    maxLegs: 5,
+    nowMs: later,
+  });
+  assert.equal(concentrated.legs.length, 2);
+  assert.ok(
+    concentrated.rejected.some((row) => row.reason.includes('Exposure policy'))
+  );
+});
+
+test('skips legs already committed on another ticket for the same day', () => {
+  const fixtures = [
+    homeFixture('a', 1.6, 'League A', '1X2-H'),
+    homeFixture('b', 1.6, 'League B', 'GOALS-O2.5'),
+  ];
+  const registry = [entry('angle', '1X2-H'), entry('angle', 'GOALS-O2.5')];
+
+  const built = buildRoiAcca(fixtures, registry, 'balanced', {
+    targetOdds: 5,
+    maxLegs: 5,
+    nowMs: later,
+    existingLegs: [{ fixtureId: 'a', marketId: 'a-1x2-h' }],
+  });
+
+  assert.deepEqual(
+    built.legs.map((leg) => leg.fixtureId),
+    ['b']
+  );
+  assert.ok(
+    built.rejected.some((row) => row.reason.includes('already on another ticket today'))
+  );
+});
+
 test('leaves the ticket short instead of adding non-qualifying legs', () => {
-  const fixtures = [homeFixture('a'), homeFixture('b')];
-  const registry = [entry('angle', '1X2-H')];
+  const fixtures = [
+    homeFixture('a', 1.6, 'League A', '1X2-H'),
+    homeFixture('b', 1.6, 'League B', 'GOALS-O2.5'),
+  ];
+  const registry = [entry('angle', '1X2-H'), entry('angle', 'GOALS-O2.5')];
 
   const built = buildRoiAcca(fixtures, registry, 'balanced', {
     targetOdds: 5,
@@ -209,7 +316,7 @@ test('ignores watched selections, started fixtures and non-prematch prices', () 
   );
 });
 
-test('research guard trims long tickets to the three-leg cap and never recommends them', () => {
+test('research guard trims long tickets to the five-leg cap and never recommends them', () => {
   const legs = Array.from({ length: 6 }, (_, i) => homeFixture(`g${i}`)).map(
     (fixture) => ({
       fixtureId: fixture.id,
@@ -229,7 +336,7 @@ test('research guard trims long tickets to the three-leg cap and never recommend
   const graded = guardRoiAcca(legs);
 
   assert.equal(graded.recommended, false);
-  assert.equal(graded.economics.legCount, 3);
+  assert.equal(graded.economics.legCount, 5);
   assert.match(graded.riskWarning, /Research only/);
   assert.match(graded.reason, /not a recommendation/);
 });

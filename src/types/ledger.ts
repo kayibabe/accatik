@@ -20,6 +20,16 @@ export type LedgerTicketKind = 'strategy' | 'shape' | 'roi';
 
 export interface LedgerLeg extends AccaLeg {
   priceQuality: PriceQuality;
+  /** Model probability at decision time (fraction). */
+  modelProbability?: number | null;
+  /** De-vigged market probability at decision time (fraction). */
+  noVigProbability?: number | null;
+  /** Leg model EV: pModel × odds − 1 (fraction). */
+  ev?: number | null;
+  /** Market family used by the exposure limits. */
+  marketFamily?: string;
+  /** Settled result of this leg, filled when the fixture finishes. */
+  result?: SettlementStatus;
   /** Latest pre-kickoff price seen for this selection, used for CLV. */
   closingOdds?: number;
   closingPricedAt?: string;
@@ -58,6 +68,26 @@ export interface LedgerTicket {
   guardEdgePts?: number;
   /** Leg count the gate would have kept. */
   guardLegCap?: number;
+  /**
+   * Joint model probability (fraction) at decision time, with the fair odds
+   * and model EV of the whole ticket. Logged for every ticket so calibration
+   * can be reviewed by probability bucket later.
+   */
+  jointProbability?: number | null;
+  fairOdds?: number | null;
+  ticketEv?: number | null;
+  /** Every leg cleared the hard p × odds − 1 EV gate. */
+  legEvGatePassed?: boolean;
+  /** One leg per match, max two per league, no family above 40%. */
+  exposureOk?: boolean;
+  /**
+   * Fractional-Kelly stake suggestion and the raw fraction before caps, as
+   * fractions of bankroll. A sub-20% joint chance is flagged as a lottery
+   * ticket and capped much lower.
+   */
+  stakePct?: number;
+  kellyStakePct?: number;
+  lottery?: boolean;
   /**
    * Would this ticket have passed the framework gates, measured at write time
    * from the per-leg assessments. Instrumentation for policy evaluation: the

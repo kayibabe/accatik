@@ -134,6 +134,33 @@ test('records every engine variant once and rejects post-kickoff prices', async 
         (ticket.guardLegCap as number) <= ticket.legCount
     )
   );
+  // Policy metadata is logged per ticket and per leg so calibration can be
+  // reviewed by probability, market, league, odds band and ticket length.
+  assert.ok(
+    ledger.tickets.every(
+      (ticket) =>
+        typeof ticket.jointProbability === 'number' &&
+        typeof ticket.fairOdds === 'number' &&
+        typeof ticket.ticketEv === 'number' &&
+        typeof ticket.legEvGatePassed === 'boolean' &&
+        typeof ticket.exposureOk === 'boolean' &&
+        typeof ticket.stakePct === 'number' &&
+        (ticket.stakePct as number) >= 0 &&
+        typeof ticket.kellyStakePct === 'number' &&
+        typeof ticket.lottery === 'boolean'
+    )
+  );
+  assert.ok(
+    ledger.tickets.every((ticket) =>
+      ticket.legs.every(
+        (leg) =>
+          typeof leg.modelProbability === 'number' &&
+          typeof leg.noVigProbability === 'number' &&
+          typeof leg.ev === 'number' &&
+          typeof leg.marketFamily === 'string'
+      )
+    )
+  );
   // Framework gate verdicts are stamped at write time for policy evaluation.
   assert.ok(
     ledger.tickets.every(
@@ -193,6 +220,14 @@ test('tracks closing-line value and settles every shadow ticket', async () => {
   const summary = summariseLedger(await readLedger());
 
   assert.ok(summary.tickets > 0);
+  assert.ok(
+    (await readLedger()).tickets
+      .filter((ticket) => ticket.dateIso === '2026-11-19')
+      .every((ticket) =>
+        ticket.legs.every((leg) => leg.result === 'Win')
+      ),
+    'settlement records every leg result on the ticket'
+  );
   assert.equal(summary.won, summary.tickets);
   assert.equal(summary.lost, 0);
   assert.equal(summary.hitRate, 100);

@@ -36,8 +36,8 @@ export const TICKET_MAX_LEGS_OPTIONS: readonly number[] = Array.from(
 );
 
 export const DEFAULT_TICKET_MIN_ODDS = 3.5;
-/** Legacy control value kept for replay and saved slips; the slip is uncapped. */
-export const DEFAULT_TICKET_MAX_LEGS = 3;
+/** Standard production ticket shape: 2–5 legs, sixth only at 85%+ average. */
+export const DEFAULT_TICKET_MAX_LEGS = MAX_RECOMMENDED_LEGS;
 
 /**
  * The Min Odds row only offers the named bands. A target saved by an older
@@ -90,9 +90,9 @@ export interface TicketVariants {
   current: TicketVariantConfig;
 }
 
-/** "3 legs" for a fixed budget, "no leg cap" when the target decides. */
+/** "3 legs" for a fixed budget, "auto (max 5)" when the target decides. */
 function legsCopy(maxLegs?: number): string {
-  return maxLegs === undefined ? 'no leg cap' : `${maxLegs} legs`;
+  return maxLegs === undefined ? 'auto legs (max 5)' : `${maxLegs} legs`;
 }
 
 function legsField(maxLegs?: number): { maxLegs: number } | Record<string, never> {
@@ -104,9 +104,9 @@ function legsField(maxLegs?: number): { maxLegs: number } | Record<string, never
  * the other controls fixed at the values currently on the slip, so a change
  * in ROI can be attributed to the control being examined.
  *
- * Strategy and odds rows are replayed with no leg cap, matching how the slip
- * builds now. The legs rows stay as a historical sensitivity table: they are
- * the evidence for why the product stopped capping at three.
+ * Strategy and odds rows are replayed with the policy's automatic leg count
+ * (2–5 legs). The legs rows stay as a historical sensitivity table: they are
+ * the evidence behind the 2–5 leg cap.
  */
 export function buildTicketVariants(
   strategy: AccaStrategy,
@@ -139,7 +139,7 @@ export function buildTicketVariants(
       label: option.label,
       strategy: option.id,
       targetOdds: minOdds,
-      description: `${option.label} · ${minOdds.toFixed(2)}+ · no leg cap`,
+      description: `${option.label} · ${minOdds.toFixed(2)}+ · auto legs (max 5)`,
     })),
     odds: TICKET_TARGET_ODDS_OPTIONS.map((value) => ({
       id: `odds:${value}`,
@@ -147,7 +147,7 @@ export function buildTicketVariants(
       label: `${value.toFixed(2)}+`,
       strategy,
       targetOdds: value,
-      description: `${strategyLabel(strategy)} · ${value.toFixed(2)}+ · no leg cap`,
+      description: `${strategyLabel(strategy)} · ${value.toFixed(2)}+ · auto legs (max 5)`,
     })),
     legs: TICKET_MAX_LEGS_OPTIONS.map((value) => ({
       id: `legs:${value}`,

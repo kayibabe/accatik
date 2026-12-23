@@ -1,4 +1,7 @@
-import type { AccaLeg, MarketOption, MarketType } from '../types/fixtures.ts';
+import type { AccaLeg, Fixture, MarketOption, MarketType } from '../types/fixtures.ts';
+
+type TicketFixtureContext = Pick<Fixture, 'homeTeam' | 'awayTeam'> &
+  Partial<Pick<Fixture, 'competition' | 'modelProbabilities'>>;
 import {
   isHalfGoalSelectionKey,
   resolveMarketSelection,
@@ -18,10 +21,44 @@ import {
  * hit rates of roughly 3–18%. The operator re-enabled the 4.5 line on both
  * sides, so only goal lines above 4.5 and Under 0.5 remain barred; the raw
  * ladder is always visible for research and settlement.
+ *
+ * `12`, `Over 0.5` and `Under 4.5` are now restricted too: they are only
+ * admitted on tickets when a calibrated market × league whitelist entry shows
+ * at least 100 legs and positive CLV, never at ultra-short odds, and `12` only
+ * when the draw probability is genuinely low.
  */
 
 /** Every auto/recommended ticket leg needs this de-vigged probability. */
 export const MIN_TICKET_FAIR_PROBABILITY = 70;
+
+/** Odds below this make Over 0.5 / Under 4.5 ultra-short and always barred. */
+export const ULTRA_SHORT_RESTRICTED_ODDS = 1.35;
+
+/** `12` needs a correspondingly low draw probability to be considered. */
+export const MAX_DC12_DRAW_PROBABILITY = 0.24;
+
+/** Minimum settled sample before a market × league can be whitelisted. */
+export const MIN_CALIBRATED_SEGMENT_SAMPLE = 100;
+
+export interface CalibratedMarketLeagueEntry {
+  marketKey: string;
+  /** Empty string or '*' applies to every league. Case-insensitive. */
+  league: string;
+  sample: number;
+  /** Positive closing-line value percentage over the sample. */
+  clvPct: number;
+  enabled: boolean;
+}
+
+/**
+ * Default whitelist is deliberately empty: no restricted market has yet
+ * earned a positive-CLV, 100+ leg calibration. Entries must come from a review
+ * of measured segment results (see
+ * `server/lib/marketCalibration.ts#deriveRestrictedMarketLeagueWhitelist`),
+ * never from in-sample tuning.
+ */
+export const CALIBRATED_MARKET_LEAGUE_WHITELIST: readonly CalibratedMarketLeagueEntry[] =
+  [];
 
 export function hasTicketFairProbability(
   fairProbability: number | undefined
@@ -41,10 +78,15 @@ export interface MarketTicketPolicy {
 }
 
 /** A priced selection as stored on a market or an accumulator leg. */
-interface SelectionIdentity {
+export interface SelectionIdentity {
   id: string;
   label: string;
   marketType: MarketType;
+  /** Context used by the odds-dependent restricted-market policy. */
+  odds?: number;
+  league?: string;
+  /** Draw probability as a fraction (0..1), when the model provides it. */
+  drawProbability?: number;
 }
 
 const ALLOWED: MarketTicketPolicy = { allowInTicket: true, reason: '' };
@@ -62,6 +104,107 @@ const TICKET_POLICY: Record<string, MarketTicketPolicy> = {
       'Under 3.5 is excluded from tickets: the goals lab found no rule with a durable calibrated edge; analytics only.',
   },
 };
+
+/** Markets that require a calibrated positive-CLV market × league entry. */
+export const RESTRICTED_TICKET_KEYS = [
+  'DC-12',
+  'GOALS-O0.5',
+  'GOALS-U4.5',
+] as const;
+
+export function isMarketLeagueWhitelisted(
+  key: string,
+  league: string | undefined,
+  whitelist: readonly CalibratedMarketLeagueEntry[] = CALIBRATED_MARKET_LEAGUE_WHITELIST
+): boolean {
+  const normalisedLeague = (league ?? '').trim().toLowerCase();
+  return whitelist.some((entry) => {
+    if (!entry.enabled) return false;
+    if (entry.marketKey !== key) return false;
+    if (entry.sample < MIN_CALIBRATED_SEGMENT_SAMPLE) return false;
+    if (!(entry.clvPct > 0)) return false;
+    const entryLeague = entry.league.trim().toLowerCase();
+    return entryLeague === '*' || entryLeague === '' || entryLeague === normalisedLeague;
+  });
+}
+
+/**
+ * Policy for the three restricted markets. Without explicit pricing context
+ * (for example a bare count of barred keys) we keep the historical metadata
+ * answer and only enforce odds/draw restrictions when the caller supplies them.
+ */
+export function restrictedMarketPolicy(
+  key: string,
+  selection: Pick<SelectionIdentity, 'odds' | 'league' | 'drawProbability'>,
+  whitelist: readonly CalibratedMarketLeagueEntry[] = CALIBRATED_MARKET_LEAGUE_WHITELIST
+): MarketTicketPolicy | null {
+  if (!(RESTRICTED_TICKET_KEYS as readonly string[]).includes(key)) return null;
+
+  const hasOdds = typeof selection.odds === 'number' && Number.isFinite(selection.odds);
+  const label =
+    key === 'DC-12'
+      ? '12 (Home or Away)'
+      : key === 'GOALS-O0.5'
+        ? 'Over 0.5 Goals'
+        : 'Under 4.5 Goals';
+
+  if (key === 'DC-12') {
+    if (selection.drawProbability === undefined && !hasOdds) return null;
+    if (
+      typeof selection.drawProbability !== 'number' ||
+      !Number.isFinite(selection.drawProbability) ||
+      selection.drawProbability > MAX_DC12_DRAW_PROBABILITY
+    ) {
+      return {
+        allowInTicket: false,
+        reason: `${label} is barred unless the match has a low draw probability (≤${Math.round(
+          MAX_DC12_DRAW_PROBABILITY * 100
+        )}%).`,
+      };
+    }
+    if (hasOdds && (selection.odds as number) < ULTRA_SHORT_RESTRICTED_ODDS) {
+      return {
+        allowInTicket: false,
+        reason: `${label} is barred at ultra-short odds until calibrated with positive CLV.`,
+      };
+    }
+    if (hasOdds && !isMarketLeagueWhitelisted(key, selection.league, whitelist)) {
+      return {
+        allowInTicket: false,
+        reason: `${label} is awaiting a calibrated positive-CLV market × league whitelist entry (100+ legs).`,
+      };
+    }
+    return ALLOWED;
+  }
+
+  if (!hasOdds) return null;
+  if ((selection.odds as number) < ULTRA_SHORT_RESTRICTED_ODDS) {
+    return {
+      allowInTicket: false,
+      reason: `${label} is barred at ultra-short odds (under ${ULTRA_SHORT_RESTRICTED_ODDS.toFixed(
+        2
+      )}) until calibrated with positive CLV.`,
+    };
+  }
+  if (!isMarketLeagueWhitelisted(key, selection.league, whitelist)) {
+    return {
+      allowInTicket: false,
+      reason: `${label} is awaiting a calibrated positive-CLV market × league whitelist entry (100+ legs).`,
+    };
+  }
+  return ALLOWED;
+}
+
+/** Automatic (AI Desk) picks never auto-select `12` or `Over 0.5`. */
+export function isAutoTicketSelectionKeyAllowed(
+  key: string,
+  context: Pick<SelectionIdentity, 'odds' | 'league' | 'drawProbability'> = {}
+): boolean {
+  if (key === 'DC-12' || key === 'GOALS-O0.5') return false;
+  const restricted = restrictedMarketPolicy(key, context);
+  if (restricted && !restricted.allowInTicket) return false;
+  return isTicketSelectionKeyAllowed(key);
+}
 
 /**
  * The loss-review rule: goal lines above 4.5 on both sides, plus the
@@ -108,45 +251,73 @@ function policyForKey(key: string): MarketTicketPolicy {
  */
 export function isPickSurfaceAllowed(
   selection: SelectionIdentity,
-  fixture?: Parameters<typeof resolveMarketSelection>[1]
+  fixture?: TicketFixtureContext
 ): boolean {
   const key = resolveMarketSelection(selection, fixture).key;
-  return (
-    halfGoalPolicy(key) === null &&
-    longshotGoalPolicy(key) === null
-  );
+  return halfGoalPolicy(key) === null && longshotGoalPolicy(key) === null;
 }
 
 /** Canonical-key form used by AI/research picks that no longer hold a market. */
-export function isTicketSelectionKeyAllowed(key: string): boolean {
-  return policyForKey(key).allowInTicket;
+export function isTicketSelectionKeyAllowed(
+  key: string,
+  context: Pick<SelectionIdentity, 'odds' | 'league' | 'drawProbability'> = {}
+): boolean {
+  const base = policyForKey(key);
+  if (!base.allowInTicket) return false;
+  const restricted = restrictedMarketPolicy(key, context);
+  return restricted ? restricted.allowInTicket : true;
 }
 
 export function ticketPolicyFor(
   selection: SelectionIdentity,
-  fixture?: Parameters<typeof resolveMarketSelection>[1]
+  fixture?: TicketFixtureContext
 ): MarketTicketPolicy {
   const key = resolveMarketSelection(selection, fixture).key;
-  return policyForKey(key);
+  const base = policyForKey(key);
+  if (!base.allowInTicket) return base;
+  return restrictedMarketPolicy(key, selection) ?? ALLOWED;
+}
+
+function drawProbabilityFor(
+  fixture?: TicketFixtureContext
+): number | undefined {
+  const draw = fixture?.modelProbabilities?.draw;
+  return typeof draw === 'number' && Number.isFinite(draw) ? draw / 100 : undefined;
 }
 
 /** Selection policy plus the mandatory fair-probability floor for a ticket. */
 export function isTicketMarketAllowed(
   market: MarketOption,
-  fixture?: Parameters<typeof resolveMarketSelection>[1]
+  fixture?: TicketFixtureContext
 ): boolean {
   return (
-    isTicketAllowed(market, fixture) &&
-    hasTicketFairProbability(market.fairProbability)
+    isTicketAllowed(
+      {
+        id: market.id,
+        label: market.label,
+        marketType: market.marketType,
+        odds: market.odds,
+        league: fixture?.competition,
+        drawProbability: drawProbabilityFor(fixture),
+      },
+      fixture
+    ) && hasTicketFairProbability(market.fairProbability)
   );
 }
 
 /** True when a market may be added to an accumulator. */
 export function isTicketAllowed(
   selection: SelectionIdentity,
-  fixture?: Parameters<typeof resolveMarketSelection>[1]
+  fixture?: TicketFixtureContext
 ): boolean {
-  return ticketPolicyFor(selection, fixture).allowInTicket;
+  return ticketPolicyFor(
+    {
+      ...selection,
+      league: selection.league ?? fixture?.competition,
+      drawProbability: selection.drawProbability ?? drawProbabilityFor(fixture),
+    },
+    fixture
+  ).allowInTicket;
 }
 
 /** Same check for an already-built leg, which stores `marketId`/`marketLabel`. */
@@ -155,6 +326,8 @@ export function isTicketAllowedLeg(leg: AccaLeg): boolean {
     id: leg.marketId,
     label: leg.marketLabel,
     marketType: leg.marketType,
+    odds: leg.odds,
+    league: leg.competition,
   });
 }
 

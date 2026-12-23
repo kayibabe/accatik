@@ -13,77 +13,85 @@ import {
   hasTicketFairProbability,
   MIN_TICKET_FAIR_PROBABILITY,
 } from './marketPolicy.ts';
+import {
+  MAX_HIGH_PROBABILITY_LEGS,
+  MAX_STANDARD_LEGS,
+  MIN_TICKET_EV,
+  MIN_TICKET_JOINT_PROBABILITY,
+  accaLegProbability,
+  checkAccaLegExposure,
+  fairOddsFor,
+  fractionalKellyStakePct,
+  jointProbability,
+  maxLegsForProbabilities,
+  passesAccaLegEvGate,
+  suggestTicketStake,
+} from './ticketPolicy.ts';
 
 /**
  * Structural guard for accumulator recommendations.
  *
  * Every leg is bought at a price that already contains the bookmaker's margin.
- * Those margins multiply: with a 10.9% book, a 3-leg ticket starts ~27% behind
- * and an 8-leg ticket ~56% behind, no matter how good the individual picks
- * look. The guard does two things:
+ * The guard enforces the product construction policy:
  *
- *   1. It caps the headline ticket at three legs (two when the average price is
- *      so short that the margin compounds fastest). Historical flat-stake
- *      evidence: 1–3 leg tickets were positive while 4+ leg tickets lost
- *      ~49% ROI over hundreds of settled shadow tickets.
- *   2. It withholds the "recommended" label when the de-vigged chance is far
- *      below the break-even rate the quoted price needs.
- *
- * It does not pretend a ticket is positive-EV. It only stops the product from
- * presenting a structurally losing ticket as a recommendation.
- *
- * Wide research slips use a separate mode: every leg is retained for review,
- * with the recommendation label withheld and full-ticket economics shown.
+ *   1. Standard tickets carry 2–5 legs; a sixth leg is only allowed when the
+ *      average leg probability is at least 85%.
+ *   2. Every leg clears the hard model-EV gate (p × odds − 1 ≥ 4%, stricter
+ *      below 1.25 odds), the joint probability is at least ~20%, ticket EV is
+ *      at least +5%, and exposure is diversified (one leg/match, max two per
+ *      league, no market family above 40%).
+ *   3. The recommendation label is withheld whenever any of those gates fails.
+ *      Market-priced tiers disclose their negative EV instead of claiming edge.
  */
-export const MAX_RECOMMENDED_LEGS = 3;
+export const MAX_RECOMMENDED_LEGS = MAX_STANDARD_LEGS;
+export const MAX_RECOMMENDED_LEGS_HIGH_PROBABILITY = MAX_HIGH_PROBABILITY_LEGS;
 
 /**
- * A ticket must beat fair, not merely sit close to it. Because the fair
- * probability is de-vigged from the same bookmaker prices, this threshold is
- * effectively unreachable without an independent model — which is the honest
- * state of the product today. The gate still caps the shape and explains the
- * negative EV instead of pretending the ticket is a recommendation.
+ * A ticket must beat fair, not merely sit close to it. Kept as an explicit
+ * edge threshold for callers that request a stricter minimum.
  */
 export const MIN_RECOMMENDED_EDGE_PTS = 0;
-
-/** Average leg price below this is capped at two legs. */
-const SHORT_PRICE_THRESHOLD = 1.2;
 
 export type TicketEconomics = TicketEconomicsSummary;
 
 export interface TicketGuardOptions {
-  /** Absolute ceiling, regardless of price. Defaults to the recommended cap. */
+  /** Absolute ceiling, regardless of price. Defaults to the high-probability cap. */
   maxLegs?: number;
   /** Edge (in points) required to keep the recommended label. */
   minEdgePts?: number;
   /** Keep locked selections even when they push past the cap. */
   preserveLocked?: boolean;
   /**
-   * Research/shadow tickets only. Skips the short-price cap and never grants
-   * the "recommended" label. The 2–5 leg framework cap still applies, so a
-   * large target is left short rather than padded with extra legs.
+   * Research/shadow tickets only. Skips the recommendation label; the 2–5 leg
+   * framework cap (or 6 at ≥85% average probability) still applies.
    */
   researchMode?: boolean;
   /**
    * Positive Reads wide slips. Keeps every leg for review, never grants the
    * "recommended" label and grades economics on the full slip. Unlike
-   * `researchMode`, this deliberately has no 2–5 leg cap.
+   * `researchMode`, this deliberately has no leg cap.
    */
   wideResearchSlip?: boolean;
   /**
    * Grade the whole slip without trimming it. Used by the open-ended ticket
    * builder: the target decides the leg count, while the guard still reports
-   * the compounding margin and withholds the recommended label past three.
+   * economics and withholds the recommended label when policy gates fail.
    */
   keepAllLegs?: boolean;
   /**
    * Market-priced tier mode. The ticket is disclosed as a likely-winners pick
-   * built from de-vigged prices, not as a positive-edge recommendation: the
-   * structural trim and fair-probability floor are skipped (the tier builder
-   * already fixed the shape), and the verdict reports honest negative EV and
-   * the bookmaker margin instead of withholding the ticket.
+   * built from de-vigged prices, not as a positive-edge recommendation.
    */
   marketTier?: MarketTicketTierId;
+  /**
+   * Stake already committed on earlier tickets today, as a fraction of
+   * bankroll (0..1). The remaining room under the 3% daily cap is applied to
+   * the suggested stake; omitted means this ticket is the only one today.
+   * Each product surface serves one recommended ticket per matchday, so the
+   * 1% ticket cap already sits inside the daily budget; callers that ever
+   * surface more than one product ticket should pass the accumulated stake.
+   */
+  dailyStakeUsedPct?: number;
 }
 
 export interface TicketGuardResult extends TicketGuardSummary {
@@ -93,6 +101,14 @@ export interface TicketGuardResult extends TicketGuardSummary {
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
+
+function legProbability(leg: AccaLeg): number {
+  return accaLegProbability(leg) ?? 1 / leg.odds;
+}
+
+function ticketModelProbability(legs: AccaLeg[]): number {
+  return jointProbability(legs.map(legProbability));
+}
 
 export function ticketEconomics(legs: AccaLeg[]): TicketEconomics {
   if (legs.length === 0) {
@@ -105,6 +121,10 @@ export function ticketEconomics(legs: AccaLeg[]): TicketEconomics {
       expectedRoi: 0,
       combinedOverround: 1,
       basis: 'fair',
+      fairOdds: undefined,
+      modelChance: 0,
+      expectedValue: 0,
+      kellyStakePct: 0,
     };
   }
 
@@ -124,6 +144,8 @@ export function ticketEconomics(legs: AccaLeg[]): TicketEconomics {
   const expectedRoi = fairChance * rawProduct - 100;
   const combinedOverround =
     fairChance > 0 ? breakEvenChance / fairChance : 1;
+  const modelProbability = ticketModelProbability(legs);
+  const expectedValue = modelProbability * rawProduct - 1;
 
   return {
     legCount: legs.length,
@@ -134,32 +156,26 @@ export function ticketEconomics(legs: AccaLeg[]): TicketEconomics {
     expectedRoi: round1(expectedRoi),
     combinedOverround: round2(combinedOverround),
     basis,
+    fairOdds: fairOddsFor(modelProbability) ?? undefined,
+    modelChance: round1(modelProbability * 100),
+    expectedValue: round2(expectedValue),
+    kellyStakePct: round2(
+      fractionalKellyStakePct(modelProbability, rawProduct) * 100
+    ),
   };
 }
 
 /**
- * Price-aware ceiling. Short legs compound the same percentage margin into a
- * much larger absolute loss, so an ultra-short ticket is held to two legs even
- * though three is the normal maximum. The average is taken over the legs that
- * would actually be kept, not the whole candidate pool: a single long price
- * must not disguise three ultra-short legs.
+ * Price-aware ceiling. Standard tickets are capped at five legs; a sixth leg
+ * is admitted only when the first six legs average at least 85% probability.
  */
 export function recommendedLegCap(legs: AccaLeg[]): number {
   if (legs.length <= 1) return legs.length;
-  const ceiling = Math.min(MAX_RECOMMENDED_LEGS, legs.length);
-  return priceAwareCap(legs.slice(0, ceiling));
-}
-
-function averageOdds(legs: AccaLeg[]): number {
-  const product = legs.reduce((total, leg) => total * leg.odds, 1);
-  return product ** (1 / legs.length);
-}
-
-function priceAwareCap(shortlist: AccaLeg[]): number {
-  if (shortlist.length < 2) return shortlist.length;
-  return averageOdds(shortlist) < SHORT_PRICE_THRESHOLD
-    ? Math.min(2, shortlist.length)
-    : shortlist.length;
+  const probabilities = legs.map(legProbability);
+  return Math.min(
+    legs.length,
+    maxLegsForProbabilities(probabilities)
+  );
 }
 
 /**
@@ -183,9 +199,6 @@ export function guardTicket(
 
   const minEdge = options.minEdgePts ?? MIN_RECOMMENDED_EDGE_PTS;
 
-  // A market-priced tier is a fixed three-leg shape. If a manual edit pushes
-  // the slip past that shape, the wide-research verdict takes over rather than
-  // continuing to call it a tier pick.
   if (options.wideResearchSlip) {
     const economics = ticketEconomics(legs);
     const legNoun = legs.length === 1 ? 'leg' : 'legs';
@@ -209,6 +222,12 @@ export function guardTicket(
         'A positive leg-level edge does not grant the recommended label to a wide slip.'
       );
     }
+    const wideStake = suggestTicketStake({
+      probability: (economics.modelChance ?? 0) / 100,
+      odds: economics.totalOdds,
+      dailyStakeUsedPct: options.dailyStakeUsedPct,
+    });
+    const wideChance = (economics.modelChance ?? 0) / 100;
     return {
       legs,
       economics,
@@ -216,6 +235,11 @@ export function guardTicket(
       reason: reasons.join(' '),
       originalLegCount: legs.length,
       trimmedCount: 0,
+      jointProbability: economics.modelChance,
+      fairOdds: economics.fairOdds ?? null,
+      ticketEv: economics.expectedValue,
+      stakePct: wideStake.stakePct * 100,
+      lottery: wideChance > 0 && wideChance < MIN_TICKET_JOINT_PROBABILITY,
     };
   }
 
@@ -249,6 +273,12 @@ export function guardTicket(
         'No de-vigged price is available for every leg, so the chance shown still includes the bookmaker margin.'
       );
     }
+    const tierStake = suggestTicketStake({
+      probability: (economics.modelChance ?? 0) / 100,
+      odds: economics.totalOdds,
+      dailyStakeUsedPct: options.dailyStakeUsedPct,
+    });
+    const tierChance = (economics.modelChance ?? 0) / 100;
     return {
       legs,
       economics,
@@ -260,6 +290,11 @@ export function guardTicket(
       marketTier: options.marketTier,
       marketLabel: tierLabel,
       averageMargin,
+      jointProbability: economics.modelChance,
+      fairOdds: economics.fairOdds ?? null,
+      ticketEv: economics.expectedValue,
+      stakePct: tierStake.stakePct * 100,
+      lottery: tierChance > 0 && tierChance < MIN_TICKET_JOINT_PROBABILITY,
     };
   }
 
@@ -269,27 +304,37 @@ export function guardTicket(
     : legs;
 
   const research = options.researchMode === true;
-  const cap = MAX_RECOMMENDED_LEGS;
-  const ceiling = Math.max(
-    1,
-    Math.min(options.maxLegs ?? cap, cap, legs.length)
+  const hardCeiling = Math.min(
+    MAX_RECOMMENDED_LEGS_HIGH_PROBABILITY,
+    Math.max(1, Math.floor(options.maxLegs ?? MAX_RECOMMENDED_LEGS_HIGH_PROBABILITY)),
+    legs.length
   );
-  const shortlist = ordered.slice(0, ceiling);
-  const keptSet = new Set(
-    research ? shortlist : shortlist.slice(0, priceAwareCap(shortlist))
-  );
-  // Open-ended slips are graded whole: the builder has already stopped at the
-  // target, so trimming here would silently undo the user's target.
+  const shortlist = ordered.slice(0, hardCeiling);
+  const allowedForShortlist = recommendedLegCap(shortlist);
   const kept = options.keepAllLegs
     ? legs
-    : legs.filter((leg) => keptSet.has(leg));
+    : legs.filter((leg) =>
+        shortlist.slice(0, allowedForShortlist).includes(leg)
+      );
 
   const economics = ticketEconomics(kept);
   const fairFloor =
     kept.length > 0 &&
     kept.every((leg) => hasTicketFairProbability(leg.fairProbability));
   const trimmedCount = legs.length - kept.length;
-  const overRecommended = kept.length > MAX_RECOMMENDED_LEGS;
+  const overRecommended = kept.length > recommendedLegCap(kept);
+  const legEvGatePassed = kept.every(passesAccaLegEvGate);
+  const exposure = checkAccaLegExposure(kept);
+  const jointProbabilityPct = (economics.modelChance ?? 0) / 100;
+  const ticketEv = economics.expectedValue ?? 0;
+  // Quarter-Kelly with the policy's ticket, lottery and daily caps applied.
+  const stake = suggestTicketStake({
+    probability: jointProbabilityPct,
+    odds: economics.totalOdds,
+    dailyStakeUsedPct: options.dailyStakeUsedPct,
+  });
+  const stakePct = stake.stakePct * 100;
+  const lottery = jointProbabilityPct > 0 && jointProbabilityPct < MIN_TICKET_JOINT_PROBABILITY;
   // A ticket priced from implied probabilities can never clear the gate: the
   // margin is already baked into those numbers, so an "edge" there is just a
   // rounding artifact.
@@ -299,20 +344,24 @@ export function guardTicket(
     kept.length >= 2 &&
     fairFloor &&
     economics.basis === 'fair' &&
-    economics.edgePts > minEdge;
+    economics.edgePts > minEdge &&
+    legEvGatePassed &&
+    exposure.ok &&
+    jointProbabilityPct >= MIN_TICKET_JOINT_PROBABILITY &&
+    ticketEv >= MIN_TICKET_EV;
 
   const reasons: string[] = [];
   if (research) {
     reasons.push(
-      'Research ticket: short-price legs are allowed, but the 2–5 leg framework cap still applies and this is not a recommendation.'
+      `Research ticket: the ${MAX_RECOMMENDED_LEGS}-leg policy cap still applies and this is not a recommendation.`
     );
   }
   if (overRecommended) {
     reasons.push(
-      `${kept.length} legs is past the ${MAX_RECOMMENDED_LEGS}-leg recommendation: every extra leg multiplies the bookmaker margin, so this ticket is graded but not recommended.`
+      `${kept.length} legs is past the ${MAX_RECOMMENDED_LEGS}-leg recommendation (a sixth leg needs an 85%+ average probability): every extra leg multiplies the bookmaker margin, so this ticket is graded but not recommended.`
     );
   }
-  if (trimmedCount > 0) {
+  if (trimmedCount > 0 && !options.keepAllLegs) {
     reasons.push(
       `Capped at ${kept.length} legs so the bookmaker margin cannot compound further.`
     );
@@ -343,6 +392,26 @@ export function guardTicket(
         `Price beats fair by ${economics.edgePts.toFixed(1)} points.`
       );
     }
+    if (!legEvGatePassed) {
+      reasons.push(
+        'Every leg must clear the hard p × odds − 1 ≥ +4% EV gate (+7% below 1.25 odds).'
+      );
+    }
+    if (jointProbabilityPct < MIN_TICKET_JOINT_PROBABILITY) {
+      reasons.push(
+        lottery
+          ? `Small lottery ticket: joint model probability ${(jointProbabilityPct * 100).toFixed(1)}% is below the ${(MIN_TICKET_JOINT_PROBABILITY * 100).toFixed(0)}% normal-stake minimum; this is not a recommendation and its stake is capped at 0.25% of bankroll.`
+          : `Joint model probability ${(jointProbabilityPct * 100).toFixed(1)}% is below the ${(MIN_TICKET_JOINT_PROBABILITY * 100).toFixed(0)}% minimum.`
+      );
+    }
+    if (ticketEv < MIN_TICKET_EV) {
+      reasons.push(
+        `Ticket EV ${(ticketEv * 100).toFixed(1)}% is below the +${(MIN_TICKET_EV * 100).toFixed(0)}% target.`
+      );
+    }
+    if (!exposure.ok) {
+      reasons.push(`Exposure policy: ${exposure.violations.join(' ')}`);
+    }
   }
 
   return {
@@ -352,5 +421,13 @@ export function guardTicket(
     reason: reasons.join(' '),
     originalLegCount: legs.length,
     trimmedCount,
+    jointProbability: economics.modelChance,
+    fairOdds: economics.fairOdds ?? null,
+    ticketEv,
+    stakePct,
+    lottery,
+    legEvGatePassed,
+    exposureOk: exposure.ok,
+    exposureViolations: exposure.violations,
   };
 }

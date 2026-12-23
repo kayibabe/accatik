@@ -7,6 +7,11 @@ import {
   isWinningSettlement,
   marketSettlementMetrics,
 } from '../../src/utils/accaMath.ts';
+import {
+  MIN_CALIBRATED_SEGMENT_SAMPLE,
+  RESTRICTED_TICKET_KEYS,
+  type CalibratedMarketLeagueEntry,
+} from '../../src/utils/marketPolicy.ts';
 import { resolveMarketSelection } from '../../src/utils/marketSelection.ts';
 import { listArchivedSlateDates, readArchivedSlate } from './slateArchive.ts';
 import { readLedger } from './ticketLedger.ts';
@@ -110,6 +115,117 @@ export function computeMarketCalibration(
     };
   }
   return calibration;
+}
+
+/**
+ * Derives candidate market × league whitelist entries for the restricted
+ * markets from the durable ledger.
+ *
+ * A segment becomes an enabled entry only when it has at least
+ * MIN_CALIBRATED_SEGMENT_SAMPLE unique settled legs and a positive average
+ * closing-line value over covered legs. Legs repeated across shadow strategy
+ * arms are deduped by fixture/market so parallel A/B research does not inflate
+ * the sample. The product whitelist stays static and empty until a review
+ * copies an entry across; this function is the evidence path, not auto-enable.
+ */
+export function deriveRestrictedMarketLeagueWhitelist(
+  ledger: LedgerFile,
+  fixturesById: Map<string, Fixture>
+): CalibratedMarketLeagueEntry[] {
+  interface Segment {
+    marketKey: string;
+    league: string;
+    sample: number;
+    covered: number;
+    clvSumPct: number;
+  }
+  const segments = new Map<string, Segment>();
+  const seen = new Set<string>();
+  const restricted = new Set<string>(RESTRICTED_TICKET_KEYS);
+
+  for (const ticket of ledger.tickets) {
+    if (ticket.status !== 'Win' && ticket.status !== 'Lost') continue;
+    for (const leg of ticket.legs) {
+      if (leg.priceQuality !== 'prematch') continue;
+      const fixture = fixturesById.get(leg.fixtureId);
+      if (!fixture) continue;
+      const legKey = `${leg.fixtureId}:${leg.marketId}`;
+      if (seen.has(legKey)) continue;
+
+      const market: MarketOption = {
+        id: leg.marketId,
+        marketType: leg.marketType,
+        label: leg.marketLabel,
+        odds: leg.odds,
+        impliedProbability: leg.impliedProbability,
+        rationale: leg.rationale,
+      };
+      const outcome = evaluateMarketSettlement(fixture, market);
+      if (!isDecidedSettlement(outcome) || outcome === 'Void') continue;
+      seen.add(legKey);
+
+      const key = resolveMarketSelection(market, fixture).key;
+      if (!restricted.has(key)) continue;
+
+      const league = fixture.competition?.trim() ?? '';
+      const segmentKey = `${key}|${league.toLowerCase()}`;
+      const segment = segments.get(segmentKey) ?? {
+        marketKey: key,
+        league,
+        sample: 0,
+        covered: 0,
+        clvSumPct: 0,
+      };
+      segments.set(segmentKey, segment);
+      segment.sample += 1;
+
+      if (
+        typeof leg.closingOdds !== 'number' ||
+        leg.closingOdds <= 1 ||
+        leg.odds <= 1 ||
+        !leg.placedPricedAt ||
+        !leg.closingPricedAt ||
+        !Number.isFinite(fixture.kickoffTimestamp)
+      ) {
+        continue;
+      }
+      const placedMs = Date.parse(leg.placedPricedAt);
+      const closingMs = Date.parse(leg.closingPricedAt);
+      const kickoffMs = fixture.kickoffTimestamp as number;
+      if (
+        !Number.isFinite(placedMs) ||
+        !Number.isFinite(closingMs) ||
+        placedMs >= kickoffMs ||
+        closingMs < placedMs ||
+        closingMs >= kickoffMs
+      ) {
+        continue;
+      }
+      segment.covered += 1;
+      segment.clvSumPct += (leg.odds / leg.closingOdds - 1) * 100;
+    }
+  }
+
+  return [...segments.values()]
+    .filter((segment) => segment.covered > 0)
+    .map((segment) => {
+      const clvPct =
+        Math.round((segment.clvSumPct / segment.covered) * 100) / 100;
+      return {
+        marketKey: segment.marketKey,
+        league: segment.league,
+        sample: segment.sample,
+        clvPct,
+        enabled:
+          segment.sample >= MIN_CALIBRATED_SEGMENT_SAMPLE &&
+          segment.covered >= MIN_CALIBRATED_SEGMENT_SAMPLE &&
+          clvPct > 0,
+      };
+    })
+    .sort(
+      (a, b) =>
+        a.marketKey.localeCompare(b.marketKey) || a.league.localeCompare(b.league)
+    );
 }
 
 /** Reads the durable ledger and archive once per cache window. */

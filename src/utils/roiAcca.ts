@@ -16,6 +16,12 @@ import { resolveMarketSelection } from './marketSelection.ts';
 import { resolveFeaturedPick } from './featuredPickSnapshot.ts';
 import { inferPriceQuality, isPreMatchFixture } from './priceQuality.ts';
 import {
+  checkAccaLegExposure,
+  findTicketOverlap,
+  legEv,
+  passesLegEvGate,
+} from './ticketPolicy.ts';
+import {
   guardTicket,
   MAX_RECOMMENDED_LEGS,
   ticketEconomics,
@@ -36,6 +42,12 @@ export interface RoiAccaOptions {
   targetOdds: number;
   maxLegs: number;
   nowMs?: number;
+  /**
+   * Legs already committed on other tickets for the same matchday. A promoted
+   * selection that shares a fixture or market with any of these is skipped so
+   * two tickets cannot double-count the same exposure.
+   */
+  existingLegs?: Array<{ fixtureId: string; marketId: string }>;
 }
 
 interface Candidate {
@@ -141,6 +153,20 @@ export function buildRoiAcca(
       });
       continue;
     }
+    const modelProbability =
+      typeof framework.pModel === 'number' && Number.isFinite(framework.pModel)
+        ? framework.pModel
+        : (candidate.market.fairProbability ?? 0) / 100;
+    if (!passesLegEvGate(candidate.market.odds, modelProbability)) {
+      rejected.push({
+        fixtureId: candidate.fixture.id,
+        marketId: candidate.market.id,
+        reason: `Leg EV ${
+          (legEv(candidate.market.odds, modelProbability) * 100).toFixed(1)
+        }% is below the hard model-EV gate.`,
+      });
+      continue;
+    }
     if (product >= options.targetOdds) {
       rejected.push({
         fixtureId: candidate.fixture.id,
@@ -165,7 +191,31 @@ export function buildRoiAcca(
       });
       continue;
     }
-    legs.push(legFromMarket(candidate.fixture, candidate.market));
+    const nextLeg = legFromMarket(candidate.fixture, candidate.market);
+    if (
+      options.existingLegs &&
+      findTicketOverlap(
+        [{ fixtureId: nextLeg.fixtureId, marketId: nextLeg.marketId }],
+        options.existingLegs
+      ).length > 0
+    ) {
+      rejected.push({
+        fixtureId: candidate.fixture.id,
+        marketId: candidate.market.id,
+        reason: 'Same match or market is already on another ticket today.',
+      });
+      continue;
+    }
+    const exposure = checkAccaLegExposure([...legs, nextLeg]);
+    if (!exposure.ok) {
+      rejected.push({
+        fixtureId: candidate.fixture.id,
+        marketId: candidate.market.id,
+        reason: `Exposure policy: ${exposure.violations.join(' ')}`,
+      });
+      continue;
+    }
+    legs.push(nextLeg);
     usedFixtureIds.add(candidate.fixture.id);
     product *= candidate.market.odds;
   }

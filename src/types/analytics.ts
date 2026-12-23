@@ -525,7 +525,7 @@ export interface TicketVariantConfig {
   strategy: AccaStrategy;
   /** The slip's "Min Odds" value, i.e. the builder target. */
   targetOdds: number;
-  /** Absent when the target decides the leg count (no leg cap). */
+  /** Absent when the target decides the leg count (policy cap: 5). */
   maxLegs?: number;
   description?: string;
 }

@@ -168,7 +168,7 @@ function loadSlateControls(): SlateControls {
   const defaults: SlateControls = {
     strategy: 'balanced',
     minOdds: DEFAULT_TICKET_MIN_ODDS,
-    maxLegs: 3,
+    maxLegs: 5,
     marketTier: null,
   };
   try {

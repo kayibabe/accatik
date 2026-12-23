@@ -36,21 +36,22 @@ function frameworkSummary(
 
 function marketFramework(
   marketId: string,
-  status: NonNullable<MarketOption['framework']>['status']
+  status: NonNullable<MarketOption['framework']>['status'],
+  pModel = 0.75
 ): NonNullable<MarketOption['framework']> {
   return {
     marketId,
     selectionKey: '1X2-H',
     status,
     reasonCodes: status === 'REJECTED' ? ['EDGE_BELOW_MIN'] : [],
-    pModel: 0.5,
-    pFair: 0.45,
-    edge: 0.05,
-    relativeEdge: 0.11,
-    ev: 0.05,
+    pModel,
+    pFair: 0.72,
+    edge: pModel - 0.72,
+    relativeEdge: 0.1,
+    ev: pModel * 2 - 1,
     evStress: 0.01,
-    pStress: 0.48,
-    fairOdds: 2,
+    pStress: Math.max(0.01, pModel - 0.03),
+    fairOdds: 1 / pModel,
     confidence: 'Medium',
     confidenceDowngrades: [],
     flags: [],
@@ -64,10 +65,19 @@ function marketFramework(
 }
 
 function qualifiedMarket(market: MarketOption): MarketOption {
+  const fairProbability = market.fairProbability ?? 75;
+  // The test model must clear the hard leg-EV gate at the quoted price.
+  const pModel =
+    market.framework?.pModel ??
+    Math.min(0.96, Math.max(fairProbability / 100, 1.08 / market.odds));
   return {
     ...market,
-    fairProbability: market.fairProbability ?? 75,
-    framework: market.framework ?? marketFramework(market.id, 'QUALIFIED'),
+    fairProbability,
+    framework: market.framework ?? {
+      ...marketFramework(market.id, 'QUALIFIED', pModel),
+      pFair: fairProbability / 100,
+      fairOdds: 1 / (fairProbability / 100),
+    },
   };
 }
 
@@ -83,8 +93,40 @@ function pricedFixture(id: string, odds: number, overrides: Partial<Fixture> = {
   });
 }
 
+const SPREAD_FAMILIES = [
+  { suffix: '1x2-h', type: '1X2' as const, label: 'Home FC Win' },
+  { suffix: 'ou-u25', type: 'Goals' as const, label: 'Under 2.5 Goals' },
+  { suffix: 'btts-yes', type: 'BTTS' as const, label: 'BTTS Yes' },
+  { suffix: 'dc-1x', type: 'Double Chance' as const, label: '1X (Home or Draw)' },
+  { suffix: 'dnb-h', type: 'Draw No Bet' as const, label: '1 (DNB)' },
+] as const;
+
+/** Diversified fixture: two per league and a cycling market family. */
+function spreadFixture(
+  index: number,
+  odds: number,
+  overrides: Partial<Fixture> = {}
+): Fixture {
+  const id = overrides.id ?? `s${index}`;
+  const family = SPREAD_FAMILIES[index % SPREAD_FAMILIES.length]!;
+  return makeFixture({
+    id,
+    competition: `League ${Math.floor(index / 2)}`,
+    status: 'Scheduled',
+    statusShort: 'NS',
+    score: { home: null, away: null },
+    markets: [
+      qualifiedMarket(makeMarket(`${id}-${family.suffix}`, odds, family.type, family.label)),
+    ],
+    framework: frameworkSummary('QUALIFIED'),
+    ...overrides,
+  });
+}
+
 test('builds a ticket that reaches the target without repeating a fixture', () => {
-  const fixtures = ['a', 'b', 'c', 'd', 'e'].map((id) => pricedFixture(id, 1.75));
+  const fixtures = ['a', 'b', 'c', 'd', 'e'].map((id, index) =>
+    spreadFixture(index, 1.75, { id })
+  );
 
   const legs = buildRecommendedAcca(fixtures, 5, 'balanced', 8);
 
@@ -92,23 +134,43 @@ test('builds a ticket that reaches the target without repeating a fixture', () =
   assert.equal(new Set(legs.map((leg) => leg.fixtureId)).size, legs.length);
 });
 
-test('keeps adding legs until the target or the pool runs out', () => {
+test('keeps adding legs until the target or the policy ceiling', () => {
   const fixtures = Array.from({ length: 10 }, (_, index) =>
-    pricedFixture(`f${index}`, 1.2)
+    spreadFixture(index, 1.2)
   );
 
-  // Open-ended: ten 1.20 legs never reach 100, so the builder takes every
-  // qualified fixture instead of stopping at a product cap.
-  const open = buildRecommendedAcca(fixtures, 100, 'balanced');
-  assert.equal(open.length, 10);
-  assert.ok(calculateTotalOdds(open) < 100);
+  // These 1.20 legs sit at 90% model probability, so the sixth-leg
+  // high-probability exception applies; a seventh leg is never admitted.
+  // 1.20^6 = 2.99, just short of a 3.00 target, so the policy ceiling decides.
+  const open = buildRecommendedAcca(fixtures, 3, 'balanced');
+  assert.equal(open.length, 6);
+  assert.ok(calculateTotalOdds(open) < 3);
 
   // An explicit budget is still honoured when a caller asks for one.
-  assert.equal(buildRecommendedAcca(fixtures, 100, 'balanced', 4).length, 4);
+  assert.equal(buildRecommendedAcca(fixtures, 3, 'balanced', 4).length, 4);
+});
+
+test('high-odds requests stop at three short legs instead of padding the ticket', () => {
+  const fixtures = Array.from({ length: 6 }, (_, index) =>
+    spreadFixture(index, 1.5)
+  );
+
+  const build = buildAccaToTargetOdds(
+    fixtures,
+    [],
+    10,
+    'balanced',
+    OPEN_ENDED_LEGS
+  );
+
+  assert.equal(build.legs.length, 3);
+  assert.equal(build.reached, false);
+  assert.equal(build.cappedAtLegs, true);
+  assert.ok(calculateTotalOdds(build.legs) < 10);
 });
 
 test('an unreachable target reports the exhausted pool, not a dead boost', () => {
-  const fixtures = ['a', 'b'].map((id) => pricedFixture(id, 1.3));
+  const fixtures = [0, 1].map((index) => spreadFixture(index, 1.3));
 
   const build = buildAccaToTargetOdds(fixtures, [], 5, 'balanced');
 
@@ -123,7 +185,7 @@ test('an unreachable target reports the exhausted pool, not a dead boost', () =>
 });
 
 test('a reachable target reports success', () => {
-  const fixtures = ['a', 'b', 'c'].map((id) => pricedFixture(id, 1.75));
+  const fixtures = [0, 1, 2].map((index) => spreadFixture(index, 1.75));
 
   const build = buildAccaToTargetOdds(fixtures, [], 5, 'balanced');
 
@@ -134,7 +196,7 @@ test('a reachable target reports success', () => {
 
 test('a leg budget that stops the build is not called an exhausted pool', () => {
   const fixtures = Array.from({ length: 5 }, (_, index) =>
-    pricedFixture(`f${index}`, 1.2)
+    spreadFixture(index, 1.2)
   );
 
   const build = buildAccaToTargetOdds(fixtures, [], 100, 'balanced', 2);
@@ -227,7 +289,10 @@ test('skips void fixtures and fixtures without prices', () => {
 
 test('never tops up a pre-match ticket with live or finished fixtures', () => {
   const upcoming = ['u1', 'u2', 'u3'].map((id, index) =>
-    pricedFixture(id, 1.5, { kickoffTimestamp: Date.UTC(2026, 10, 16, 16 + index) })
+    spreadFixture(index, 1.5, {
+      id,
+      kickoffTimestamp: Date.UTC(2026, 10, 16, 16 + index),
+    })
   );
   const finished = ['p1', 'p2'].map((id) =>
     makeFixture({
@@ -593,7 +658,10 @@ test('each leg carries the bookmaker that priced it', () => {
 
 test('the curated slip and the builder share one algorithm', () => {
   const fixtures = ['a', 'b', 'c', 'd'].map((id, index) =>
-    pricedFixture(id, 1.5, { kickoffTimestamp: Date.UTC(2026, 10, 16, 16 + index) })
+    spreadFixture(index, 1.5, {
+      id,
+      kickoffTimestamp: Date.UTC(2026, 10, 16, 16 + index),
+    })
   );
 
   assert.deepEqual(
@@ -661,7 +729,7 @@ test('the probability strategy orders legs from highest to lowest probability', 
       score: { home: null, away: null },
       markets: [
         {
-          ...qualifiedMarket(makeMarket('out-1x2-h', 2.4, '1X2', 'Out Win')),
+          ...qualifiedMarket(makeMarket('out-btts-yes', 2.4, 'BTTS', 'BTTS Yes')),
           fairProbability: 72,
         },
       ],
@@ -682,33 +750,62 @@ test('the probability strategy orders legs from highest to lowest probability', 
 });
 
 test('the most likely picks are kept even when the target is unreachable', () => {
-  const make = (id: string, likelyOdds: number, likelyFair: number, longOdds: number, longFair: number) =>
+  interface TestMarket {
+    suffix: string;
+    type: '1X2' | 'Goals' | 'BTTS' | 'Double Chance';
+    label: string;
+    odds: number;
+    fair: number;
+  }
+  const make = (
+    id: string,
+    competition: string,
+    likely: TestMarket,
+    long: TestMarket
+  ) =>
     makeFixture({
       id,
+      competition,
       status: 'Scheduled',
       statusShort: 'NS',
       score: { home: null, away: null },
-      markets: [
-        {
-          ...makeMarket(`${id}-1x2-h`, likelyOdds, '1X2', `${id} Win`),
-          fairProbability: likelyFair,
-          framework: marketFramework(`${id}-1x2-h`, 'QUALIFIED'),
-        },
-        {
-          ...makeMarket(`${id}-ou-25`, longOdds, 'Goals', 'Over 2.5 Goals'),
-          fairProbability: longFair,
-          framework: marketFramework(`${id}-ou-25`, 'QUALIFIED'),
-        },
-      ],
+      markets: [likely, long].map((market) => {
+        const marketId = `${id}-${market.suffix}`;
+        const pModel = Math.min(
+          0.96,
+          Math.max(market.fair / 100 + 0.08, 1.1 / market.odds)
+        );
+        return {
+          ...makeMarket(marketId, market.odds, market.type, market.label),
+          fairProbability: market.fair,
+          framework: marketFramework(marketId, 'QUALIFIED', pModel),
+        };
+      }),
       framework: frameworkSummary('QUALIFIED'),
     });
 
   // Pick order is a, b, c. The target is unreachable inside three legs, and
   // the builder must leave it unmet rather than upgrading to 3.00 longshots.
+  // Market families and leagues are diversified so the exposure policy holds.
   const fixtures = [
-    make('a', 1.18, 80.9, 3.0, 33),
-    make('b', 1.3, 73.5, 2.4, 40),
-    make('c', 1.42, 72, 2.0, 47),
+    make(
+      'a',
+      'League A',
+      { suffix: '1x2-h', type: '1X2', label: 'Home Win', odds: 1.18, fair: 80.9 },
+      { suffix: 'ou-25', type: 'Goals', label: 'Over 2.5 Goals', odds: 3.0, fair: 33 }
+    ),
+    make(
+      'b',
+      'League B',
+      { suffix: 'btts-yes', type: 'BTTS', label: 'BTTS Yes', odds: 1.3, fair: 73.5 },
+      { suffix: '1x2-h', type: '1X2', label: 'Home Win', odds: 2.4, fair: 40 }
+    ),
+    make(
+      'c',
+      'League C',
+      { suffix: 'ou-u25', type: 'Goals', label: 'Under 2.5 Goals', odds: 1.42, fair: 72 },
+      { suffix: 'dc-1x', type: 'Double Chance', label: '1X (Home or Draw)', odds: 2.0, fair: 47 }
+    ),
   ];
 
   const legs = buildRecommendedAcca(fixtures, 12, 'probability', 5);
@@ -736,7 +833,7 @@ test('probability legs carry the de-vigged value through to the ticket', () => {
       makeMarket('carry-ou-25', 1.25, 'Goals', 'Over 2.5 Goals'),
     ]).map((market) => ({
       ...market,
-      framework: marketFramework(market.id, 'QUALIFIED'),
+      framework: marketFramework(market.id, 'QUALIFIED', 0.9),
     })),
     framework: frameworkSummary('QUALIFIED'),
   });

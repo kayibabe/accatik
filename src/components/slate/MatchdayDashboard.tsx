@@ -131,6 +131,26 @@ function ticketPickLabel(ticket: LedgerTicket): string {
     : shown;
 }
 
+/**
+ * Display identity for a settled pick. The shadow ledger records the same
+ * selection once per strategy variant, so the digest groups identical legs at
+ * the same date, status and price instead of printing the same row five times.
+ */
+function settledPickIdentity(ticket: LedgerTicket): string {
+  const legs = ticket.legs
+    .map((leg) => `${leg.fixtureId}:${leg.marketId}`)
+    .sort()
+    .join('|');
+  return `${ticket.dateIso}|${ticket.status}|${ticket.totalOdds.toFixed(2)}|${legs}`;
+}
+
+interface SettledPickGroup {
+  key: string;
+  ticket: LedgerTicket;
+  tickets: number;
+  net: number;
+}
+
 const DASHBOARD_PICK_ACCESSORS: SortAccessors<ScoredPickRow> = {
   kickoff: (row) => row.kickoffTimestamp,
   fixture: (row) => `${row.fixture.homeTeam} ${row.fixture.awayTeam}`,
@@ -234,18 +254,28 @@ export function MatchdayDashboard({
     ? `${shortIsoDate(analytics.firstDateIso)} – ${shortIsoDate(analytics.lastDateIso)}`
     : null;
 
-  const recentSettled = useMemo(
-    () =>
-      (ledger?.recent ?? [])
-        .filter((ticket) => ticketNetUnits(ticket) !== null)
-        .sort((a, b) =>
-          (b.settledAt ?? b.createdAt).localeCompare(
-            a.settledAt ?? a.createdAt
-          )
+  const recentSettled = useMemo(() => {
+    const groups = new Map<string, SettledPickGroup>();
+    for (const ticket of ledger?.recent ?? []) {
+      const net = ticketNetUnits(ticket);
+      if (net === null) continue;
+      const key = settledPickIdentity(ticket);
+      const group = groups.get(key);
+      if (group) {
+        group.tickets += 1;
+        group.net += net;
+      } else {
+        groups.set(key, { key, ticket, tickets: 1, net });
+      }
+    }
+    return [...groups.values()]
+      .sort((a, b) =>
+        (b.ticket.settledAt ?? b.ticket.createdAt).localeCompare(
+          a.ticket.settledAt ?? a.ticket.createdAt
         )
-        .slice(0, 6),
-    [ledger]
-  );
+      )
+      .slice(0, 6);
+  }, [ledger]);
 
   const ledgerRange =
     ledger && ledger.availableDates.length > 0
@@ -702,11 +732,11 @@ export function MatchdayDashboard({
             <div className="rounded-xl border border-slate-200 bg-white">
               {recentSettled.length > 0 ? (
                 <ul className="divide-y divide-slate-100">
-                  {recentSettled.map((ticket) => {
-                    const net = ticketNetUnits(ticket);
+                  {recentSettled.map((group) => {
+                    const { ticket, tickets, net } = group;
                     return (
                       <li
-                        key={ticket.id}
+                        key={group.key}
                         className="flex items-start justify-between gap-3 px-3.5 py-2.5"
                       >
                         <div className="min-w-0 flex-1">
@@ -731,16 +761,25 @@ export function MatchdayDashboard({
                             <span className="font-mono tabular-nums text-slate-600">
                               {formatOddsValue(ticket.totalOdds, format)}
                             </span>
+                            {tickets > 1 && (
+                              <span
+                                className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-500"
+                                title={`${tickets} shadow tickets tracked this same selection at a flat 1u stake`}
+                              >
+                                ×{tickets}
+                              </span>
+                            )}
                           </p>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
                           <SettlementLabel status={ticket.status} past />
                           <span
-                            className={`font-mono text-xs font-semibold tabular-nums ${
-                              net === null
-                                ? 'text-slate-500'
-                                : pnlTone(net)
-                            }`}
+                            className={`font-mono text-xs font-semibold tabular-nums ${pnlTone(net)}`}
+                            title={
+                              tickets > 1
+                                ? `Combined result of ${tickets} flat 1u shadow tickets on the same selection`
+                                : undefined
+                            }
                           >
                             {fmtUnits(net)}
                           </span>

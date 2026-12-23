@@ -176,7 +176,8 @@ const RESULT_TTL_MS = 1000 * 60;
 
 /** Defaults chosen from the clean-sample replay, not from the old 5.00+ habit. */
 export const DEFAULT_TARGET_ODDS = 2.8;
-export const DEFAULT_MAX_LEGS = 3;
+/** Standard 2–5 leg shape; a sixth leg is only built at 85%+ average probability. */
+export const DEFAULT_MAX_LEGS = MAX_RECOMMENDED_LEGS;
 export const MIN_TARGET_ODDS = 1.5;
 export const MAX_TARGET_ODDS = 100;
 export const MAX_LEG_LIMIT = 5;
@@ -464,7 +465,7 @@ export function parseTargetOdds(value: unknown): number {
   );
 }
 
-/** Accepts a leg budget of 1–5 and falls back to the balanced 3-leg shape. */
+/** Accepts a leg budget of 1–5 and falls back to the 5-leg policy default. */
 export function parseMaxLegs(value: unknown): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) return DEFAULT_MAX_LEGS;
@@ -2314,8 +2315,8 @@ export async function getAiAccumulator(
 ): Promise<ApiResult<AiAccumulatorResponse | ErrorBody>> {
   const request = readAiRequest(body);
   const source = asRecord(body);
-  const targetOdds = parseTargetOdds(source.targetOdds ?? 2.8);
-  const maxLegs = parseMaxLegs(source.maxLegs ?? 3);
+  const targetOdds = parseTargetOdds(source.targetOdds ?? DEFAULT_TARGET_ODDS);
+  const maxLegs = parseMaxLegs(source.maxLegs);
   const minScore = parseMinScore(source.minScore);
 
   try {

@@ -13,7 +13,7 @@ export type AiRiskMode = 'conservative' | 'balanced' | 'aggressive';
  * Hard ceiling for AI desk accumulators. Shared by the browser and the server
  * so the copy, the request and the built ticket can never disagree.
  */
-export const AI_MAX_ACCUMULATOR_LEGS = 3;
+export const AI_MAX_ACCUMULATOR_LEGS = 5;
 
 /** Settled Brier evidence for one canonical selection. */
 export interface AiPickCalibration {
@@ -140,6 +140,14 @@ export interface AiTicketLeg {
   odds: number;
   pModel: number;
   pStress: number;
+  /** De-vigged market probability at decision time (fraction). */
+  pFair?: number;
+  /** Canonical selection key used by settlement and policy. */
+  selectionKey?: string;
+  /** Model expected value of this leg: pModel × odds − 1. */
+  ev?: number;
+  evStress?: number;
+  bookmaker?: string | null;
   aiScore: number;
   band: AiConfidenceBand;
 }
@@ -155,12 +163,22 @@ export interface AiAccumulatorResponse {
   totalOdds: number;
   /** Product of leg decision probabilities (fraction). */
   hitProbability: number;
+  /** Product of leg model probabilities (fraction). */
+  jointProbability?: number;
+  /** Fair combined odds for the joint model probability. */
+  fairOdds?: number | null;
   /** Break-even probability at the quoted price (fraction). */
   breakEvenProbability: number;
   /** Combined stressed EV as a fraction. */
   evStress: number;
+  /** Ticket EV computed from model probabilities: jointProbability × odds − 1. */
+  ticketEv?: number;
   /** Fraction of bankroll suggested by capped fractional Kelly. */
   stakePct: number;
+  /** True when the ticket is capped as a small lottery ticket. */
+  lottery?: boolean;
+  /** True when the empty result is the policy's "no value" answer. */
+  noValue?: boolean;
   targetReached: boolean;
   reason: string;
   risks: string[];
@@ -228,4 +246,60 @@ export interface AiPerformanceResponse {
   rows: AiPerformanceRow[];
   /** The same settled record split by snapshot origin. */
   bySource: AiPerformanceSourceRow[];
+  /** Archived AI Desk accumulator tickets graded under the same archive. */
+  accumulators: AiAccumulatorPerformance;
+}
+
+/** One segment of archived AI Desk accumulator performance. */
+export interface AiAccumulatorPerformanceRow {
+  key: string;
+  label: string;
+  settled: number;
+  /** Settled legs across decided tickets in this segment. */
+  legs: number;
+  wins: number;
+  losses: number;
+  voids: number;
+  hitRate: number | null;
+  roiPct: number | null;
+  profitUnits: number;
+  avgOdds: number | null;
+  avgLegs: number | null;
+  avgJointProbabilityPct: number | null;
+  /** Brier score of the joint model probability on fully decided tickets. */
+  brierModel: number | null;
+  /** Brier score of the joint de-vigged market probability, when every leg had one. */
+  brierFair: number | null;
+  logLossModel: number | null;
+  logLossFair: number | null;
+  /** Tickets with both placed and closing prices observed. */
+  clvSample: number;
+  /** Average beat/miss versus the closing total, in percent. */
+  avgClvPct: number | null;
+}
+
+export interface AiAccumulatorPerformance {
+  sample: {
+    snapshots: number;
+    archivedTickets: number;
+    dedupedTickets: number;
+    settled: number;
+    wins: number;
+    losses: number;
+    voids: number;
+    pending: number;
+    clvTickets: number;
+  };
+  /** Overall row first, then joint-probability buckets. */
+  rows: AiAccumulatorPerformanceRow[];
+  byMarket: AiAccumulatorPerformanceRow[];
+  byLeague: AiAccumulatorPerformanceRow[];
+  byOddsBand: AiAccumulatorPerformanceRow[];
+  byLegCount: AiAccumulatorPerformanceRow[];
+  /**
+   * Segments with at least 100 settled legs and negative CLV, flagged for
+   * down-weighting or temporary removal from automatic selection. The flag is
+   * advisory until a segment review confirms the loss out of sample.
+   */
+  flaggedSegments: string[];
 }

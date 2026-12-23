@@ -21,6 +21,7 @@ import type {
 import { buildRecommendedAcca } from '../../src/utils/accaEngine.ts';
 import {
   calculateTotalOdds,
+  evaluateMarketSettlement,
   evaluateTicketSettlement,
 } from '../../src/utils/accaMath.ts';
 import { combinedFairProbability } from '../../src/utils/probability.ts';
@@ -32,6 +33,14 @@ import { STRATEGY_LABELS } from '../../src/utils/strategy.ts';
 import { confidencePasses } from '../../src/framework/qualification.ts';
 import { guardTicket, MAX_RECOMMENDED_LEGS } from '../../src/utils/ticketGuard.ts';
 import { hasTicketFairProbability } from '../../src/utils/marketPolicy.ts';
+import {
+  accaLegEv,
+  accaLegProbability,
+  checkTicketExposure,
+  evaluateTicketPolicy,
+  marketFamily,
+  suggestTicketStake,
+} from '../../src/utils/ticketPolicy.ts';
 import { TICKET_SHAPES } from '../../src/utils/ticketShapes.ts';
 import { readArchivedSlate } from './slateArchive.ts';
 
@@ -51,10 +60,10 @@ const STRATEGIES: AccaStrategy[] = [
   'goals',
   'probability',
 ];
-// Only budgets inside the product's three-leg cap are recorded. The 4/6/8
-// leg budgets proved the "more legs = worse" claim (-48.9% ROI, t = -6.8);
-// the claim is established, so the ledger stops generating new counterexamples.
-const LEG_BUDGETS = [2, 3] as const;
+// Budgets inside the 2–5 leg policy are recorded so each shape can be graded
+// side by side. A sixth leg is only ever built when average probability is
+// 85%+, so there is no separate six-leg shadow budget to enumerate.
+const LEG_BUDGETS = [2, 3, 4, 5] as const;
 const OPEN_STATUSES: SettlementStatus[] = ['Pending', 'Live'];
 
 function ledgerFile(): string {
@@ -189,13 +198,29 @@ function asLedgerLegs(
   legs: AccaLeg[],
   fixturesById: Map<string, Fixture>
 ): LedgerLeg[] {
-  return legs.map((leg) => ({
-    ...leg,
-    priceQuality: fixturesById.has(leg.fixtureId)
-      ? inferPriceQuality(fixturesById.get(leg.fixtureId) as Fixture)
-      : 'unknown',
-    placedPricedAt: fixturesById.get(leg.fixtureId)?.pricedAt,
-  }));
+  return legs.map((leg) => {
+    const probability = accaLegProbability(leg);
+    const noVig =
+      typeof leg.fairProbability === 'number' &&
+      Number.isFinite(leg.fairProbability)
+        ? leg.fairProbability / 100
+        : null;
+    return {
+      ...leg,
+      priceQuality: fixturesById.has(leg.fixtureId)
+        ? inferPriceQuality(fixturesById.get(leg.fixtureId) as Fixture)
+        : 'unknown',
+      placedPricedAt: fixturesById.get(leg.fixtureId)?.pricedAt,
+      modelProbability: probability,
+      noVigProbability: noVig,
+      ev: accaLegEv(leg),
+      marketFamily: marketFamily({
+        marketType: leg.marketType,
+        marketLabel: leg.marketLabel,
+        selectionKey: leg.framework?.selectionKey,
+      }),
+    };
+  });
 }
 
 /**
@@ -286,6 +311,17 @@ function makeTicket(
   // The gate is measured, not enforced: the ledger must keep every leg budget
   // so the "more legs = worse" claim stays falsifiable.
   const guard = guardTicket(legs);
+  const policy = evaluateTicketPolicy(
+    legs.map((leg) => ({
+      odds: leg.odds,
+      probability: accaLegProbability(leg) ?? (leg.odds > 1 ? 1 / leg.odds : 0),
+    }))
+  );
+  const stake = suggestTicketStake({
+    probability: policy.jointProbability,
+    odds: policy.totalOdds,
+  });
+  const exposure = checkTicketExposure(legs);
   return {
     id: ticketId(dateIso, kind, label, legs),
     dateIso,
@@ -308,6 +344,14 @@ function makeTicket(
     guardRecommended: guard.recommended,
     guardEdgePts: guard.economics.edgePts,
     guardLegCap: guard.legs.length,
+    jointProbability: policy.jointProbability,
+    fairOdds: policy.fairOdds,
+    ticketEv: policy.ev,
+    legEvGatePassed: guard.legEvGatePassed,
+    exposureOk: exposure.ok,
+    stakePct: stake.stakePct,
+    kellyStakePct: stake.kellyPct,
+    lottery: stake.lottery,
     gates: ticketGates(legs),
     legs,
   };
@@ -654,6 +698,15 @@ function applySettlements(
         ? settlement.settledReturn
         : 0;
     ticket.settledAt = new Date().toISOString();
+    for (const leg of ticket.legs) {
+      const fixture = byId.get(leg.fixtureId);
+      if (!fixture) continue;
+      leg.result = evaluateMarketSettlement(fixture, {
+        id: leg.marketId,
+        label: leg.marketLabel,
+        marketType: leg.marketType,
+      });
+    }
 
     // Never backfill a missing closing quote with the placed price: that
     // would make unobserved legs look like exactly zero CLV.

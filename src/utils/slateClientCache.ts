@@ -34,7 +34,7 @@ export interface SlateCacheControls {
 const DEFAULT_CONTROLS: Required<SlateCacheControls> = {
   strategy: 'balanced',
   minOdds: 2.8,
-  maxLegs: 3,
+  maxLegs: 5,
   marketTier: null,
 };
 

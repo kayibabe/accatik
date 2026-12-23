@@ -11,7 +11,10 @@ import type {
   LedgerLeg,
   LedgerTicket,
 } from '../../src/types/ledger.ts';
-import { computeMarketCalibration } from './marketCalibration.ts';
+import {
+  computeMarketCalibration,
+  deriveRestrictedMarketLeagueWhitelist,
+} from './marketCalibration.ts';
 
 function finishedFixture(id: string, home: number, away: number): Fixture {
   return {
@@ -149,4 +152,52 @@ test('missing archive fixtures and void outcomes contribute no calibration recor
   };
 
   assert.deepEqual(computeMarketCalibration(ledger, fixtures), {});
+});
+
+test('restricted whitelist needs 100 unique settled legs and positive CLV', () => {
+  const fixtures = new Map<string, Fixture>();
+  const legs: LedgerLeg[] = [];
+  for (let index = 0; index < 100; index += 1) {
+    const id = `f${index}`;
+    fixtures.set(id, {
+      ...finishedFixture(id, 2, 1),
+      kickoffTimestamp: Date.UTC(2026, 10, 22, 16),
+    });
+    const marketId = `${id}-o05`;
+    legs.push({
+      fixtureId: id,
+      homeTeam: 'Home FC',
+      awayTeam: 'Away FC',
+      competition: 'Premier League',
+      matchDate: '22 Nov 2026',
+      kickoffTime: '18:00 CAT',
+      marketId,
+      marketLabel: 'Over 0.5 Goals',
+      marketType: 'Goals',
+      odds: 1.4,
+      impliedProbability: 71.4,
+      rationale: 'test leg',
+      priceQuality: 'prematch',
+      closingOdds: 1.5,
+      placedPricedAt: '2026-11-22T10:00:00.000Z',
+      closingPricedAt: '2026-11-22T15:00:00.000Z',
+    });
+  }
+  const ledger: LedgerFile = {
+    version: 1,
+    updatedAt: '2026-11-22T18:00:00.000Z',
+    // A second shadow arm repeating the same legs must not inflate the sample.
+    tickets: [
+      ticket('t1', legs, 'Win'),
+      ticket('t2', legs, 'Win'),
+    ],
+  };
+
+  const entries = deriveRestrictedMarketLeagueWhitelist(ledger, fixtures);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].marketKey, 'GOALS-O0.5');
+  assert.equal(entries[0].league, 'Premier League');
+  assert.equal(entries[0].sample, 100);
+  assert.ok(entries[0].clvPct < 0);
+  assert.equal(entries[0].enabled, false);
 });

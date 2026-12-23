@@ -35,14 +35,14 @@ type ReplayTab = 'shape' | 'strategy' | 'odds' | 'legs';
 
 const TABS: Array<{ id: ReplayTab; label: string; hint: string }> = [
   { id: 'shape', label: 'Ticket shapes', hint: 'The presets on the slip' },
-  { id: 'strategy', label: 'Strategy', hint: 'Current target held fixed; no leg cap' },
-  { id: 'odds', label: 'Min odds', hint: 'Current strategy held fixed; no leg cap' },
+  { id: 'strategy', label: 'Strategy', hint: 'Current target held fixed; auto legs capped at 5' },
+  { id: 'odds', label: 'Min odds', hint: 'Current strategy held fixed; auto legs capped at 5' },
   { id: 'legs', label: 'Leg budget', hint: 'Historical leg-budget sensitivity' },
 ];
 
-/** Open-ended variants carry no maxLegs; a fixed budget still shows as a count. */
+/** Auto legs show the 5-leg policy cap; a fixed budget still shows as a count. */
 function legsLabel(maxLegs?: number): string {
-  return maxLegs === undefined ? 'no leg cap' : `${maxLegs} legs`;
+  return maxLegs === undefined ? 'auto (max 5)' : `${maxLegs} legs`;
 }
 
 function rowsForTab(data: TicketReplayResponse, tab: ReplayTab): TicketReplayRow[] {

@@ -327,7 +327,7 @@ test('the model controls drive the briefing and slip requests', async () => {
   assert.ok(build, 'the button requests a slip');
   assert.equal(build.body?.riskMode, 'conservative');
   assert.equal(build.body?.minScore, 70);
-  assert.equal(build.body?.maxLegs, 3);
+  assert.equal(build.body?.maxLegs, 5);
   assert.equal(build.body?.targetOdds, 2.5);
 });
 

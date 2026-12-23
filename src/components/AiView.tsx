@@ -61,9 +61,9 @@ const MARKET_OPTIONS = [
 ];
 
 const RISK_OPTIONS: Array<{ value: AiRiskMode; label: string }> = [
-  { value: 'conservative', label: 'Conservative · high/solid only' },
-  { value: 'balanced', label: 'Balanced · moderate allowed' },
-  { value: 'aggressive', label: 'Wide · include speculative' },
+  { value: 'conservative', label: 'Conservative · High/Solid only · 1 per league' },
+  { value: 'balanced', label: 'Balanced · Moderate allowed · 2–5 legs' },
+  { value: 'aggressive', label: 'Wide · Speculative allowed · hard EV gate still applies' },
 ];
 
 const pct = (value: number, digits = 1): string => `${(value * 100).toFixed(digits)}%`;
@@ -156,7 +156,7 @@ function DecisionChain({ pick }: { pick: AiPick | null }) {
       key: 'stake',
       label: 'Stake',
       value: pick ? pct(pick.stakePct, 2) : '—',
-      detail: 'quarter-Kelly, capped at 2%',
+      detail: 'quarter-Kelly, capped at 1%',
       tone: 'text-slate-900',
       infoKey: 'stake',
     },
@@ -880,7 +880,7 @@ export function AiView({
                       disabled={!canApplyTicket}
                       title={
                         canApplyTicket
-                          ? `Add all ${picks.length} visible picks to a wide research slip; the three-leg recommendation cap is not applied`
+                          ? `Add all ${picks.length} visible picks to a wide research slip; the 2–5 leg recommendation policy is not applied`
                           : 'Load the matchday slate first'
                       }
                       className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
@@ -1014,7 +1014,7 @@ export function AiView({
                             type="button"
                             onClick={() => onApplyTicket([toLeg(pick)])}
                             disabled={!canApplyTicket}
-                            title={canApplyTicket ? 'Add to a wide research slip; the three-leg recommendation cap is not applied' : 'Load the matchday slate first'}
+                            title={canApplyTicket ? 'Add to a wide research slip; the 2–5 leg recommendation policy is not applied' : 'Load the matchday slate first'}
                             className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
                           >
                             Add to slip
@@ -1038,7 +1038,7 @@ export function AiView({
             <div className="lg:col-span-5 min-w-0 space-y-3">
               <DataCard
                 title="Research slip builder"
-                subtitle="Auto-built from the picks above the bar · capped at three legs · construction only"
+                subtitle="Auto-built from the picks above the bar · hard leg EV ≥4%, joint probability ≥20%, 2–5 legs · construction only"
                 actions={
                   visibleTicket ? (
                     <button
@@ -1092,21 +1092,26 @@ export function AiView({
 
                     <div className="grid grid-cols-2 gap-2">
                       <div className="rounded-lg border border-slate-200 p-2.5">
-                        <p className="text-xs text-slate-500">Stressed hit chance</p>
-                        <p className="font-mono text-lg font-bold text-slate-900">{pct(visibleTicket.hitProbability)}</p>
+                        <p className="text-xs text-slate-500">Joint model chance</p>
+                        <p className="font-mono text-lg font-bold text-slate-900">
+                          {pct(visibleTicket.jointProbability ?? visibleTicket.hitProbability)}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          fair odds {visibleTicket.fairOdds ? visibleTicket.fairOdds.toFixed(2) : '-'} · stressed {pct(visibleTicket.hitProbability)}
+                        </p>
                       </div>
                       <div className="rounded-lg border border-slate-200 p-2.5">
                         <p className="text-xs text-slate-500">Break-even</p>
                         <p className="font-mono text-lg font-bold text-slate-900">{pct(visibleTicket.breakEvenProbability)}</p>
                       </div>
                       <div className="rounded-lg border border-slate-200 p-2.5">
-                        <p className="text-xs text-slate-500">Stressed EV · price check</p>
+                        <p className="text-xs text-slate-500">Ticket EV · stressed {pct(visibleTicket.evStress)}</p>
                         <p className="font-mono text-lg font-bold text-slate-900">
-                          {pct(visibleTicket.evStress)}
+                          {pct(visibleTicket.ticketEv ?? visibleTicket.evStress)}
                         </p>
                       </div>
                       <div className="rounded-lg border border-slate-200 p-2.5">
-                        <p className="text-xs text-slate-500">Kelly stake</p>
+                        <p className="text-xs text-slate-500">Quarter-Kelly stake</p>
                         <p className="font-mono text-lg font-bold text-slate-900">{pct(visibleTicket.stakePct, 2)}</p>
                       </div>
                     </div>
@@ -1153,7 +1158,7 @@ export function AiView({
                         type="button"
                         onClick={() => onApplyTicket(visibleTicket.legs)}
                         disabled={!canApplyTicket}
-                        title={canApplyTicket ? 'Load into a wide research slip; the three-leg recommendation cap is not applied' : 'Load the matchday slate first'}
+                        title={canApplyTicket ? 'Load into a wide research slip; the 2–5 leg recommendation policy is not applied' : 'Load the matchday slate first'}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60 cursor-pointer"
                       >
                         <Ticket className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1187,9 +1192,12 @@ export function AiView({
                   </p>
                   <p className="flex gap-2">
                     <Layers3 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
-                    The generated research slip is capped at three legs from separate matches, penalises
-                    shared competitions, and sizes stakes with quarter-Kelly capped at 2% per pick and
-                    1% per slip.
+                    The generated research slip uses 2–5 legs from separate matches
+                    (one per match, max two per league, three market types preferred),
+                    enforces a hard per-leg EV gate (p × odds − 1 ≥ 4%, +7% below 1.25),
+                    ~20% joint probability and +5% ticket EV, and sizes stakes with
+                    quarter-Kelly capped at 1% per slip (0.25% for small lottery
+                    tickets; 3% daily total).
                   </p>
                   <p className="flex gap-2">
                     <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />

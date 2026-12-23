@@ -511,6 +511,10 @@ test('accumulator respects risk bands, fixture uniqueness and competition caps',
   const home = aiPick({ fixtureId: 'a', competition: 'League A', odds: 2.2, pStress: 0.55 });
   const solid = aiPick({
     fixtureId: 'b',
+    marketId: 'b-btts-yes',
+    marketType: 'BTTS',
+    selectionKey: 'BTTS-YES',
+    label: 'BTTS Yes',
     competition: 'League B',
     odds: 2,
     pStress: 0.56,
@@ -571,7 +575,7 @@ test('accumulator respects risk bands, fixture uniqueness and competition caps',
     riskMode: 'conservative',
   });
   assert.equal(sameFixture.legs.length, 0);
-  assert.match(sameFixture.reason, /No qualifying selections/);
+  assert.match(sameFixture.reason, /No value today/);
 });
 
 test('the slip builder draws from the same list as the desk', () => {
@@ -585,7 +589,10 @@ test('the slip builder draws from the same list as the desk', () => {
   });
   const qualified = aiPick({
     fixtureId: 'qualified',
-    marketId: 'qualified-1x2-h',
+    marketId: 'qualified-btts-yes',
+    marketType: 'BTTS',
+    selectionKey: 'BTTS-YES',
+    label: 'BTTS Yes',
     competition: 'League B',
     odds: 2,
     pStress: 0.56,
@@ -617,14 +624,20 @@ test('the model-score bar keeps accumulator legs inside the visible shortlist', 
   });
   const secondHigh = aiPick({
     fixtureId: 'second-high',
-    marketId: 'second-high-1x2-h',
+    marketId: 'second-high-btts-yes',
+    marketType: 'BTTS',
+    selectionKey: 'BTTS-YES',
+    label: 'BTTS Yes',
     competition: 'League B',
     aiScore: 75,
   });
   // A stronger leg that the unfiltered builder would always prefer.
   const low = aiPick({
     fixtureId: 'low',
-    marketId: 'low-1x2-h',
+    marketId: 'low-ou-25',
+    marketType: 'Goals',
+    selectionKey: 'GOALS-O2.5',
+    label: 'Over 2.5 Goals',
     competition: 'League C',
     odds: 3,
     pStress: 0.75,
@@ -652,64 +665,87 @@ test('the model-score bar keeps accumulator legs inside the visible shortlist', 
   assert.match(empty.reason, /model-score bar of 90/);
 });
 
-test('AI accumulator can use three legs when the target needs them', () => {
-  // Strong per-leg confidence keeps the combined chance above the conservative
-  // hit-probability floor, so the three-leg ceiling is genuinely reachable.
-  const picks = Array.from({ length: 6 }, (_, index) =>
-    aiPick({
+test('AI accumulator uses the five-leg policy ceiling without padding past the target', () => {
+  // Strong per-leg confidence keeps the joint chance above the conservative
+  // floor, while varied market families satisfy the exposure policy.
+  const families = [
+    { marketType: '1X2' as const, selectionKey: '1X2-H', label: 'Home Win', suffix: '1x2-h' },
+    { marketType: 'BTTS' as const, selectionKey: 'BTTS-YES', label: 'BTTS Yes', suffix: 'btts-yes' },
+    { marketType: 'Goals' as const, selectionKey: 'GOALS-O2.5', label: 'Over 2.5 Goals', suffix: 'ou-25' },
+  ];
+  const picks = Array.from({ length: 6 }, (_, index) => {
+    const family = families[index % families.length]!;
+    return aiPick({
       fixtureId: `five-${index}`,
-      marketId: `five-${index}-1x2-h`,
+      marketId: `five-${index}-${family.suffix}`,
+      marketType: family.marketType,
+      selectionKey: family.selectionKey,
+      label: family.label,
       competition: `League ${index}`,
       odds: 2,
+      pModel: 0.78,
       pStress: 0.8,
-    })
-  );
-
-  const ticket = buildAiAccumulator({
+    });
+  });
+  const base = {
     dateIso: '2026-11-22',
     picks,
+    riskMode: 'conservative' as const,
+  };
+
+  // 2^3 = 8 reaches the target with a higher joint chance than padding to five.
+  const short = buildAiAccumulator({
+    ...base,
     targetOdds: 8,
     maxLegs: MAX_AI_ACCUMULATOR_LEGS,
-    riskMode: 'conservative',
   });
+  assert.equal(short.maxLegs, MAX_AI_ACCUMULATOR_LEGS);
+  assert.equal(short.legs.length, 3);
+  assert.ok(short.totalOdds >= 8);
+  assert.ok((short.jointProbability ?? 0) >= 0.2);
+  assert.equal(short.targetReached, true);
 
-  assert.equal(ticket.maxLegs, MAX_AI_ACCUMULATOR_LEGS);
-  assert.equal(ticket.legs.length, MAX_AI_ACCUMULATOR_LEGS);
-  assert.equal(new Set(ticket.legs.map((leg) => leg.fixtureId)).size, MAX_AI_ACCUMULATOR_LEGS);
-  assert.ok(ticket.totalOdds >= 8);
-  assert.ok(ticket.hitProbability >= 0.12);
-  assert.equal(ticket.targetReached, true);
-
-  const overBudget = buildAiAccumulator({
-    dateIso: '2026-11-22',
-    picks,
-    targetOdds: 8,
+  // A 20.00+ target is a high-odds short-ticket/lottery request: it must not
+  // pad the ticket out to five legs just to chase the headline price.
+  const long = buildAiAccumulator({
+    ...base,
+    targetOdds: 20,
     maxLegs: 8,
-    riskMode: 'conservative',
   });
-  assert.equal(overBudget.maxLegs, MAX_AI_ACCUMULATOR_LEGS);
-  assert.equal(overBudget.legs.length, MAX_AI_ACCUMULATOR_LEGS);
+  assert.equal(long.maxLegs, MAX_AI_ACCUMULATOR_LEGS);
+  assert.ok(long.legs.length <= 3);
+  assert.ok(long.legs.length >= 2);
+  assert.equal(
+    new Set(long.legs.map((leg) => leg.fixtureId)).size,
+    long.legs.length
+  );
+  assert.equal(long.targetReached, false);
+  assert.ok(long.risks.some((risk) => risk.includes('High-odds request capped at 3 legs')));
 });
 
 test('aggressive risk mode admits speculative picks that conservative mode rejects', () => {
   const high = aiPick({
     fixtureId: 'h',
     odds: 1.8,
+    pModel: 0.65,
     pStress: 0.62,
-    pModel: 0.62,
     pFair: 0.75,
-    ev: 0.116,
+    ev: 0.17,
     evStress: 0.116,
     aiScore: 90,
   });
   const speculative = aiPick({
     fixtureId: 's',
+    marketId: 's-btts-yes',
+    marketType: 'BTTS',
+    selectionKey: 'BTTS-YES',
+    label: 'BTTS Yes',
     competition: 'Championship',
     odds: 4,
     pStress: 0.3,
-    pModel: 0.3,
+    pModel: 0.35,
     pFair: 0.75,
-    ev: 0.2,
+    ev: 0.4,
     evStress: 0.2,
     aiScore: 42,
     band: 'Speculative',

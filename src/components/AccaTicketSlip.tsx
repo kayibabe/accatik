@@ -394,6 +394,15 @@ export function AccaTicketSlip({
                 ? `${guard.economics.fairChance.toFixed(1)}%`
                 : '0.0%'}
             </p>
+            {guard.jointProbability !== undefined && legs.length > 0 && (
+              <p
+                className="text-[11px] font-mono text-slate-500 tabular-nums"
+                title="Joint model probability and the fair odds that probability implies."
+              >
+                Model {guard.jointProbability.toFixed(1)}%
+                {guard.fairOdds ? ` · fair odds ${guard.fairOdds.toFixed(2)}` : ''}
+              </p>
+            )}
           </div>
         </div>
 
@@ -439,7 +448,9 @@ export function AccaTicketSlip({
                     ? 'Market-priced likely-winners pick'
                     : guard.recommended
                       ? 'Ticket passes the structural guard.'
-                      : 'Not a recommended ticket'}
+                      : guard.lottery
+                        ? 'Small lottery ticket — not a recommendation'
+                        : 'Not a recommended ticket'}
               </p>
               <p className="mt-0.5">
                 {guard.trimmedCount > 0
@@ -447,7 +458,7 @@ export function AccaTicketSlip({
                   : guard.marketPriced
                     ? `No edge is claimed. Fair chance ${guard.economics.fairChance.toFixed(1)}% vs ${guard.economics.breakEvenChance.toFixed(1)}% break-even (${guard.economics.edgePts >= 0 ? '+' : ''}${guard.economics.edgePts.toFixed(1)} pp), expected return ${guard.economics.expectedRoi.toFixed(1)}%. Average bookmaker margin ${(guard.averageMargin ?? 0).toFixed(1)}% per leg.`
                     : guard.recommended
-                      ? 'Inside the structural cap and priced above fair.'
+                      ? `Inside the 2–5 leg policy (6 only at 85%+ average), every leg clears the hard EV gate, and ticket EV is ${((guard.ticketEv ?? 0) * 100).toFixed(1)}%. Quarter-Kelly stake ${((guard.stakePct ?? 0) / 100).toFixed(2)}% of bankroll.`
                       : (
                           <>
                             {guard.economics.basis === 'fair' && (
@@ -569,7 +580,7 @@ export function AccaTicketSlip({
           <p className="text-sm text-slate-500 leading-relaxed">
             {marketEmptyCopy?.detail ??
               noQualifiedCopy?.detail ??
-              `Click any pre-match market odd from today's fixture board or auto-build a ${minOdds.toFixed(2)}+ accumulator.`}
+              `No value today: no auto leg cleared the hard EV, joint-probability and exposure gates. Click a pre-match market manually to research a slip, or try a ${minOdds.toFixed(2)}+ accumulator.`}
           </p>
           {marketTier ? null : noQualifiedCopy ? (
             <p

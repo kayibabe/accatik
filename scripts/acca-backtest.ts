@@ -31,12 +31,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import type { AiPick } from '../src/types/ai.ts';
 import type {
   AccaStrategy,
   AccaLeg,
   Fixture,
   MarketOption,
 } from '../src/types/fixtures.ts';
+import { hydrateFromDecisionLog } from '../server/lib/decisionReplay.ts';
+import { buildAiAccumulator } from '../server/lib/aiBriefing.ts';
 import { buildRecommendedAcca } from '../src/utils/accaEngine.ts';
 import {
   calculateTotalOdds,
@@ -47,22 +50,28 @@ import { getLeaguePriority } from '../src/utils/leaguePriority.ts';
 import { resolvePick } from '../src/utils/pickResolver.ts';
 import { marketProbability } from '../src/utils/probability.ts';
 import { inferPriceQuality } from '../src/utils/priceQuality.ts';
+import {
+  findTicketOverlap,
+  passesLegEvGate,
+} from '../src/utils/ticketPolicy.ts';
 import { TICKET_SHAPES } from '../src/utils/ticketShapes.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SLATE_DIR = path.join(ROOT, 'data', 'slates');
 const LEDGER_FILE = path.join(ROOT, 'data', 'ledger', 'tickets.json');
+const AI_DESK_DIR = path.join(ROOT, 'data', 'ai-desk');
 const TODAY = new Date().toISOString().slice(0, 10);
 const INCLUDE_TODAY = process.argv.includes('--include-today');
 
+// High-Yield is removed from the product, so it is excluded from new-policy
+// replays; its historical rows remain in the ledger for research.
 const STRATEGIES: AccaStrategy[] = [
   'balanced',
   'favorites',
   'goals',
-  'high-yield',
   'probability',
 ];
-const LEG_BUDGETS = [2, 3, 4, 6, 8] as const;
+const LEG_BUDGETS = [2, 3, 4, 5] as const;
 
 /* ------------------------------------------------------------------ */
 /* Data loading                                                        */
@@ -88,7 +97,7 @@ function isClean(fixture: Fixture): boolean {
   );
 }
 
-function loadSlates(): Slate[] {
+async function loadSlates(): Promise<Slate[]> {
   const slates: Slate[] = [];
   for (const file of fs.readdirSync(SLATE_DIR)) {
     if (!file.endsWith('.json')) continue;
@@ -99,10 +108,14 @@ function loadSlates(): Slate[] {
     const fixtures: Fixture[] = (raw.fixtures ?? []).filter(isClean);
     if (fixtures.length < 30) continue;
 
+    // Join the durable framework decisions so the replay sees the same model
+    // probabilities and EV gates the live builder used, instead of falling
+    // back to the book's own de-vigged price.
+    const hydrated = await hydrateFromDecisionLog(fixtures, dateIso);
     slates.push({
       dateIso,
       fixtures,
-      replay: fixtures.map((fixture) => ({
+      replay: hydrated.map((fixture) => ({
         ...fixture,
         status: 'Scheduled' as const,
         awaitingResult: false,
@@ -188,6 +201,8 @@ interface Summary {
   avgLegs: number;
   maxDrawdown: number;
   longestLossStreak: number;
+  clvSample: number;
+  avgClvPct: number | null;
 }
 
 function summarise(
@@ -196,6 +211,7 @@ function summarise(
     status: 'Win' | 'Lost' | 'Void';
     legs: number;
     odds: number;
+    clvPct?: number | null;
   }>
 ): Summary {
   let wins = 0;
@@ -210,10 +226,16 @@ function summarise(
   let maxDrawdown = 0;
   let streak = 0;
   let longestLossStreak = 0;
+  let clvSum = 0;
+  let clvSample = 0;
 
   for (const result of results) {
     oddsSum += result.odds;
     legsSum += result.legs;
+    if (typeof result.clvPct === 'number' && Number.isFinite(result.clvPct)) {
+      clvSum += result.clvPct;
+      clvSample += 1;
+    }
     if (result.status === 'Win') {
       wins += 1;
       staked += 1;
@@ -249,7 +271,59 @@ function summarise(
     avgLegs: results.length > 0 ? round(legsSum / results.length) : 0,
     maxDrawdown: round(maxDrawdown, 2),
     longestLossStreak,
+    clvSample,
+    avgClvPct: clvSample > 0 ? round(clvSum / clvSample, 2) : null,
   };
+}
+
+interface ClosingQuote {
+  closingOdds: number;
+}
+
+function loadClosingQuotes(): Map<string, ClosingQuote> {
+  const quotes = new Map<string, ClosingQuote>();
+  if (!fs.existsSync(LEDGER_FILE)) return quotes;
+  const ledger = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8')) as {
+    tickets?: Array<{
+      legs?: Array<{
+        fixtureId?: string;
+        marketId?: string;
+        closingOdds?: number;
+      }>;
+    }>;
+  };
+  for (const ticket of ledger.tickets ?? []) {
+    for (const leg of ticket.legs ?? []) {
+      if (
+        !leg.fixtureId ||
+        !leg.marketId ||
+        typeof leg.closingOdds !== 'number' ||
+        !(leg.closingOdds > 1)
+      ) {
+        continue;
+      }
+      quotes.set(`${leg.fixtureId}:${leg.marketId}`, {
+        closingOdds: leg.closingOdds,
+      });
+    }
+  }
+  return quotes;
+}
+
+function ticketClvPct(
+  legs: Array<{ fixtureId: string; marketId: string; odds: number }>,
+  closingQuotes: Map<string, ClosingQuote>
+): number | null {
+  if (legs.length === 0) return null;
+  let placed = 1;
+  let closing = 1;
+  for (const leg of legs) {
+    const quote = closingQuotes.get(`${leg.fixtureId}:${leg.marketId}`);
+    if (!quote || !(quote.closingOdds > 1)) return null;
+    placed *= leg.odds;
+    closing *= quote.closingOdds;
+  }
+  return (placed / closing - 1) * 100;
 }
 
 /** Spearman rank correlation, used to test day-to-day reproducibility. */
@@ -285,6 +359,7 @@ interface TicketRow {
   legs: number;
   odds: number;
   fairProbability: number | null;
+  clvPct: number | null;
 }
 
 function replayTicket(
@@ -292,7 +367,8 @@ function replayTicket(
   strategy: AccaStrategy,
   targetOdds: number,
   maxLegs: number | undefined,
-  label: string
+  label: string,
+  closingQuotes: Map<string, ClosingQuote>
 ): TicketRow | null {
   const legs = buildRecommendedAcca(
     slate.replay,
@@ -301,7 +377,9 @@ function replayTicket(
     maxLegs,
     { allowUnassessedReplay: true }
   );
-  if (legs.length === 0) return null;
+  // Standard tickets are 2–5 legs. A single selection is not an accumulator;
+  // report it separately as "no ticket" instead of inflating ticket counts.
+  if (legs.length < 2) return null;
   const settlement = evaluateTicketSettlement(legs, slate.fixtures, 1);
   if (
     settlement.status !== 'Win' &&
@@ -318,6 +396,7 @@ function replayTicket(
     legs: legs.length,
     odds: calculateTotalOdds(legs),
     fairProbability: combinedFair(legs),
+    clvPct: ticketClvPct(legs, closingQuotes),
   };
 }
 
@@ -741,6 +820,616 @@ function ledgerAudit(slates: Slate[]): Record<string, unknown> {
 }
 
 /* ------------------------------------------------------------------ */
+/* AI Desk historical accumulator replay                               */
+/* ------------------------------------------------------------------ */
+
+interface ArchivedAiLeg {
+  fixtureId: string;
+  marketId: string;
+  label: string;
+  marketType: MarketOption['marketType'];
+  competition?: string;
+  odds: number;
+  pModel: number;
+  pFair?: number;
+  selectionKey?: string;
+}
+
+interface ArchivedAiTicket {
+  dateIso: string;
+  generatedAt: string;
+  riskMode: string;
+  configKey: string;
+  legs: ArchivedAiLeg[];
+  totalOdds: number;
+  hitProbability?: number;
+  jointProbability?: number;
+}
+
+interface AiReplayMetrics {
+  tickets: number;
+  settled: number;
+  wins: number;
+  losses: number;
+  voids: number;
+  pending: number;
+  profitUnits: number;
+  hitRate: number | null;
+  roiPct: number | null;
+  avgOdds: number | null;
+  avgLegs: number | null;
+  avgJointPct: number | null;
+  clvSample: number;
+  avgClvPct: number | null;
+}
+
+const emptyAiMetrics = (): {
+  tickets: number;
+  wins: number;
+  losses: number;
+  voids: number;
+  pending: number;
+  profit: number;
+  oddsSum: number;
+  legsSum: number;
+  jointSum: number;
+  jointCount: number;
+  clvSum: number;
+  clvCount: number;
+} => ({
+  tickets: 0,
+  wins: 0,
+  losses: 0,
+  voids: 0,
+  pending: 0,
+  profit: 0,
+  oddsSum: 0,
+  legsSum: 0,
+  jointSum: 0,
+  jointCount: 0,
+  clvSum: 0,
+  clvCount: 0,
+});
+
+type AiMetricsTally = ReturnType<typeof emptyAiMetrics>;
+
+function finishAiMetrics(tally: AiMetricsTally): AiReplayMetrics {
+  const settled = tally.wins + tally.losses;
+  return {
+    tickets: tally.tickets,
+    settled,
+    wins: tally.wins,
+    losses: tally.losses,
+    voids: tally.voids,
+    pending: tally.pending,
+    profitUnits: round(tally.profit, 2),
+    hitRate: settled > 0 ? round((tally.wins / settled) * 100) : null,
+    roiPct: settled > 0 ? round((tally.profit / settled) * 100) : null,
+    avgOdds: tally.tickets > 0 ? round(tally.oddsSum / tally.tickets, 2) : null,
+    avgLegs: tally.tickets > 0 ? round(tally.legsSum / tally.tickets, 2) : null,
+    avgJointPct:
+      tally.jointCount > 0
+        ? round((tally.jointSum / tally.jointCount) * 100, 1)
+        : null,
+    clvSample: tally.clvCount,
+    avgClvPct:
+      tally.clvCount > 0 ? round(tally.clvSum / tally.clvCount, 2) : null,
+  };
+}
+
+function aiTicketJoint(ticket: ArchivedAiTicket): number | null {
+  if (
+    typeof ticket.jointProbability === 'number' &&
+    Number.isFinite(ticket.jointProbability) &&
+    ticket.jointProbability > 0
+  ) {
+    return ticket.jointProbability;
+  }
+  if (ticket.legs.length === 0) return null;
+  let product = 1;
+  for (const leg of ticket.legs) {
+    if (!Number.isFinite(leg.pModel) || leg.pModel <= 0) {
+      return typeof ticket.hitProbability === 'number' && ticket.hitProbability > 0
+        ? ticket.hitProbability
+        : null;
+    }
+    product *= leg.pModel;
+  }
+  return product > 0
+    ? product
+    : typeof ticket.hitProbability === 'number' && ticket.hitProbability > 0
+      ? ticket.hitProbability
+      : null;
+}
+
+function addAiReplayTally(
+  tally: AiMetricsTally,
+  input: {
+    status: string;
+    odds: number;
+    legs: number;
+    joint: number | null;
+    clvPct: number | null;
+  }
+): void {
+  tally.tickets += 1;
+  tally.oddsSum += input.odds;
+  tally.legsSum += input.legs;
+  if (input.joint !== null && Number.isFinite(input.joint)) {
+    tally.jointSum += input.joint;
+    tally.jointCount += 1;
+  }
+  if (input.status === 'Win') {
+    tally.wins += 1;
+    tally.profit += input.odds - 1;
+  } else if (input.status === 'Lost') {
+    tally.losses += 1;
+    tally.profit -= 1;
+  } else if (input.status === 'Void') {
+    tally.voids += 1;
+  } else {
+    tally.pending += 1;
+  }
+  if (input.clvPct !== null && Number.isFinite(input.clvPct)) {
+    tally.clvSum += input.clvPct;
+    tally.clvCount += 1;
+  }
+}
+
+function loadArchivedAiPicks(): {
+  archivedPicks: number;
+  byDate: Map<string, AiPick[]>;
+} {
+  if (!fs.existsSync(AI_DESK_DIR)) {
+    return { archivedPicks: 0, byDate: new Map() };
+  }
+  const seen = new Map<string, { stamp: string; pick: AiPick }>();
+  let archivedPicks = 0;
+  for (const file of fs.readdirSync(AI_DESK_DIR)) {
+    if (!file.endsWith('.json')) continue;
+    const raw = JSON.parse(fs.readFileSync(path.join(AI_DESK_DIR, file), 'utf8'));
+    const dateIso: string = raw.dateIso ?? file.slice(0, 10);
+    for (const snapshot of raw.snapshots ?? []) {
+      const stamp = String(snapshot.generatedAt ?? snapshot.updatedAt ?? '');
+      for (const pick of snapshot.picks ?? []) {
+        archivedPicks += 1;
+        if (
+          !pick?.fixtureId ||
+          !pick?.marketId ||
+          !(pick.odds > 1) ||
+          !Number.isFinite(pick.pModel) ||
+          !(pick.pModel > 0)
+        ) {
+          continue;
+        }
+        const key = `${dateIso}|${pick.fixtureId}:${pick.marketId}`;
+        const previous = seen.get(key);
+        if (!previous || stamp > previous.stamp) {
+          seen.set(key, { stamp, pick: pick as AiPick });
+        }
+      }
+    }
+  }
+  const byDate = new Map<string, AiPick[]>();
+  for (const [key, entry] of seen) {
+    const dateIso = key.slice(0, 10);
+    const list = byDate.get(dateIso) ?? [];
+    list.push(entry.pick);
+    byDate.set(dateIso, list);
+  }
+  for (const list of byDate.values()) {
+    list.sort((a, b) => b.aiScore - a.aiScore);
+  }
+  return { archivedPicks, byDate };
+}
+
+function runAiPickPolicyReplay(
+  closingQuotes: Map<string, ClosingQuote>
+): Record<string, unknown> {
+  const loaded = loadArchivedAiPicks();
+  const fixturesByDate = new Map<string, Fixture[]>();
+  const pickBaseline = emptyAiMetrics();
+  const pickEvFiltered = emptyAiMetrics();
+  const policyTickets = emptyAiMetrics();
+  const productFloorTickets = emptyAiMetrics();
+  const byRiskMode = new Map<string, AiMetricsTally>();
+  const dates = [...loaded.byDate.keys()].sort();
+  let policyTicketDays = 0;
+
+  for (const dateIso of dates) {
+    const fixtures = loadFixturesForDate(dateIso, fixturesByDate);
+    const fixtureById = new Map(fixtures.map((fixture) => [fixture.id, fixture]));
+    const picks = loaded.byDate.get(dateIso) ?? [];
+
+    for (const pick of picks) {
+      const fixture = fixtureById.get(pick.fixtureId);
+      if (!fixture) continue;
+      const status = evaluateMarketSettlement(fixture, {
+        id: pick.marketId,
+        label: pick.label,
+        marketType: pick.marketType,
+      });
+      const decided = status === 'Win' || status === 'Lost';
+      const clvPct = decided
+        ? ticketClvPct(
+            [
+              {
+                fixtureId: pick.fixtureId,
+                marketId: pick.marketId,
+                odds: pick.odds,
+              },
+            ],
+            closingQuotes
+          )
+        : null;
+      const input = {
+        status,
+        odds: pick.odds,
+        legs: 1,
+        joint: pick.pModel,
+        clvPct,
+      };
+      addAiReplayTally(pickBaseline, input);
+      if (
+        passesLegEvGate(pick.odds, pick.pModel) &&
+        !isBannedAiAutoMarket(pick)
+      ) {
+        addAiReplayTally(pickEvFiltered, input);
+      }
+    }
+
+    const usedLegs: Array<{ fixtureId: string; marketId: string }> = [];
+    let dayHasPolicyTicket = false;
+    const metricsForTicket = (
+      ticket: ReturnType<typeof buildAiAccumulator>
+    ): {
+      status: string;
+      odds: number;
+      legs: number;
+      joint: number | null;
+      clvPct: number | null;
+    } | null => {
+      if (ticket.legs.length < 2) return null;
+      const ticketLegs = ticket.legs.map((leg) => ({
+        fixtureId: leg.fixtureId,
+        homeTeam: leg.homeTeam,
+        awayTeam: leg.awayTeam,
+        competition: leg.competition,
+        kickoffTime: leg.kickoffTime,
+        marketId: leg.marketId,
+        marketLabel: leg.label,
+        marketType: leg.marketType,
+        odds: leg.odds,
+        impliedProbability: leg.odds > 1 ? 100 / leg.odds : 0,
+        rationale: '',
+      }));
+      const settlement = evaluateTicketSettlement(ticketLegs, fixtures, 1);
+      const decided =
+        settlement.status === 'Win' || settlement.status === 'Lost';
+      const clvPct = decided
+        ? ticketClvPct(
+            ticket.legs.map((leg) => ({
+              fixtureId: leg.fixtureId,
+              marketId: leg.marketId,
+              odds: leg.odds,
+            })),
+            closingQuotes
+          )
+        : null;
+      const joint =
+        typeof ticket.jointProbability === 'number'
+          ? ticket.jointProbability
+          : ticket.legs.reduce((product, leg) => product * leg.pModel, 1);
+      return {
+        status: settlement.status,
+        odds: ticket.totalOdds,
+        legs: ticket.legs.length,
+        joint,
+        clvPct,
+      };
+    };
+    for (const riskMode of ['conservative', 'balanced', 'aggressive'] as const) {
+      // Product-floor diagnostic: how often the full default builder (70%
+      // fair-probability floor) produces a ticket on the archived picks,
+      // graded with real settlement and CLV instead of a placeholder pending.
+      const productTicket = buildAiAccumulator({
+        dateIso,
+        picks,
+        targetOdds: 2.8,
+        maxLegs: 5,
+        riskMode,
+        minScore: 0,
+      });
+      const productMetrics = metricsForTicket(productTicket);
+      if (productMetrics) {
+        addAiReplayTally(productFloorTickets, productMetrics);
+      }
+
+      const available = picks.filter(
+        (pick) =>
+          findTicketOverlap(
+            [{ fixtureId: pick.fixtureId, marketId: pick.marketId }],
+            usedLegs
+          ).length === 0
+      );
+      const ticket = buildAiAccumulator({
+        dateIso,
+        picks: available,
+        targetOdds: 2.8,
+        maxLegs: 5,
+        riskMode,
+        minScore: 0,
+        minFairProbability: 0,
+      });
+      const metricsInput = metricsForTicket(ticket);
+      if (!metricsInput) continue;
+      addAiReplayTally(policyTickets, metricsInput);
+      const riskTally = byRiskMode.get(riskMode) ?? emptyAiMetrics();
+      byRiskMode.set(riskMode, riskTally);
+      addAiReplayTally(riskTally, metricsInput);
+      for (const leg of ticket.legs) {
+        usedLegs.push({ fixtureId: leg.fixtureId, marketId: leg.marketId });
+      }
+      dayHasPolicyTicket = true;
+      // A single daily portfolio: any earlier risk-mode ticket exposes its
+      // fixtures, so no leg can appear twice on the same matchday.
+    }
+    if (dayHasPolicyTicket) policyTicketDays += 1;
+  }
+
+  return {
+    sample: {
+      archivedPicks: loaded.archivedPicks,
+      dedupedPicks: [...loaded.byDate.values()].reduce(
+        (sum, list) => sum + list.length,
+        0
+      ),
+      dates: dates.length,
+      policyTicketDays,
+    },
+    pickBaseline: finishAiMetrics(pickBaseline),
+    pickEvFiltered: finishAiMetrics(pickEvFiltered),
+    productFloorTickets: finishAiMetrics(productFloorTickets),
+    policyTickets: finishAiMetrics(policyTickets),
+    byRiskMode: [...byRiskMode.entries()]
+      .map(([riskMode, tally]) => ({
+        riskMode,
+        metrics: finishAiMetrics(tally),
+      }))
+      .sort((a, b) => a.riskMode.localeCompare(b.riskMode)),
+  };
+}
+
+function loadArchivedAiTickets(): {
+  archivedTickets: number;
+  tickets: ArchivedAiTicket[];
+} {
+  if (!fs.existsSync(AI_DESK_DIR)) return { archivedTickets: 0, tickets: [] };
+  const byTicket = new Map<string, ArchivedAiTicket>();
+  let archivedTickets = 0;
+
+  for (const file of fs.readdirSync(AI_DESK_DIR)) {
+    if (!file.endsWith('.json')) continue;
+    const raw = JSON.parse(fs.readFileSync(path.join(AI_DESK_DIR, file), 'utf8'));
+    const dateIso: string = raw.dateIso ?? file.slice(0, 10);
+    for (const snapshot of raw.snapshots ?? []) {
+      for (const record of snapshot.accumulators ?? []) {
+        const ticket = record.ticket;
+        if (!ticket || !Array.isArray(ticket.legs) || ticket.legs.length < 2) {
+          continue;
+        }
+        archivedTickets += 1;
+        const legKey = ticket.legs
+          .map((leg: ArchivedAiLeg) => `${leg.fixtureId}:${leg.marketId}`)
+          .sort()
+          .join(',');
+        const key = `${dateIso}|${legKey}`;
+        const generatedAt = String(
+          ticket.generatedAt ?? snapshot.generatedAt ?? ''
+        );
+        const previous = byTicket.get(key);
+        if (!previous || generatedAt > previous.generatedAt) {
+          byTicket.set(key, {
+            dateIso,
+            generatedAt,
+            riskMode: record.riskMode,
+            configKey: record.configKey,
+            legs: ticket.legs,
+            totalOdds: ticket.totalOdds,
+            hitProbability: ticket.hitProbability,
+            jointProbability: ticket.jointProbability,
+          });
+        }
+      }
+    }
+  }
+
+  const tickets = [...byTicket.values()].sort(
+    (a, b) =>
+      a.dateIso.localeCompare(b.dateIso) ||
+      a.generatedAt.localeCompare(b.generatedAt) ||
+      a.configKey.localeCompare(b.configKey) ||
+      a.legs
+        .map((leg) => `${leg.fixtureId}:${leg.marketId}`)
+        .join(',')
+        .localeCompare(
+          b.legs.map((leg) => `${leg.fixtureId}:${leg.marketId}`).join(',')
+        )
+  );
+  return { archivedTickets, tickets };
+}
+
+function isBannedAiAutoMarket(leg: ArchivedAiLeg): boolean {
+  const label = String(leg.label ?? '');
+  const key = String(leg.selectionKey ?? '');
+  const marketId = String(leg.marketId ?? '');
+  if (
+    key.toUpperCase() === 'DC-12' ||
+    /(?:^|[-_])12$/i.test(marketId) ||
+    /^12\s/i.test(label)
+  ) {
+    return true;
+  }
+  return (
+    /\bover\s*0\.5\b/i.test(label) ||
+    /(?:^|[-_])o0?\.?5$/i.test(marketId)
+  );
+}
+
+function loadFixturesForDate(
+  dateIso: string,
+  cache: Map<string, Fixture[]>
+): Fixture[] {
+  const cached = cache.get(dateIso);
+  if (cached) return cached;
+  const file = path.join(SLATE_DIR, `${dateIso}.json`);
+  let fixtures: Fixture[] = [];
+  if (fs.existsSync(file)) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Array.isArray(raw.fixtures)) fixtures = raw.fixtures;
+    } catch {
+      fixtures = [];
+    }
+  }
+  cache.set(dateIso, fixtures);
+  return fixtures;
+}
+
+function aiTicketAsAccaLegs(ticket: ArchivedAiTicket): AccaLeg[] {
+  return ticket.legs.map((leg) => ({
+    fixtureId: leg.fixtureId,
+    homeTeam: '',
+    awayTeam: '',
+    competition: leg.competition ?? '',
+    kickoffTime: '',
+    marketId: leg.marketId,
+    marketLabel: leg.label,
+    marketType: leg.marketType,
+    odds: leg.odds,
+    impliedProbability: leg.odds > 1 ? 100 / leg.odds : 0,
+    rationale: '',
+  }));
+}
+
+function runAiDeskReplay(
+  closingQuotes: Map<string, ClosingQuote>
+): Record<string, unknown> {
+  const loaded = loadArchivedAiTickets();
+  const fixturesByDate = new Map<string, Fixture[]>();
+  const baseline = emptyAiMetrics();
+  const preOverlap = emptyAiMetrics();
+  const finalTally = emptyAiMetrics();
+  const byRiskMode = new Map<
+    string,
+    { baseline: AiMetricsTally; final: AiMetricsTally }
+  >();
+  const rejections = {
+    evGate: 0,
+    bannedMarket: 0,
+    legCap: 0,
+    overlap: 0,
+    incomplete: 0,
+  };
+  const usedByDate = new Map<
+    string,
+    Array<{ fixtureId: string; marketId: string }>
+  >();
+
+  for (const ticket of loaded.tickets) {
+    const fixtures = loadFixturesForDate(ticket.dateIso, fixturesByDate);
+    const settlement = evaluateTicketSettlement(
+      aiTicketAsAccaLegs(ticket),
+      fixtures,
+      1
+    );
+    const decided =
+      settlement.status === 'Win' || settlement.status === 'Lost';
+    const joint = aiTicketJoint(ticket);
+    const clvPct = decided
+      ? ticketClvPct(ticket.legs, closingQuotes)
+      : null;
+
+    const addMetrics = (tally: AiMetricsTally): void => {
+      addAiReplayTally(tally, {
+        status: settlement.status,
+        odds: ticket.totalOdds,
+        legs: ticket.legs.length,
+        joint,
+        clvPct,
+      });
+    };
+
+    addMetrics(baseline);
+    const risk = ticket.riskMode || 'unknown';
+    const riskTally = byRiskMode.get(risk) ?? {
+      baseline: emptyAiMetrics(),
+      final: emptyAiMetrics(),
+    };
+    byRiskMode.set(risk, riskTally);
+    addMetrics(riskTally.baseline);
+
+    if (ticket.legs.length > 5) {
+      rejections.legCap += 1;
+      continue;
+    }
+    if (ticket.legs.some(isBannedAiAutoMarket)) {
+      rejections.bannedMarket += 1;
+      continue;
+    }
+    if (
+      ticket.legs.some(
+        (leg) => !passesLegEvGate(leg.odds, leg.pModel)
+      )
+    ) {
+      rejections.evGate += 1;
+      continue;
+    }
+
+    const usedLegs = usedByDate.get(ticket.dateIso) ?? [];
+    if (findTicketOverlap(ticket.legs, usedLegs).length > 0) {
+      rejections.overlap += 1;
+      continue;
+    }
+    if (!fixtures.length) {
+      rejections.incomplete += 1;
+      continue;
+    }
+
+    addMetrics(preOverlap);
+    usedByDate.set(ticket.dateIso, [
+      ...usedLegs,
+      ...ticket.legs.map((leg) => ({
+        fixtureId: leg.fixtureId,
+        marketId: leg.marketId,
+      })),
+    ]);
+    addMetrics(finalTally);
+    addMetrics(riskTally.final);
+  }
+
+  return {
+    sample: {
+      archivedTickets: loaded.archivedTickets,
+      dedupedTickets: loaded.tickets.length,
+      dates: [...new Set(loaded.tickets.map((ticket) => ticket.dateIso))],
+    },
+    rejections,
+    baseline: finishAiMetrics(baseline),
+    afterEvAndMarketFilters: finishAiMetrics(preOverlap),
+    policy: finishAiMetrics(finalTally),
+    byRiskMode: [...byRiskMode.entries()]
+      .map(([riskMode, tallies]) => ({
+        riskMode,
+        baseline: finishAiMetrics(tallies.baseline),
+        policy: finishAiMetrics(tallies.final),
+      }))
+      .sort((a, b) => a.riskMode.localeCompare(b.riskMode)),
+    picks: runAiPickPolicyReplay(closingQuotes),
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Reporting helpers                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -769,8 +1458,9 @@ function pct(value: number, signed = true): string {
 /* Main                                                                */
 /* ------------------------------------------------------------------ */
 
-function main(): void {
-  const slates = loadSlates();
+async function main(): Promise<void> {
+  const slates = await loadSlates();
+  const closingQuotes = loadClosingQuotes();
   const lines: string[] = [];
   const output: Record<string, unknown> = {};
 
@@ -993,8 +1683,9 @@ function main(): void {
   lines.push('');
 
   /* ---- 5. Engine replay ---- */
-  lines.push('5. WHAT THE ENGINE ACTUALLY BUILDS (exact replay, clean prices)');
+  lines.push('5. WHAT THE ENGINE ACTUALLY BUILDS (new policy replay, hydrated decisions)');
   lines.push('   Strategy variants use an unreachable target, so each carries its leg budget.');
+  lines.push('   Every leg clears the hard EV gate; 2-5 legs; exposure and same-match EV rules apply.');
   const engineRows: Array<Array<string | number>> = [];
   const engineDetail: Record<string, unknown> = {};
   for (const strategy of STRATEGIES) {
@@ -1006,7 +1697,8 @@ function main(): void {
             strategy,
             Number.POSITIVE_INFINITY,
             budget,
-            `${strategy} · ${budget} legs`
+            `${strategy} · ${budget} legs`,
+            closingQuotes
           )
         )
         .filter((row): row is TicketRow => row !== null);
@@ -1018,6 +1710,7 @@ function main(): void {
         summary.hitRate,
         summary.breakEvenHitRate,
         summary.avgOdds,
+        summary.clvSample > 0 ? `${summary.clvSample} · ${pct(summary.avgClvPct ?? 0)}` : '-',
         pct(summary.roi),
         summary.netPnl,
       ]);
@@ -1026,28 +1719,45 @@ function main(): void {
   }
   lines.push(
     table(
-      ['strategy', 'legs', 'W-L', 'hit%', 'break-even', 'avgOdds', 'ROI', 'P&L'],
+      ['strategy', 'legs', 'W-L', 'hit%', 'break-even', 'avgOdds', 'CLV n · avg', 'ROI', 'P&L'],
       engineRows
     )
   );
   lines.push('');
-  lines.push('   Per-matchday result (default shape: balanced, 2.80 target, 3 legs):');
+  lines.push('   Per-matchday result (default shape: balanced, 2.80 target, max 5 legs):');
   const defaultRows = slates.map((slate) => {
-    const row = replayTicket(slate, 'balanced', 2.8, 3, 'default');
+    const row = replayTicket(
+      slate,
+      'balanced',
+      2.8,
+      5,
+      'default',
+      closingQuotes
+    );
     return [
       slate.dateIso,
       row ? row.status : 'no ticket',
       row ? row.legs : 0,
       row ? row.odds.toFixed(2) : '-',
       row ? `${row.fairProbability ?? '-'}%` : '-',
+      row && typeof row.clvPct === 'number' ? `${row.clvPct.toFixed(1)}%` : '-',
     ];
   });
-  lines.push(table(['date', 'result', 'legs', 'odds', 'fair chance'], defaultRows));
+  lines.push(
+    table(['date', 'result', 'legs', 'odds', 'fair chance', 'CLV'], defaultRows)
+  );
   lines.push('');
   lines.push('   Shape presets:');
   const shapeRows = slates.flatMap((slate) =>
     TICKET_SHAPES.map((shape) => {
-      const row = replayTicket(slate, shape.strategy, shape.targetOdds, shape.maxLegs, shape.label);
+      const row = replayTicket(
+        slate,
+        shape.strategy,
+        shape.targetOdds,
+        shape.maxLegs,
+        shape.label,
+        closingQuotes
+      );
       return [slate.dateIso, shape.label, row ? row.status : 'no ticket', row?.odds ?? 0];
     })
   );
@@ -1204,8 +1914,130 @@ function main(): void {
   }
   lines.push('');
 
-  /* ---- 8. Verdict ---- */
-  lines.push('8. VERDICT');
+  /* ---- 8. AI Desk policy replay ---- */
+  lines.push('8. AI DESK HISTORICAL ACCUMULATORS — EV/leg/market/overlap filters');
+  lines.push('   Rules: every leg EV >= 4% (7% below 1.25), max 5 legs,');
+  lines.push('   no auto 12 or Over 0.5, and no fixture repeats across the same day.');
+  const aiReplay = runAiDeskReplay(closingQuotes);
+  const aiSample = aiReplay.sample as {
+    archivedTickets: number;
+    dedupedTickets: number;
+    dates: string[];
+  };
+  const aiRejections = aiReplay.rejections as {
+    evGate: number;
+    bannedMarket: number;
+    legCap: number;
+    overlap: number;
+    incomplete: number;
+  };
+  lines.push(
+    `   Archive: ${aiSample.archivedTickets} tickets across ${aiSample.dates.length} dates -> ${aiSample.dedupedTickets} unique tickets.`
+  );
+  lines.push(
+    `   Rejected: EV gate ${aiRejections.evGate}, banned market ${aiRejections.bannedMarket}, leg cap ${aiRejections.legCap}, overlap ${aiRejections.overlap}, missing fixture ${aiRejections.incomplete}.`
+  );
+  const aiReplayRow = (label: string, m: AiReplayMetrics) => [
+    label,
+    m.tickets,
+    `${m.wins}-${m.losses}`,
+    m.hitRate === null ? '-' : `${m.hitRate}%`,
+    m.avgOdds ?? '-',
+    m.avgLegs ?? '-',
+    m.avgJointPct === null ? '-' : `${m.avgJointPct}%`,
+    m.clvSample > 0 ? `${m.clvSample} · ${pct(m.avgClvPct ?? 0)}` : '-',
+    m.roiPct === null ? '-' : pct(m.roiPct),
+    m.profitUnits,
+  ];
+  lines.push(
+    table(
+      ['sample', 'tickets', 'W-L', 'hit%', 'avgOdds', 'avgLegs', 'joint%', 'CLV n · avg', 'ROI', 'P&L'],
+      [
+        aiReplayRow('all archived (baseline)', aiReplay.baseline as AiReplayMetrics),
+        aiReplayRow(
+          'after EV + market + leg cap',
+          aiReplay.afterEvAndMarketFilters as AiReplayMetrics
+        ),
+        aiReplayRow('with no-overlap portfolio', aiReplay.policy as AiReplayMetrics),
+      ]
+    )
+  );
+  lines.push('');
+  lines.push('   By risk mode (baseline vs policy):');
+  const riskRows = (
+    aiReplay.byRiskMode as Array<{
+      riskMode: string;
+      baseline: AiReplayMetrics;
+      policy: AiReplayMetrics;
+    }>
+  ).map((row) => [
+    row.riskMode,
+    row.baseline.settled,
+    row.baseline.roiPct === null ? '-' : pct(row.baseline.roiPct),
+    row.baseline.clvSample > 0 ? pct(row.baseline.avgClvPct ?? 0) : '-',
+    row.policy.settled,
+    row.policy.roiPct === null ? '-' : pct(row.policy.roiPct),
+    row.policy.clvSample > 0 ? pct(row.policy.avgClvPct ?? 0) : '-',
+  ]);
+  lines.push(
+    table(
+      ['risk mode', 'base n', 'base ROI', 'base CLV', 'policy n', 'policy ROI', 'policy CLV'],
+      riskRows
+    )
+  );
+  lines.push('');
+  lines.push('   Archived AI Desk picks replayed under the stated policy filters:');
+  const pickReplay = aiReplay.picks as {
+    sample: {
+      archivedPicks: number;
+      dedupedPicks: number;
+      dates: number;
+      policyTicketDays: number;
+    };
+    pickBaseline: AiReplayMetrics;
+    pickEvFiltered: AiReplayMetrics;
+    productFloorTickets: AiReplayMetrics;
+    policyTickets: AiReplayMetrics;
+    byRiskMode: Array<{ riskMode: string; metrics: AiReplayMetrics }>;
+  };
+  lines.push(
+    `   Picks: ${pickReplay.sample.archivedPicks} archived rows -> ${pickReplay.sample.dedupedPicks} unique picks across ${pickReplay.sample.dates} dates; policy tickets built on ${pickReplay.sample.policyTicketDays} dates.`
+  );
+  lines.push(
+    table(
+      ['sample', 'tickets', 'W-L', 'hit%', 'avgOdds', 'avgLegs', 'prob%', 'CLV n · avg', 'ROI', 'P&L'],
+      [
+        aiReplayRow('all archived picks (1u)', pickReplay.pickBaseline),
+        aiReplayRow('EV>=4% + no banned market', pickReplay.pickEvFiltered),
+        aiReplayRow('policy tickets (stated filters)', pickReplay.policyTickets),
+        aiReplayRow('product 70% fair-floor tickets', pickReplay.productFloorTickets),
+      ]
+    )
+  );
+  lines.push('');
+  lines.push('   Policy tickets by risk mode:');
+  lines.push(
+    table(
+      ['risk mode', 'tickets', 'W-L', 'hit%', 'avgOdds', 'joint%', 'CLV n · avg', 'ROI', 'P&L'],
+      pickReplay.byRiskMode.map((row) => [
+        row.riskMode,
+        row.metrics.tickets,
+        `${row.metrics.wins}-${row.metrics.losses}`,
+        row.metrics.hitRate === null ? '-' : `${row.metrics.hitRate}%`,
+        row.metrics.avgOdds ?? '-',
+        row.metrics.avgJointPct === null ? '-' : `${row.metrics.avgJointPct}%`,
+        row.metrics.clvSample > 0
+          ? `${row.metrics.clvSample} · ${pct(row.metrics.avgClvPct ?? 0)}`
+          : '-',
+        row.metrics.roiPct === null ? '-' : pct(row.metrics.roiPct),
+        row.metrics.profitUnits,
+      ])
+    )
+  );
+  lines.push('');
+
+  /* ---- 9. Verdict ---- */
+  lines.push('9. VERDICT');
   const bestPool = [...Object.entries(poolStats)].sort((a, b) => b[1].roi - a[1].roi)[0];
   lines.push(
     `   Best leg pool: ${bestPool[0]} at ${pct(bestPool[1].roi)} ROI (${bestPool[1].n} legs, hit ${bestPool[1].hitRate}% vs fair ${bestPool[1].fair}%).`
@@ -1223,7 +2055,16 @@ function main(): void {
     `   Parameter tuning on ${slates.length} matchdays is not evidence: the day-to-day rank correlation is ${rho === null ? 'n/a' : rho.toFixed(2)}.`
   );
   lines.push('');
-  lines.push('   What to do next:');
+  lines.push(
+    '   What to do next:'
+  );
+  const aiPolicy = aiReplay.policy as AiReplayMetrics;
+  const pickPolicy = (
+    aiReplay.picks as { policyTickets: AiReplayMetrics }
+  ).policyTickets;
+  lines.push(
+    `   0. AI Desk policy replay: archived tickets ${aiPolicy.settled} settled, ROI ${aiPolicy.roiPct === null ? 'n/a' : pct(aiPolicy.roiPct)}, CLV ${aiPolicy.clvSample > 0 ? pct(aiPolicy.avgClvPct ?? 0) : 'n/a'} (n=${aiPolicy.clvSample}); rebuilt pick tickets ${pickPolicy.settled} settled, ROI ${pickPolicy.roiPct === null ? 'n/a' : pct(pickPolicy.roiPct)}, CLV ${pickPolicy.clvSample > 0 ? pct(pickPolicy.avgClvPct ?? 0) : 'n/a'} (n=${pickPolicy.clvSample}). Relax gates only after positive CLV over 100+ settled tickets.`
+  );
   lines.push(
     '   1. Keep the current 2-5 leg cap and the negative-EV warning; do not chase 5.00+ targets.'
   );
@@ -1265,6 +2106,7 @@ function main(): void {
   output.pairs = pairDetail;
   output.combos = comboDetail;
   output.ledger = ledger;
+  output.aiAccumulators = aiReplay;
 
   const flag = process.argv.indexOf('--json');
   if (flag !== -1 && process.argv[flag + 1]) {
@@ -1275,4 +2117,7 @@ function main(): void {
   }
 }
 
-main();
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

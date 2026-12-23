@@ -49,7 +49,7 @@ export const TICKET_SHAPES: ReadonlyArray<TicketShape> = [
     targetOdds: 3.5,
     strategy: 'favorites',
     description:
-      'Short-priced favourites aimed at a 3.50+ combined price. Lowest variance and the closest thing to a repeatable hit rate.',
+      'Short-priced favourites aimed at a 3.50+ combined price. 2–5 legs; every leg must clear the hard EV gate and the ticket needs ~20%+ joint chance and +5% EV.',
   },
   {
     id: 'balanced',
@@ -57,15 +57,15 @@ export const TICKET_SHAPES: ReadonlyArray<TicketShape> = [
     targetOdds: 5.0,
     strategy: 'balanced',
     description:
-      'Mid-priced picks aimed at 5.00+. The default sweet spot between price and probability.',
+      'Mid-priced picks aimed at 5.00+ using 2–5 legs, each clearing the hard leg-EV gate, with joint probability and fair odds disclosed on every ticket.',
   },
   {
     id: 'value',
-    label: 'Value · 10.00+',
+    label: 'Value · 10.00+ (lottery)',
     targetOdds: 10.0,
     strategy: 'goals',
     description:
-      'Goal-market angles aimed at 10.00+. Needs more legs than the shorter bands, so read the structural verdict before saving.',
+      'High-odds short-ticket lottery request aimed at 10.00+ from at most 3 legs. The builder never pads the slip with extra legs to chase the price; anything below 20% joint probability is labelled a small lottery ticket with a 0.25% bankroll cap, not a recommendation.',
   },
   {
     id: 'market-conservative',
@@ -75,7 +75,7 @@ export const TICKET_SHAPES: ReadonlyArray<TicketShape> = [
     strategy: 'probability',
     marketTier: 'conservative',
     description:
-      'Market-priced 3-leg ticket: combined odds 2.00–2.60 from de-vigged prices, legs 1.20–1.65. Picks the most likely combination in the band, with no claimed edge — expected return is normally negative because every leg pays bookmaker margin.',
+      'Market-priced 3-leg ticket: combined odds 2.00–2.60 from de-vigged prices, legs 1.20–1.65. Disclosed likely-winners pick; no edge is claimed and expected return is normally negative because every leg pays bookmaker margin.',
   },
   {
     id: 'market-balanced',
@@ -85,7 +85,7 @@ export const TICKET_SHAPES: ReadonlyArray<TicketShape> = [
     strategy: 'probability',
     marketTier: 'balanced',
     description:
-      'Market-priced 3-leg ticket: combined odds 3.00–4.00 from de-vigged prices, legs 1.25–2.30. Picks the most likely combination in the band, with no claimed edge — expected return is normally negative because every leg pays bookmaker margin.',
+      'Market-priced 3-leg ticket: combined odds 3.00–4.00 from de-vigged prices, legs 1.25–2.30. Disclosed likely-winners pick; no edge is claimed and expected return is normally negative because every leg pays bookmaker margin.',
   },
 ];
 

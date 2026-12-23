@@ -12,6 +12,13 @@ import {
   isTicketMarketAllowed,
 } from './marketPolicy.ts';
 import { resolvePick, scoreMarket } from './pickResolver.ts';
+import {
+  checkTicketExposure,
+  HIGH_ODDS_REQUEST_MAX_LEGS,
+  HIGH_ODDS_REQUEST_THRESHOLD,
+  legEv,
+  passesLegEvGate,
+} from './ticketPolicy.ts';
 
 export function legFromMarket(fixture: Fixture, market: MarketOption): AccaLeg {
   return {
@@ -36,9 +43,9 @@ export function legFromMarket(fixture: Fixture, market: MarketOption): AccaLeg {
 }
 
 /**
- * Open-ended default: the builder stops at the target or when the qualified
- * pool runs out. The structural guard still grades the result and withholds
- * the recommendation label when the leg count gets expensive.
+ * Open-ended default: the builder continues in fixture ranking order until the
+ * target is reached, the qualified pool runs out, or the structural policy cap
+ * (five legs, or six at 85%+ average probability) is hit.
  */
 export const OPEN_ENDED_LEGS = Number.POSITIVE_INFINITY;
 
@@ -48,6 +55,78 @@ function hasFrameworkDecision(fixture: Fixture): boolean {
       fixture.markets.some((market) => market.framework) ||
       fixture.allMarkets?.some((market) => market.framework)
   );
+}
+
+/** Model probability used by the hard leg-EV gate. */
+export function marketModelProbability(market: MarketOption): number | null {
+  const framework = market.framework;
+  if (
+    framework &&
+    typeof framework.pModel === 'number' &&
+    Number.isFinite(framework.pModel)
+  ) {
+    return framework.pModel;
+  }
+  if (
+    typeof market.fairProbability === 'number' &&
+    Number.isFinite(market.fairProbability)
+  ) {
+    return market.fairProbability / 100;
+  }
+  return null;
+}
+
+export function marketPassesEvGate(market: MarketOption): boolean {
+  const probability = marketModelProbability(market);
+  if (probability === null) return false;
+  return passesLegEvGate(market.odds, probability);
+}
+
+export function marketEv(market: MarketOption): number {
+  const probability = marketModelProbability(market);
+  return probability === null ? -1 : legEv(market.odds, probability);
+}
+
+function legProbability(leg: AccaLeg): number {
+  const framework = leg.framework;
+  if (
+    framework &&
+    typeof framework.pModel === 'number' &&
+    Number.isFinite(framework.pModel)
+  ) {
+    return framework.pModel;
+  }
+  if (
+    typeof leg.fairProbability === 'number' &&
+    Number.isFinite(leg.fairProbability)
+  ) {
+    return leg.fairProbability / 100;
+  }
+  return leg.odds > 1 ? 1 / leg.odds : 0;
+}
+
+function legsAllowedByPolicy(
+  existing: AccaLeg[],
+  candidate: AccaLeg
+): boolean {
+  const prospective = [...existing, candidate];
+  if (prospective.length > 6) return false;
+  if (prospective.length > 5) {
+    const firstSix = prospective.slice(0, 6).map(legProbability);
+    const average =
+      firstSix.reduce((sum, probability) => sum + probability, 0) /
+      firstSix.length;
+    if (average < 0.85) return false;
+  }
+  return checkTicketExposure(
+    prospective.map((leg) => ({
+      fixtureId: leg.fixtureId,
+      competition: leg.competition,
+      marketType: leg.marketType,
+      marketLabel: leg.marketLabel,
+      label: leg.marketLabel,
+    }))
+  ).ok;
 }
 
 export interface BuildOptions {
@@ -71,10 +150,12 @@ function bestMarketFor(
   strategy: AccaStrategy,
   options: BuildOptions = {}
 ): { market: MarketOption; score: number } | null {
-  // Apply selection and fair-probability policy before either the board
-  // resolver or the framework fallback can nominate a market.
-  const eligible = (fixture.allMarkets ?? fixture.markets).filter((market) =>
-    isTicketMarketAllowed(market, fixture)
+  // Apply selection policy, the fair-probability floor and the hard leg-EV
+  // gate before either the board resolver or the framework fallback can
+  // nominate a market.
+  const eligible = (fixture.allMarkets ?? fixture.markets).filter(
+    (market) =>
+      isTicketMarketAllowed(market, fixture) && marketPassesEvGate(market)
   );
   const resolved = resolvePick(fixture, strategy, eligible);
 
@@ -100,19 +181,40 @@ function bestMarketFor(
         : [];
   if (pool.length === 0) return null;
 
-  if (
-    resolved &&
-    pool.some((market) => market.id === resolved.id)
-  ) {
-    return { market: resolved, score: scoreMarket(fixture, resolved, strategy) };
+  const byStrategy = (market: MarketOption): number =>
+    scoreMarket(fixture, market, strategy);
+
+  let chosen: MarketOption | null = null;
+  if (resolved && pool.some((market) => market.id === resolved.id)) {
+    chosen = resolved;
+  } else {
+    let bestScore = -Infinity;
+    for (const market of pool) {
+      const score = byStrategy(market);
+      if (score > bestScore) {
+        bestScore = score;
+        chosen = market;
+      }
+    }
+  }
+  if (!chosen) return null;
+
+  // Same-match alternative comparison: when several eligible sides of the same
+  // market type are available on this fixture, take the higher model-EV side
+  // instead of blindly taking the higher-probability side.
+  const sameType = pool.filter(
+    (market) => market.marketType === chosen!.marketType
+  );
+  if (sameType.length > 1) {
+    const higherEv = sameType.reduce((best, market) =>
+      marketEv(market) > marketEv(best) ? market : best
+    );
+    if (marketEv(higherEv) > marketEv(chosen) + 1e-9) {
+      chosen = higherEv;
+    }
   }
 
-  let best: { market: MarketOption; score: number } | null = null;
-  for (const market of pool) {
-    const score = scoreMarket(fixture, market, strategy);
-    if (!best || score > best.score) best = { market, score };
-  }
-  return best;
+  return { market: chosen, score: byStrategy(chosen) };
 }
 
 /**
@@ -160,6 +262,10 @@ export interface AccaBuild {
   poolExhausted: boolean;
   /** Qualified fixture candidates the build could draw from. */
   candidateCount: number;
+  /** True when no qualifying leg survived the EV/probability/exposure gates. */
+  noValue?: boolean;
+  /** Empty-ticket copy when the gates leave nothing to build. */
+  noValueReason?: string;
 }
 
 /**
@@ -205,6 +311,12 @@ export function buildAccaToTargetOdds(
   const legCap = Number.isFinite(maxLegs)
     ? Math.max(1, Math.round(maxLegs))
     : OPEN_ENDED_LEGS;
+  // A high-odds request is a short-ticket lottery request, not a licence to
+  // keep adding legs until the headline price is reached.
+  const effectiveLegCap =
+    Number.isFinite(targetOdds) && targetOdds >= HIGH_ODDS_REQUEST_THRESHOLD
+      ? Math.min(legCap, HIGH_ODDS_REQUEST_MAX_LEGS)
+      : legCap;
   const legs: AccaLeg[] = filterTicketLegs(existingLegs)
     .filter(
       (leg) =>
@@ -217,7 +329,7 @@ export function buildAccaToTargetOdds(
         leg.manual === true ||
         leg.framework?.status === 'QUALIFIED'
     )
-    .slice(0, legCap);
+    .slice(0, effectiveLegCap);
   const usedFixtureIds = new Set(legs.map((leg) => leg.fixtureId));
 
   let currentProduct = legs.reduce((acc, leg) => acc * leg.odds, 1);
@@ -229,6 +341,7 @@ export function buildAccaToTargetOdds(
       cappedAtLegs: false,
       poolExhausted: false,
       candidateCount: 0,
+      noValue: false,
     };
   }
 
@@ -262,10 +375,13 @@ export function buildAccaToTargetOdds(
     );
 
   for (const candidate of candidates) {
-    if (legs.length >= legCap) break;
+    if (legs.length >= effectiveLegCap) break;
     if (legs.length > 0 && currentProduct >= targetOdds) break;
 
-    legs.push(legFromMarket(candidate.fixture, candidate.market));
+    const nextLeg = legFromMarket(candidate.fixture, candidate.market);
+    if (!legsAllowedByPolicy(legs, nextLeg)) continue;
+
+    legs.push(nextLeg);
     usedFixtureIds.add(candidate.fixture.id);
     currentProduct *= candidate.market.odds;
   }
@@ -274,7 +390,8 @@ export function buildAccaToTargetOdds(
   // recommended 1.25 pick for a 3.00 longshot to reach a headline target is
   // how a high-probability slip became a negative-EV lottery ticket.
   const reached = currentProduct >= targetOdds;
-  const cappedAtLegs = !reached && legs.length >= legCap;
+  const cappedAtLegs = !reached && legs.length >= effectiveLegCap;
+  const noValue = legs.length === 0;
   return {
     legs: rankForDisplay(legs, strategy),
     targetOdds,
@@ -284,6 +401,10 @@ export function buildAccaToTargetOdds(
     // budget stopped it, so an uncapped shortfall means nothing is left.
     poolExhausted: !reached && !cappedAtLegs,
     candidateCount: candidates.length,
+    noValue,
+    noValueReason: noValue
+      ? 'No value today: no qualifying selection cleared the hard leg-EV, joint-probability and exposure gates.'
+      : undefined,
   };
 }
 

@@ -4,6 +4,7 @@ import { installDomTestEnv } from './utils/domTestEnv.ts';
 import { SAVED_TICKET_KEY_PREFIX, SAVED_TICKETS_LEGACY_KEY } from './utils/ticketArchive.ts';
 import { makeFixture, makeLeg, makeMarket, makeTicket } from './utils/testFactories.ts';
 import type { DailySlateResponse, Fixture, SavedTicket } from './types/fixtures.ts';
+import type { LedgerSummary, LedgerTicket } from './types/ledger.ts';
 
 installDomTestEnv();
 
@@ -44,7 +45,7 @@ function todayIso(): string {
 }
 
 /** The shadow-ledger endpoint's shape when there is nothing to report. */
-const EMPTY_LEDGER_SUMMARY = {
+const EMPTY_LEDGER_SUMMARY: LedgerSummary = {
   tickets: 0,
   won: 0,
   lost: 0,
@@ -72,9 +73,64 @@ const EMPTY_LEDGER_SUMMARY = {
   recent: [],
 };
 
+/**
+ * One settled shadow-ledger ticket. Two tickets sharing a fixture id are the
+ * same tracked selection recorded by different strategy variants, which is the
+ * repetition the dashboard digest groups.
+ */
+function settledLedgerTicket(
+  id: string,
+  fixtureId: string,
+  options: {
+    status?: LedgerTicket['status'];
+    odds?: number;
+    marketLabel?: string;
+  } = {}
+): LedgerTicket {
+  const odds = options.odds ?? 1.3;
+  const status = options.status ?? 'Lost';
+  const marketId = `${fixtureId}-m`;
+  return {
+    id,
+    dateIso: '2026-12-22',
+    createdAt: '2026-12-22T18:00:00.000Z',
+    kind: 'strategy',
+    strategy: 'balanced',
+    label: 'Balanced · 1 leg',
+    targetOdds: odds,
+    maxLegs: 1,
+    priceQuality: 'prematch',
+    legCount: 1,
+    totalOdds: odds,
+    fairProbability: 80,
+    stake: 1,
+    status,
+    settledAt: '2026-12-22T20:00:00.000Z',
+    settledReturn: status === 'Win' ? odds : undefined,
+    legs: [
+      {
+        fixtureId,
+        homeTeam: 'Barnet',
+        awayTeam: 'Leicester',
+        competition: 'FA Cup',
+        kickoffTime: '18:00 CAT',
+        marketId,
+        marketLabel: options.marketLabel ?? 'Under 4.5 Goals',
+        marketType: 'Goals',
+        odds,
+        impliedProbability: Math.round((100 / odds) * 10) / 10,
+        rationale: 'test leg',
+        priceQuality: 'prematch',
+      },
+    ],
+  };
+}
+
 const originalFetch = globalThis.fetch;
 let requests: { path: string; date?: string; marketTier?: string }[] = [];
 let mounted: { container: HTMLElement; root: Root } | null = null;
+/** Ledger payload served by the mocked summary endpoint for the next render. */
+let ledgerSummary: LedgerSummary = EMPTY_LEDGER_SUMMARY;
 
 function jsonResponse(data: unknown): Response {
   return {
@@ -498,6 +554,7 @@ beforeEach(() => {
   // Earlier tests navigate by rewriting the URL; each test starts at the root.
   window.history.replaceState({}, '', '/');
   requests = [];
+  ledgerSummary = EMPTY_LEDGER_SUMMARY;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     let date: string | undefined;
@@ -532,7 +589,7 @@ beforeEach(() => {
       });
     }
     if (path.includes('/api/ledger/summary')) {
-      return jsonResponse(EMPTY_LEDGER_SUMMARY);
+      return jsonResponse(ledgerSummary);
     }
     return jsonResponse({ fixtures: [] });
   }) as typeof fetch;
@@ -659,7 +716,7 @@ test('a shape the pool cannot reach disables Boost and says why', async () => {
   const panel = slipPanel(container);
 
   const valueShape = [...panel.querySelectorAll('button')].find(
-    (button) => button.textContent?.trim() === 'Value · 10.00+'
+    (button) => button.textContent?.trim() === 'Value · 10.00+ (lottery)'
   );
   assert.ok(valueShape, 'expected the Value shape chip');
   await click(valueShape);
@@ -681,7 +738,7 @@ test('a research boost is labelled and reports when even it runs out', async () 
   const panel = slipPanel(container);
 
   const valueShape = [...panel.querySelectorAll('button')].find(
-    (button) => button.textContent?.trim() === 'Value · 10.00+'
+    (button) => button.textContent?.trim() === 'Value · 10.00+ (lottery)'
   );
   assert.ok(valueShape, 'expected the Value shape chip');
   await click(valueShape);
@@ -1293,4 +1350,40 @@ test('market-priced tier preset keeps server legs and discloses negative EV', as
     false,
     'the disclosed market-priced ticket is saveable'
   );
+});
+
+test('recently settled groups one selection recorded by several strategies', async () => {
+  const repeated = settledLedgerTicket('dup-1', 'ledger-f1');
+  ledgerSummary = {
+    ...EMPTY_LEDGER_SUMMARY,
+    tickets: 3,
+    won: 1,
+    lost: 2,
+    recent: [
+      { ...repeated, id: 'dup-b' },
+      settledLedgerTicket('other', 'ledger-f2', {
+        status: 'Win',
+        odds: 2,
+        marketLabel: 'Home Win',
+      }),
+      { ...repeated, id: 'dup-a' },
+    ],
+  };
+
+  const container = await renderApp();
+  await waitFor(
+    () => (container.textContent ?? '').includes('×2'),
+    'the grouped repeat badge'
+  );
+
+  const text = container.textContent ?? '';
+  assert.equal(
+    (text.match(/Under 4\.5 Goals/g) ?? []).length,
+    1,
+    'the repeated selection is printed once'
+  );
+  assert.match(text, /×2/);
+  assert.match(text, /-2\.00u/);
+  assert.match(text, /Home Win/);
+  assert.match(text, /\+1\.00u/);
 });
