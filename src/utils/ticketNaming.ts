@@ -36,7 +36,7 @@ export interface TicketNameParts {
   legCount: number;
   strategy: AccaStrategy;
   totalOdds: number;
-  /** Preserves an AI Desk filter name from the desk through save. */
+  /** Preserves a filter-derived name from the desk/builder through save. */
   suggestedName?: string | null;
 }
 
@@ -48,11 +48,10 @@ export function ticketName({
   totalOdds,
   suggestedName,
 }: TicketNameParts): string {
-  const aiDeskPrefix = `${SLIP_ORIGIN_LABELS['ai-desk']} · `;
+  const originPrefix = `${SLIP_ORIGIN_LABELS[origin]} · `;
   if (
-    origin === 'ai-desk' &&
     suggestedName?.trim() &&
-    suggestedName.startsWith(aiDeskPrefix)
+    suggestedName.startsWith(originPrefix)
   ) {
     return suggestedName.trim();
   }

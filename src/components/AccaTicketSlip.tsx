@@ -58,6 +58,8 @@ interface AccaTicketSlipProps {
   strategy: AccaStrategy;
   /** Active market-priced tier, or null for the legacy model/edge builder. */
   marketTier?: MarketTicketTierId | null;
+  /** Suggested slip name shown as a preview before saving. */
+  slipName?: string | null;
   displayDate: string;
   /** Matchday framework summary, used to explain an empty auto-built slip. */
   framework?: FrameworkSlateSummary;
@@ -97,6 +99,7 @@ export function AccaTicketSlip({
   minOdds,
   strategy,
   marketTier = null,
+  slipName = null,
   displayDate,
   framework,
   stake,
@@ -246,6 +249,14 @@ export function AccaTicketSlip({
             <h2 className="text-base font-bold text-slate-900">
               Accumulator Ticket
             </h2>
+            {slipName && (
+              <p
+                title="Name saved with this slip"
+                className="mt-0.5 text-xs font-medium text-slate-500"
+              >
+                {slipName}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2 text-sm">
             <button

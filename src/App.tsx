@@ -46,6 +46,7 @@ import type {
   AccaLeg,
   AccaStrategy,
   AiDeskSlipFilters,
+  BuilderSlipFilters,
   DailySlateResponse,
   DeepAnalysisResponse,
   Fixture,
@@ -75,6 +76,10 @@ import {
   type SlipOrigin,
 } from './utils/ticketNaming.ts';
 import { aiDeskSlipName } from './utils/aiDeskNaming.ts';
+import {
+  builderFiltersFromControls,
+  builderSlipName,
+} from './utils/builderSlipNaming.ts';
 import { MAX_RECOMMENDED_LEGS, guardTicket } from './utils/ticketGuard.ts';
 import {
   findDuplicateTicket,
@@ -282,17 +287,52 @@ export default function App() {
   const [selectedLegs, setSelectedLegs] = useState<AccaLeg[]>([]);
   /** Carried into the saved ticket name so research slips stay traceable. */
   const [slipOrigin, setSlipOriginState] = useState<SlipOrigin>('slate');
-  /** Suggested AI Desk name shown in review and saved unchanged. */
-  const [slipName, setSlipName] = useState<string | null>(null);
+  /** Suggested name shown in review and saved unchanged. */
+  const [slipName, setSlipName] = useState<string | null>(() =>
+    builderSlipName(
+      builderFiltersFromControls(
+        initialControls.strategy,
+        initialControls.minOdds,
+        initialControls.marketTier
+      )
+    )
+  );
   /** Structured AI Desk filters for long-run filter performance tracking. */
-  const [slipFilters, setSlipFilters] = useState<AiDeskSlipFilters | null>(null);
-  /** Any non-AI origin discards the AI filter name with the old provenance. */
-  const setSlipOrigin = useCallback((origin: SlipOrigin) => {
+  const [aiFilters, setAiFilters] = useState<AiDeskSlipFilters | null>(null);
+  /** Structured Accumulator Ticket controls behind the builder name. */
+  const [builderFilters, setBuilderFilters] = useState<BuilderSlipFilters | null>(
+    () =>
+      builderFiltersFromControls(
+        initialControls.strategy,
+        initialControls.minOdds,
+        initialControls.marketTier
+      )
+  );
+  /** Records a builder-origin slip and its current shape/strategy/target. */
+  const applyBuilderProvenance = useCallback(
+    (
+      nextStrategy: AccaStrategy,
+      nextMinOdds: number,
+      nextMarketTier: MarketTicketTierId | null
+    ) => {
+      const filters = builderFiltersFromControls(
+        nextStrategy,
+        nextMinOdds,
+        nextMarketTier
+      );
+      setSlipOriginState('slate');
+      setSlipName(builderSlipName(filters));
+      setAiFilters(null);
+      setBuilderFilters(filters);
+    },
+    []
+  );
+  /** Drops any suggested name/filter provenance for the new origin. */
+  const resetSlipProvenance = useCallback((origin: SlipOrigin) => {
     setSlipOriginState(origin);
-    if (origin !== 'ai-desk') {
-      setSlipName(null);
-      setSlipFilters(null);
-    }
+    setSlipName(null);
+    setAiFilters(null);
+    setBuilderFilters(null);
   }, []);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRecapturing, setIsRecapturing] = useState<boolean>(false);
@@ -585,7 +625,11 @@ export default function App() {
       prefRecomputedSlateRef.current = '';
       setSlate(typed);
       setSlateRefreshKey((key) => key + 1);
-      setSlipOrigin('slate');
+      applyBuilderProvenance(
+        targetStrategy,
+        targetMinOdds,
+        targetMarketTier ?? typed.marketTier ?? null
+      );
       setBoostState('idle');
       setFixtureSnapshots((prev) =>
         withSnapshot(
@@ -622,7 +666,7 @@ export default function App() {
         !built.reached && built.poolExhausted ? 'exhausted' : 'idle'
       );
     },
-    []
+    [applyBuilderProvenance]
   );
 
   const fetchSlateForDate = useCallback(
@@ -746,10 +790,18 @@ export default function App() {
       pendingLoadedTicketRef.current = null;
       if (ticketDateIso(pending) === viewSlate.date) {
         const pendingOrigin = originFromTicketName(pending.name) ?? 'slate';
-        setSlipOrigin(pendingOrigin);
-        setSlipName(pendingOrigin === 'ai-desk' ? pending.name : null);
-        setSlipFilters(
+        setSlipOriginState(pendingOrigin);
+        setSlipName(
+          pendingOrigin === 'ai-desk' ||
+            (pendingOrigin === 'slate' && pending.builderFilters)
+            ? pending.name
+            : null
+        );
+        setAiFilters(
           pendingOrigin === 'ai-desk' ? pending.aiFilters ?? null : null
+        );
+        setBuilderFilters(
+          pendingOrigin === 'slate' ? pending.builderFilters ?? null : null
         );
         setSelectedLegs(pending.legs);
         return;
@@ -758,7 +810,7 @@ export default function App() {
       // applies and this slate's own picks take over.
     }
 
-    setSlipOrigin('slate');
+    applyBuilderProvenance(strategy, minOdds, marketTier);
 
     const initialLegs = buildLegsFromRefs(
       viewSlate.fixtures,
@@ -781,7 +833,7 @@ export default function App() {
         !built.reached && built.poolExhausted ? 'exhausted' : 'idle'
       );
     }
-  }, [viewSlate, strategy, minOdds, marketTier]);
+  }, [viewSlate, strategy, minOdds, marketTier, applyBuilderProvenance]);
 
   const handleChangeDate = (nextDate: string) => {
     setSelectedDate(nextDate);
@@ -819,7 +871,7 @@ export default function App() {
       );
       return;
     }
-    setSlipOrigin('slate');
+    applyBuilderProvenance(strategy, minOdds, marketTier);
     setSelectedLegs(
       buildLegsFromRefs(viewSlate.fixtures, viewSlate.recommendedLegIds, {
         marketPriced: true,
@@ -833,6 +885,7 @@ export default function App() {
     strategy,
     minOdds,
     maxLegs,
+    applyBuilderProvenance,
   ]);
 
   // Explicitly unfreezes the selected matchday: fresh odds, a new capture
@@ -870,7 +923,7 @@ export default function App() {
   const handleChangeStrategy = (nextStrategy: AccaStrategy) => {
     setStrategy(nextStrategy);
     setMarketTier(null);
-    setSlipOrigin('slate');
+    applyBuilderProvenance(nextStrategy, minOdds, null);
     if (viewSlate && viewSlate.fixtures.length > 0) {
       const locked = selectedLegs.filter((l) => l.locked);
       applyBuild(
@@ -891,7 +944,7 @@ export default function App() {
   const handleChangeMinOdds = (nextMinOdds: number) => {
     setMinOdds(nextMinOdds);
     setMarketTier(null);
-    setSlipOrigin('slate');
+    applyBuilderProvenance(strategy, nextMinOdds, null);
     if (viewSlate && viewSlate.fixtures.length > 0) {
       applyBuild(
         buildAccaToTargetOdds(
@@ -915,7 +968,7 @@ export default function App() {
       setMaxLegs(Math.min(shape.maxLegs, MAX_RECOMMENDED_LEGS));
     }
     setMarketTier(nextMarketTier);
-    setSlipOrigin('slate');
+    applyBuilderProvenance(shape.strategy, shape.targetOdds, nextMarketTier);
 
     if (nextMarketTier) {
       // Market-priced tiers come from the server's shared portfolio builder.
@@ -998,7 +1051,7 @@ export default function App() {
   /** Empties the ticket without touching the saved-slip archive. */
   const handleClearLegs = () => {
     setSelectedLegs([]);
-    setSlipOrigin('slate');
+    resetSlipProvenance('slate');
     setBoostState('idle');
   };
 
@@ -1016,7 +1069,7 @@ export default function App() {
       resetMarketTierSelection();
       return;
     }
-    setSlipOrigin('slate');
+    applyBuilderProvenance(strategy, minOdds, marketTier);
     applyBuild(
       buildAccaToTargetOdds(
         viewSlate.fixtures,
@@ -1039,7 +1092,7 @@ export default function App() {
       resetMarketTierSelection();
       return;
     }
-    setSlipOrigin('slate');
+    applyBuilderProvenance(strategy, minOdds, marketTier);
     applyBuild(
       buildAccaToTargetOdds(
         viewSlate.fixtures,
@@ -1059,7 +1112,7 @@ export default function App() {
       return;
     }
     if (!viewSlate) return;
-    setSlipOrigin('slate');
+    applyBuilderProvenance(strategy, minOdds, marketTier);
     const locked = selectedLegs.filter((l) => l.locked);
     const unlockedIds = new Set(
       selectedLegs.filter((l) => !l.locked).map((l) => l.fixtureId)
@@ -1084,7 +1137,7 @@ export default function App() {
 
   const handleResetRecommended = () => {
     if (!viewSlate) return;
-    setSlipOrigin('slate');
+    applyBuilderProvenance(strategy, minOdds, marketTier);
     if (marketTier) {
       resetMarketTierSelection();
       return;
@@ -1108,7 +1161,7 @@ export default function App() {
   const handleApplyPickGuideLegs = (legs: AccaLeg[]) => {
     if (legs.length === 0) return;
     setMarketTier(null);
-    setSlipOrigin('slate');
+    resetSlipProvenance('slate');
     setSelectedLegs(guardLegs(legs));
     navigate('acca');
   };
@@ -1128,20 +1181,21 @@ export default function App() {
       );
       if (built.length === 0) return;
       setMarketTier(null);
-      setSlipOrigin('ai-desk');
+      setSlipOriginState('ai-desk');
+      setBuilderFilters(null);
       if (filters) {
         // Add-all always names the slip with its filters, even when the
         // board's auto-built slate legs were already on it.
         setSlipName(aiDeskSlipName(filters));
-        setSlipFilters(filters);
+        setAiFilters(filters);
       } else if (slipOrigin !== 'ai-desk') {
         // A single-pick add keeps any filter provenance already on an AI slip.
         setSlipName(null);
-        setSlipFilters(null);
+        setAiFilters(null);
       }
       setSelectedLegs((prev) => mergeResearchLegs(prev, built));
     },
-    [viewSlate, slipOrigin, setSlipOrigin]
+    [viewSlate, slipOrigin]
   );
 
   /**
@@ -1154,10 +1208,10 @@ export default function App() {
     const eligible = eligiblePositiveReadPicks(picks);
     if (eligible.length === 0) return 0;
     setMarketTier(null);
-    setSlipOrigin('positive-reads');
+    resetSlipProvenance('positive-reads');
     setSelectedLegs((prev) => mergePositiveReadPicks(prev, eligible));
     return eligible.length;
-  }, []);
+  }, [resetSlipProvenance]);
 
   /**
    * Identity of the ticket now on screen: its selections, matchday and stake.
@@ -1195,8 +1249,10 @@ export default function App() {
     if (hasStartedLeg) return false;
 
     const totalOdds = calculateTotalOdds(selectedLegs);
-    const aiFilters: AiDeskSlipFilters | null =
-      slipOrigin === 'ai-desk' ? slipFilters : null;
+    const savedAiFilters: AiDeskSlipFilters | null =
+      slipOrigin === 'ai-desk' ? aiFilters : null;
+    const savedBuilderFilters: BuilderSlipFilters | null =
+      slipOrigin === 'slate' ? builderFilters : null;
     const ticket: SavedTicket = {
       id: `slip-${Date.now()}`,
       name: ticketName({
@@ -1204,7 +1260,7 @@ export default function App() {
         legCount: selectedLegs.length,
         strategy,
         totalOdds,
-        suggestedName: slipOrigin === 'ai-desk' ? slipName : null,
+        suggestedName: slipName,
       }),
       createdAt: new Date().toISOString(),
       date: viewSlate?.displayDate || getClientLocalIsoDate(),
@@ -1213,7 +1269,8 @@ export default function App() {
       totalOdds,
       legs: selectedLegs,
       ...(marketTier ? { marketTier } : {}),
-      ...(aiFilters ? { aiFilters } : {}),
+      ...(savedAiFilters ? { aiFilters: savedAiFilters } : {}),
+      ...(savedBuilderFilters ? { builderFilters: savedBuilderFilters } : {}),
     };
 
     // Same selections, matchday and stake: the bet is already archived, so
@@ -1228,11 +1285,19 @@ export default function App() {
 
   const handleLoadTicket = (ticket: SavedTicket) => {
     const loadedOrigin = originFromTicketName(ticket.name) ?? 'slate';
-    setSlipOrigin(loadedOrigin);
-    setSlipName(loadedOrigin === 'ai-desk' ? ticket.name : null);
-    setSlipFilters(
+    const loadedBuilderFilters =
+      loadedOrigin === 'slate' ? ticket.builderFilters ?? null : null;
+    setSlipOriginState(loadedOrigin);
+    setSlipName(
+      loadedOrigin === 'ai-desk' ||
+        (loadedOrigin === 'slate' && loadedBuilderFilters !== null)
+        ? ticket.name
+        : null
+    );
+    setAiFilters(
       loadedOrigin === 'ai-desk' ? ticket.aiFilters ?? null : null
     );
+    setBuilderFilters(loadedBuilderFilters);
     setStake(ticket.stake);
     setSelectedLegs(ticket.legs);
     setBoostState('idle');
@@ -1240,18 +1305,25 @@ export default function App() {
     // Restore the saved slip's disclosure mode so a market-priced ticket keeps
     // its honest margin verdict after reload, and a legacy slip is not
     // mislabeled as a tier pick while market mode happens to be selected.
-    const ticketMarketTier = isMarketTicketTierId(ticket.marketTier)
-      ? ticket.marketTier
-      : null;
+    const ticketMarketTier = loadedBuilderFilters
+      ? loadedBuilderFilters.marketTier
+      : isMarketTicketTierId(ticket.marketTier)
+        ? ticket.marketTier
+        : null;
     const ticketShape = ticketMarketTier
       ? TICKET_SHAPES.find((shape) => shape.marketTier === ticketMarketTier) ??
         null
       : null;
     setMarketTier(ticketMarketTier);
-    if (ticketShape) {
+    if (loadedBuilderFilters) {
+      setStrategy(loadedBuilderFilters.strategy);
+      setMinOdds(loadedBuilderFilters.minOdds);
+    } else if (ticketShape) {
       setStrategy(ticketShape.strategy);
       setMinOdds(ticketShape.targetOdds);
-      if (ticketShape.maxLegs !== undefined) setMaxLegs(ticketShape.maxLegs);
+    }
+    if (ticketShape?.maxLegs !== undefined) {
+      setMaxLegs(ticketShape.maxLegs);
     }
 
     const targetDate = ticketDateIso(ticket);
@@ -1269,8 +1341,8 @@ export default function App() {
       if (selectedDate !== targetDate) setSelectedDate(targetDate);
       fetchSlateForDate(
         targetDate,
-        ticketShape?.strategy ?? strategy,
-        ticketShape?.targetOdds ?? minOdds,
+        loadedBuilderFilters?.strategy ?? ticketShape?.strategy ?? strategy,
+        loadedBuilderFilters?.minOdds ?? ticketShape?.targetOdds ?? minOdds,
         ticketShape?.maxLegs ?? maxLegs,
         false,
         false,
@@ -1878,6 +1950,7 @@ export default function App() {
                     minOdds={minOdds}
                     strategy={strategy}
                     marketTier={marketTier}
+                    slipName={slipName}
                     displayDate={viewSlate.displayDate}
                     framework={viewSlate.framework}
                     stake={stake}
@@ -1912,7 +1985,7 @@ export default function App() {
                 marketTier={marketTier}
                 minOdds={minOdds}
                 stake={stake}
-                slipName={slipOrigin === 'ai-desk' ? slipName : null}
+                slipName={slipName}
                 onGoToSlate={() => navigate('slate')}
                 onOpenArchive={() => navigate('saved')}
                 onSaveTicket={handleSaveTicket}

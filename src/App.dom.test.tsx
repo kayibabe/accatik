@@ -1348,6 +1348,69 @@ test('an AI Desk add-all slip keeps its filter name through review and save', as
   });
 });
 
+test('an Accumulator Ticket slip saves its builder shape, strategy and target', async () => {
+  const container = await renderApp();
+  await waitForSaveReady(container);
+
+  await click(requireButton(slipPanel(container), 'Safe · 3.50+'));
+  await waitFor(
+    () =>
+      slipPanel(container).textContent?.includes('Slate · Safe · 3.50+') ===
+      true,
+    'the safe preset name preview'
+  );
+
+  await click(requireButton(slipPanel(container), 'Most Likely'));
+  const expectedName = 'Slate · Custom · Most Likely · 3.50+';
+  await waitFor(
+    () =>
+      slipPanel(container).textContent?.includes(expectedName) === true,
+    'the custom builder name preview'
+  );
+
+  const reviewTab = navButton(container, 'Ticket Review');
+  assert.ok(reviewTab, 'expected the Ticket Review tab');
+  await click(reviewTab);
+  await waitFor(
+    () => (container.textContent ?? '').includes(expectedName),
+    'the builder name in Ticket Review'
+  );
+
+  await click(requireButton(container, 'Save Slip'));
+  await waitFor(() => archiveKeys().length === 1, 'the saved builder slip');
+  const saved = JSON.parse(
+    localStorage.getItem(archiveKeys()[0]) as string
+  ) as SavedTicket;
+  assert.equal(saved.name, expectedName);
+  assert.deepEqual(saved.builderFilters, {
+    shape: 'custom',
+    strategy: 'probability',
+    minOdds: 3.5,
+    marketTier: null,
+  });
+
+  // Loading the saved slip restores the same name and builder controls.
+  const menu = navButton(container, 'Saved Slips');
+  assert.ok(menu, 'expected the Saved Slips menu item');
+  await click(menu);
+  await waitFor(
+    () => slipCard(container, expectedName) !== null,
+    'the saved builder slip in the archive'
+  );
+  await loadIntoBuilder(container);
+  await waitFor(
+    () =>
+      slipPanel(container).textContent?.includes(expectedName) === true,
+    'the restored builder name preview'
+  );
+  const probability = requireButton(slipPanel(container), 'Most Likely');
+  assert.equal(
+    probability.className.includes('bg-white'),
+    true,
+    'the loaded slip restores its strategy control'
+  );
+});
+
 test('a legacy single-array archive is split into one key per slip on mount', async () => {
   const legacy = makeTicket({
     id: 'slip-legacy',

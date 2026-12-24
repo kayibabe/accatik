@@ -442,6 +442,21 @@ export interface AiDeskSlipFilters {
   minScore: number;
 }
 
+/** Accumulator Ticket controls active when the slip was generated. */
+export interface BuilderSlipFilters {
+  shape:
+    | 'safe'
+    | 'balanced'
+    | 'value'
+    | 'lottery'
+    | 'market-conservative'
+    | 'market-balanced'
+    | 'custom';
+  strategy: AccaStrategy;
+  minOdds: number;
+  marketTier: MarketTicketTierId | null;
+}
+
 export interface SavedTicket {
   id: string;
   name: string;
@@ -456,6 +471,8 @@ export interface SavedTicket {
   marketTier?: MarketTicketTierId;
   /** Structured AI Desk filters behind a filtered slip name. */
   aiFilters?: AiDeskSlipFilters;
+  /** Structured Accumulator Ticket shape/strategy/target behind the name. */
+  builderFilters?: BuilderSlipFilters;
 }
 
 export interface DeepAnalysisResponse {

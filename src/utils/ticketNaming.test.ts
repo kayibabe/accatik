@@ -72,6 +72,31 @@ test('an AI Desk suggested name is saved unchanged and still reads as AI Desk', 
   );
 });
 
+test('a Slate suggested name is saved unchanged and still reads as Slate', () => {
+  const suggestedName = 'Slate · Custom · Most Likely · 3.50+';
+  assert.equal(
+    ticketName({
+      origin: 'slate',
+      legCount: 3,
+      strategy: 'probability',
+      totalOdds: 4.2,
+      suggestedName,
+    }),
+    suggestedName
+  );
+  assert.equal(originFromTicketName(suggestedName), 'slate');
+  assert.equal(
+    ticketName({
+      origin: 'slate',
+      legCount: 3,
+      strategy: 'probability',
+      totalOdds: 4.2,
+      suggestedName: 'Custom · Most Likely · 3.50+',
+    }),
+    'Slate · 3-Leg Probability Acca (4.20 Odds)'
+  );
+});
+
 test('origin is read back from an origin-prefixed ticket name', () => {
   assert.equal(
     originFromTicketName('Positive Reads and Analytics · 17-Leg Balanced Acca (1112.03 Odds)'),

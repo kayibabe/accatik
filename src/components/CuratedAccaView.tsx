@@ -39,7 +39,7 @@ interface CuratedAccaViewProps {
   framework?: FrameworkSlateSummary;
   /** Active market-priced tier, or null for the legacy model/edge builder. */
   marketTier?: MarketTicketTierId | null;
-  /** Suggested AI Desk name, kept unchanged into review and save. */
+  /** Suggested slip name, kept unchanged into review and save. */
   slipName?: string | null;
   minOdds: number;
   stake: number;
