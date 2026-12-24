@@ -1194,23 +1194,27 @@ export function AiView({
                 <div className="space-y-2 text-xs leading-relaxed text-slate-600">
                   <p className="flex gap-2">
                     <Filter className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
-                    When signals disagree, the estimate is pulled toward the market and the confidence
-                    band falls. The score is led by the <strong>stressed win probability</strong>, with
-                    confidence and agreement as tie-breakers; stressed EV is shown as a price check,
-                    not as the ranking.
+                    <span>
+                      When signals disagree, the estimate is pulled toward the market and the confidence
+                      band falls. The score is led by the <strong>stressed win probability</strong>, with
+                      confidence and agreement as tie-breakers; stressed EV is shown as a price check,
+                      not as the ranking.
+                    </span>
                   </p>
                   <p className="flex gap-2">
                     <Layers3 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
-                    The generated research slip uses 2–5 legs from separate matches
-                    (one per match, max two per league, three market types preferred),
-                    enforces a hard per-leg EV gate (p × odds − 1 ≥ 4%, +7% below 1.25),
-                    ~20% joint probability and +5% ticket EV, and sizes stakes with
-                    quarter-Kelly capped at 1% per slip (0.25% for small lottery
-                    tickets; 3% daily total).
+                    <span>
+                      The generated research slip uses 2–5 legs from separate matches
+                      (one per match, max two per league, three market types preferred),
+                      enforces a hard per-leg EV gate (p × odds − 1 ≥ 4%, +7% below 1.25),
+                      ~20% joint probability and +5% ticket EV, and sizes stakes with
+                      quarter-Kelly capped at 1% per slip (0.25% for small lottery
+                      tickets; 3% daily total).
+                    </span>
                   </p>
                   <p className="flex gap-2">
                     <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
-                    {briefing.narrativeNote}
+                    <span>{briefing.narrativeNote}</span>
                   </p>
                 </div>
               </DataCard>
