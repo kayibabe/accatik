@@ -36,6 +36,42 @@ test('new ticket names lead with their origin', () => {
   );
 });
 
+test('an AI Desk suggested name is saved unchanged and still reads as AI Desk', () => {
+  const suggestedName = 'AI Desk · BTTS · All competitions · Balanced · Score ≥80';
+  assert.equal(
+    ticketName({
+      origin: 'ai-desk',
+      legCount: 4,
+      strategy: 'balanced',
+      totalOdds: 5.2,
+      suggestedName,
+    }),
+    suggestedName
+  );
+  assert.equal(originFromTicketName(suggestedName), 'ai-desk');
+  // A name without the origin prefix cannot mislabel another slip's origin.
+  assert.equal(
+    ticketName({
+      origin: 'ai-desk',
+      legCount: 4,
+      strategy: 'balanced',
+      totalOdds: 5.2,
+      suggestedName: 'BTTS · Balanced',
+    }),
+    'AI Desk · 4-Leg Balanced Acca (5.20 Odds)'
+  );
+  assert.equal(
+    ticketName({
+      origin: 'slate',
+      legCount: 4,
+      strategy: 'balanced',
+      totalOdds: 5.2,
+      suggestedName,
+    }),
+    'Slate · 4-Leg Balanced Acca (5.20 Odds)'
+  );
+});
+
 test('origin is read back from an origin-prefixed ticket name', () => {
   assert.equal(
     originFromTicketName('Positive Reads and Analytics · 17-Leg Balanced Acca (1112.03 Odds)'),

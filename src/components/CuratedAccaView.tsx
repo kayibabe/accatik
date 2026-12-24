@@ -39,6 +39,8 @@ interface CuratedAccaViewProps {
   framework?: FrameworkSlateSummary;
   /** Active market-priced tier, or null for the legacy model/edge builder. */
   marketTier?: MarketTicketTierId | null;
+  /** Suggested AI Desk name, kept unchanged into review and save. */
+  slipName?: string | null;
   minOdds: number;
   stake: number;
   onGoToSlate: () => void;
@@ -70,6 +72,7 @@ export function CuratedAccaView({
   fixtures,
   framework,
   marketTier = null,
+  slipName = null,
   minOdds,
   stake,
   onGoToSlate,
@@ -176,7 +179,18 @@ export function CuratedAccaView({
         description={`A review of the selected ${strategyName} ticket — odds, settlement and rationale only, not a second builder. Remove a single leg or clear the ticket below; add or swap picks on the fixture board. ${strategySummary}`}
         descriptionClassName="w-full max-w-none"
         scope="personal"
-        meta={`${fmtCount(legs.length)} ${legs.length === 1 ? 'leg' : 'legs'} · minimum ${fmtOdds(minOdds)} odds qualification`}
+        meta={
+          <>
+            {slipName && (
+              <>
+                <span className="font-semibold text-slate-800">{slipName}</span>
+                <span aria-hidden="true"> · </span>
+              </>
+            )}
+            {fmtCount(legs.length)} {legs.length === 1 ? 'leg' : 'legs'} ·
+            minimum {fmtOdds(minOdds)} odds qualification
+          </>
+        }
       />
 
       {isFetchingDate ? (

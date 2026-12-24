@@ -12,7 +12,7 @@ import {
   Sparkles,
   Ticket,
 } from 'lucide-react';
-import type { AccaStrategy } from '../types/fixtures.ts';
+import type { AccaStrategy, AiDeskSlipFilters } from '../types/fixtures.ts';
 import { AI_MAX_ACCUMULATOR_LEGS } from '../types/ai.ts';
 import type {
   AiAccumulatorResponse,
@@ -48,7 +48,7 @@ interface AiViewProps {
   maxLegs: number;
   canApplyTicket: boolean;
   onGoToSlate: () => void;
-  onApplyTicket: (legs: AiTicketLeg[]) => void;
+  onApplyTicket: (legs: AiTicketLeg[], filters?: AiDeskSlipFilters) => void;
 }
 
 const MARKET_OPTIONS = [
@@ -544,6 +544,13 @@ export function AiView({
       ? ticket
       : null;
 
+  const currentAiFilters = (): AiDeskSlipFilters => ({
+    market: marketFilter,
+    competition: competitionFilter,
+    riskMode,
+    minScore,
+  });
+
   // The desk builds its own slip once per loaded briefing: the buttons are the
   // retry, not the only path. Control changes do not auto-rebuild, so dragging
   // the score bar cannot fire a request (and an archive write) per step.
@@ -876,7 +883,9 @@ export function AiView({
                   picks.length > 0 ? (
                     <button
                       type="button"
-                      onClick={() => onApplyTicket(picks.map(toLeg))}
+                      onClick={() =>
+                        onApplyTicket(picks.map(toLeg), currentAiFilters())
+                      }
                       disabled={!canApplyTicket}
                       title={
                         canApplyTicket

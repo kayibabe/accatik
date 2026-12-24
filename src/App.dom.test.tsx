@@ -1176,6 +1176,178 @@ test('loading a slip from another matchday moves the board and keeps its legs', 
   assert.equal(reSaved.stake, 500, 'the stake edit is part of the new record');
 });
 
+test('an AI Desk add-all slip keeps its filter name through review and save', async () => {
+  window.history.replaceState({}, '', '/?tab=ai');
+  const baseFetch = globalThis.fetch;
+  const aiPick = (fixtureId: string, marketId: string, aiScore: number) => ({
+    fixtureId,
+    homeTeam: 'AI Home',
+    awayTeam: 'AI Away',
+    competition: 'Test League',
+    country: 'Testland',
+    kickoffTime: '18:00 CAT',
+    kickoffTimestamp: Date.now() + 6 * 60 * 60 * 1000,
+    marketId,
+    marketType: '1X2',
+    selectionKey: '1X2-H',
+    label: 'Home win',
+    odds: 1.9,
+    bookmaker: 'Test Feed',
+    pModel: 0.75,
+    pStress: 0.72,
+    pFair: 0.75,
+    edge: 0.05,
+    ev: 0.1,
+    evStress: 0.08,
+    aiScore,
+    band: 'Solid',
+    confidence: 0.7,
+    disagreement: 0.04,
+    stakePct: 0.01,
+    frameworkStatus: 'QUALIFIED',
+    frameworkConfidence: '0.7',
+    calibration: null,
+    signals: {
+      framework: 0.75,
+      poisson: 0.74,
+      provider: null,
+      bookFair: 0.75,
+      historyRoi: null,
+      historySample: 0,
+      promoted: false,
+    },
+    reasons: ['Test reason.'],
+    risks: [],
+  });
+  const aiBriefing = {
+    dateIso: '2026-12-11',
+    displayDate: '11 Dec 2026',
+    strategy: 'balanced',
+    generatedAt: '2026-12-11T08:00:00.000Z',
+    modelVersion: 'test',
+    narrativeProvider: null,
+    narrativeNote: '',
+    avgClv: null,
+    marketFilter: 'all',
+    competitionFilter: 'all',
+    summary: 'Two picks.',
+    inputs: [],
+    picks: [
+      aiPick('f-alpha', 'f-alpha-1x2', 79),
+      aiPick('f-beta', 'f-beta-1x2', 71),
+    ],
+    diagnostics: {
+      fixturesScanned: 2,
+      marketsScanned: 2,
+      eligibleMarkets: 2,
+      excludedStarted: 0,
+      excludedNoModel: 0,
+      cacheNote: '',
+    },
+    disclaimer: 'Research estimates, not certainties.',
+  };
+  const aiPerformance = {
+    generatedAt: '2026-12-11T09:00:00.000Z',
+    fromDateIso: null,
+    toDateIso: null,
+    modelVersion: null,
+    sample: {
+      snapshots: 0,
+      dates: 0,
+      archivedPicks: 0,
+      dedupedPicks: 0,
+      settled: 0,
+      wins: 0,
+      losses: 0,
+      voids: 0,
+      pending: 0,
+      reconstructed: 0,
+    },
+    rows: [],
+    bySource: [],
+  };
+  const aiTicket = {
+    dateIso: '2026-12-11',
+    generatedAt: '2026-12-11T08:01:00.000Z',
+    riskMode: 'balanced',
+    targetOdds: 2.8,
+    maxLegs: 5,
+    legs: [],
+    totalOdds: 0,
+    hitProbability: 0,
+    breakEvenProbability: 0,
+    evStress: 0,
+    stakePct: 0,
+    targetReached: false,
+    reason: 'No slip.',
+    risks: [],
+    rejected: [],
+    disclaimer: 'Research estimates, not certainties.',
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.includes('/api/ai/performance')) return jsonResponse(aiPerformance);
+    if (path.includes('/api/ai/briefing')) return jsonResponse(aiBriefing);
+    if (path.includes('/api/ai/accumulator')) return jsonResponse(aiTicket);
+    return baseFetch(input, init);
+  }) as typeof fetch;
+
+  const container = await renderApp();
+  await waitFor(() => {
+    const button = buttonIn(container, 'Add all to slip');
+    return button !== null && !button.disabled;
+  }, 'an enabled AI Desk add-all button');
+
+  const selects = container.querySelectorAll('select');
+  assert.ok(selects.length >= 2, 'expected the AI Desk model controls');
+  const selectSetter = Object.getOwnPropertyDescriptor(
+    window.HTMLSelectElement.prototype,
+    'value'
+  )?.set;
+  await act(async () => {
+    selectSetter?.call(selects[0], 'BTTS');
+    selects[0].dispatchEvent(new window.Event('change', { bubbles: true }));
+  });
+  const slider = container.querySelector<HTMLInputElement>('input[type="range"]');
+  assert.ok(slider, 'expected the AI Desk model-score slider');
+  const inputSetter = Object.getOwnPropertyDescriptor(
+    window.HTMLInputElement.prototype,
+    'value'
+  )?.set;
+  await act(async () => {
+    inputSetter?.call(slider, '70');
+    slider.dispatchEvent(new window.Event('input', { bubbles: true }));
+  });
+
+  await click(requireButton(container, 'Add all to slip'));
+
+  const reviewTab = navButton(container, 'Ticket Review');
+  assert.ok(reviewTab, 'expected the Ticket Review tab');
+  await click(reviewTab);
+  await waitFor(
+    () => container.querySelector('section[aria-label="Ticket Review"]') !== null,
+    'the Ticket Review page'
+  );
+  const expectedName = 'AI Desk · BTTS · All competitions · Balanced · Score ≥70';
+  assert.ok(
+    (container.textContent ?? '').includes(expectedName),
+    'the suggested filter name is shown in Ticket Review'
+  );
+
+  await click(requireButton(container, 'Save Slip'));
+  await waitFor(() => archiveKeys().length === 1, 'the saved AI Desk slip');
+  const saved = JSON.parse(
+    localStorage.getItem(archiveKeys()[0]) as string
+  ) as SavedTicket;
+  assert.equal(saved.name, expectedName);
+  assert.deepEqual(saved.aiFilters, {
+    market: 'BTTS',
+    competition: 'all',
+    riskMode: 'balanced',
+    minScore: 70,
+  });
+});
+
 test('a legacy single-array archive is split into one key per slip on mount', async () => {
   const legacy = makeTicket({
     id: 'slip-legacy',

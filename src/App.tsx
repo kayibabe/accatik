@@ -45,6 +45,7 @@ import type { MatchDetailResponse } from './types/matchDetail.ts';
 import type {
   AccaLeg,
   AccaStrategy,
+  AiDeskSlipFilters,
   DailySlateResponse,
   DeepAnalysisResponse,
   Fixture,
@@ -73,6 +74,7 @@ import {
   ticketName,
   type SlipOrigin,
 } from './utils/ticketNaming.ts';
+import { aiDeskSlipName } from './utils/aiDeskNaming.ts';
 import { MAX_RECOMMENDED_LEGS, guardTicket } from './utils/ticketGuard.ts';
 import {
   findDuplicateTicket,
@@ -279,7 +281,19 @@ export default function App() {
   const viewSlate = slate?.date === selectedDate ? slate : null;
   const [selectedLegs, setSelectedLegs] = useState<AccaLeg[]>([]);
   /** Carried into the saved ticket name so research slips stay traceable. */
-  const [slipOrigin, setSlipOrigin] = useState<SlipOrigin>('slate');
+  const [slipOrigin, setSlipOriginState] = useState<SlipOrigin>('slate');
+  /** Suggested AI Desk name shown in review and saved unchanged. */
+  const [slipName, setSlipName] = useState<string | null>(null);
+  /** Structured AI Desk filters for long-run filter performance tracking. */
+  const [slipFilters, setSlipFilters] = useState<AiDeskSlipFilters | null>(null);
+  /** Any non-AI origin discards the AI filter name with the old provenance. */
+  const setSlipOrigin = useCallback((origin: SlipOrigin) => {
+    setSlipOriginState(origin);
+    if (origin !== 'ai-desk') {
+      setSlipName(null);
+      setSlipFilters(null);
+    }
+  }, []);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRecapturing, setIsRecapturing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -731,7 +745,12 @@ export default function App() {
     if (pending) {
       pendingLoadedTicketRef.current = null;
       if (ticketDateIso(pending) === viewSlate.date) {
-        setSlipOrigin(originFromTicketName(pending.name) ?? 'slate');
+        const pendingOrigin = originFromTicketName(pending.name) ?? 'slate';
+        setSlipOrigin(pendingOrigin);
+        setSlipName(pendingOrigin === 'ai-desk' ? pending.name : null);
+        setSlipFilters(
+          pendingOrigin === 'ai-desk' ? pending.aiFilters ?? null : null
+        );
         setSelectedLegs(pending.legs);
         return;
       }
@@ -1100,7 +1119,7 @@ export default function App() {
    * The desk stays put: the user opens Ticket Review when they are satisfied.
    */
   const handleApplyAiTicket = useCallback(
-    (legs: AiTicketLeg[]) => {
+    (legs: AiTicketLeg[], filters?: AiDeskSlipFilters) => {
       if (!viewSlate || legs.length === 0) return;
       const built = buildLegsFromRefs(
         viewSlate.fixtures,
@@ -1110,9 +1129,19 @@ export default function App() {
       if (built.length === 0) return;
       setMarketTier(null);
       setSlipOrigin('ai-desk');
+      if (filters) {
+        // Add-all always names the slip with its filters, even when the
+        // board's auto-built slate legs were already on it.
+        setSlipName(aiDeskSlipName(filters));
+        setSlipFilters(filters);
+      } else if (slipOrigin !== 'ai-desk') {
+        // A single-pick add keeps any filter provenance already on an AI slip.
+        setSlipName(null);
+        setSlipFilters(null);
+      }
       setSelectedLegs((prev) => mergeResearchLegs(prev, built));
     },
-    [viewSlate]
+    [viewSlate, slipOrigin, setSlipOrigin]
   );
 
   /**
@@ -1166,6 +1195,8 @@ export default function App() {
     if (hasStartedLeg) return false;
 
     const totalOdds = calculateTotalOdds(selectedLegs);
+    const aiFilters: AiDeskSlipFilters | null =
+      slipOrigin === 'ai-desk' ? slipFilters : null;
     const ticket: SavedTicket = {
       id: `slip-${Date.now()}`,
       name: ticketName({
@@ -1173,6 +1204,7 @@ export default function App() {
         legCount: selectedLegs.length,
         strategy,
         totalOdds,
+        suggestedName: slipOrigin === 'ai-desk' ? slipName : null,
       }),
       createdAt: new Date().toISOString(),
       date: viewSlate?.displayDate || getClientLocalIsoDate(),
@@ -1181,6 +1213,7 @@ export default function App() {
       totalOdds,
       legs: selectedLegs,
       ...(marketTier ? { marketTier } : {}),
+      ...(aiFilters ? { aiFilters } : {}),
     };
 
     // Same selections, matchday and stake: the bet is already archived, so
@@ -1194,7 +1227,12 @@ export default function App() {
   };
 
   const handleLoadTicket = (ticket: SavedTicket) => {
-    setSlipOrigin(originFromTicketName(ticket.name) ?? 'slate');
+    const loadedOrigin = originFromTicketName(ticket.name) ?? 'slate';
+    setSlipOrigin(loadedOrigin);
+    setSlipName(loadedOrigin === 'ai-desk' ? ticket.name : null);
+    setSlipFilters(
+      loadedOrigin === 'ai-desk' ? ticket.aiFilters ?? null : null
+    );
     setStake(ticket.stake);
     setSelectedLegs(ticket.legs);
     setBoostState('idle');
@@ -1874,6 +1912,7 @@ export default function App() {
                 marketTier={marketTier}
                 minOdds={minOdds}
                 stake={stake}
+                slipName={slipOrigin === 'ai-desk' ? slipName : null}
                 onGoToSlate={() => navigate('slate')}
                 onOpenArchive={() => navigate('saved')}
                 onSaveTicket={handleSaveTicket}

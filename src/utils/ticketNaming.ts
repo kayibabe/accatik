@@ -36,6 +36,8 @@ export interface TicketNameParts {
   legCount: number;
   strategy: AccaStrategy;
   totalOdds: number;
+  /** Preserves an AI Desk filter name from the desk through save. */
+  suggestedName?: string | null;
 }
 
 /** The canonical, origin-prefixed name used for every newly saved ticket. */
@@ -44,7 +46,16 @@ export function ticketName({
   legCount,
   strategy,
   totalOdds,
+  suggestedName,
 }: TicketNameParts): string {
+  const aiDeskPrefix = `${SLIP_ORIGIN_LABELS['ai-desk']} · `;
+  if (
+    origin === 'ai-desk' &&
+    suggestedName?.trim() &&
+    suggestedName.startsWith(aiDeskPrefix)
+  ) {
+    return suggestedName.trim();
+  }
   return `${SLIP_ORIGIN_LABELS[origin]} · ${legCount}-Leg ${capitalize(
     strategy
   )} Acca (${totalOdds.toFixed(2)} Odds)`;

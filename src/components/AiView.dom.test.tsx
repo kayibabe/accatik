@@ -188,7 +188,9 @@ const performance = {
   ],
 };
 
-async function renderAiView() {
+async function renderAiView(
+  onApplyTicket: (legs: unknown[], filters?: unknown) => void = () => {}
+) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -203,7 +205,7 @@ async function renderAiView() {
         maxLegs: 5,
         canApplyTicket: true,
         onGoToSlate: () => {},
-        onApplyTicket: () => {},
+        onApplyTicket,
       })
     );
   });
@@ -329,6 +331,28 @@ test('the model controls drive the briefing and slip requests', async () => {
   assert.equal(build.body?.minScore, 70);
   assert.equal(build.body?.maxLegs, 5);
   assert.equal(build.body?.targetOdds, 2.5);
+});
+
+test('Add all to slip carries the active model filters', async () => {
+  const applied: Array<{ legs: unknown[]; filters: unknown }> = [];
+  const container = await renderAiView((legs, filters) => {
+    applied.push({ legs, filters });
+  });
+
+  await selectOption(container, 0, 'BTTS');
+  await selectOption(container, 1, 'Test League');
+  await selectOption(container, 2, 'conservative');
+  await setScoreBar(container, 70);
+  await click(container, 'Add all to slip');
+
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0].legs.length, 1);
+  assert.deepEqual(applied[0].filters, {
+    market: 'BTTS',
+    competition: 'Test League',
+    riskMode: 'conservative',
+    minScore: 70,
+  });
 });
 
 test('settled history loads with the page and splits live from replayed', async () => {

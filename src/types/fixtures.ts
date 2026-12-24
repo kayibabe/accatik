@@ -434,6 +434,14 @@ export interface DailySlateResponse {
   serverTimings?: ServerTimings;
 }
 
+/** AI Desk controls active when a filtered slip was added. */
+export interface AiDeskSlipFilters {
+  market: string;
+  competition: string;
+  riskMode: 'conservative' | 'balanced' | 'aggressive';
+  minScore: number;
+}
+
 export interface SavedTicket {
   id: string;
   name: string;
@@ -446,6 +454,8 @@ export interface SavedTicket {
   legs: AccaLeg[];
   /** Set when the saved slip was built by a market-priced tier. */
   marketTier?: MarketTicketTierId;
+  /** Structured AI Desk filters behind a filtered slip name. */
+  aiFilters?: AiDeskSlipFilters;
 }
 
 export interface DeepAnalysisResponse {

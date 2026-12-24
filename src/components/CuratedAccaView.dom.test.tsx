@@ -28,7 +28,11 @@ const ticketLegs = [
   makeLeg('f-2', 'm-2', 2.4, { homeTeam: 'Other FC' }),
 ];
 
-async function renderView(legs = ticketLegs, isTicketSaved = false) {
+async function renderView(
+  legs = ticketLegs,
+  isTicketSaved = false,
+  slipName: string | null = null
+) {
   const removed: string[] = [];
   let cleared = 0;
   let saves = 0;
@@ -46,6 +50,7 @@ async function renderView(legs = ticketLegs, isTicketSaved = false) {
         isFetchingDate: false,
         legs,
         fixtures,
+        slipName,
         minOdds: 1.5,
         stake: 1000,
         isTicketSaved,
@@ -170,6 +175,13 @@ test('clear drops every match from a populated ticket', async () => {
   });
 
   assert.equal(cleared(), 1);
+});
+
+test('the suggested AI Desk slip name is shown in review', async () => {
+  const slipName = 'AI Desk · BTTS · All competitions · Balanced · Score ≥80';
+  const { container } = await renderView(ticketLegs, false, slipName);
+
+  assert.match(container.textContent ?? '', new RegExp(slipName));
 });
 
 test('an unsaved ticket still offers Save', async () => {
