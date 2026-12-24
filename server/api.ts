@@ -71,6 +71,7 @@ import {
   recordAiAccumulator,
   recordAiBriefing,
 } from './lib/aiDeskArchive.ts';
+import { recordDailyAccaTickets } from './lib/accaTicketArchive.ts';
 import { buildNarratives } from './lib/aiNarrative.ts';
 import { computeAiPerformance } from './lib/aiPerformance.ts';
 import { buildQualifiedPicksResponse } from './lib/qualifiedPicks.ts';
@@ -270,8 +271,9 @@ function cacheSlateCapture(dateIso: string, slate: LoadedSlate): void {
 }
 
 /**
- * Ledger upkeep is a single read/write pass, time-gated to one run per date per
- * interval. A failed pass leaves the marker unset so the next request retries.
+ * Ledger upkeep and the per-matchday Accumulator Ticket archive share one
+ * time-gated pass (at most one run per date per interval). A failed pass leaves
+ * the marker unset so the next request retries; both writes are idempotent.
  */
 async function refreshLedgerForSlate(
   dateIso: string,
@@ -286,12 +288,23 @@ async function refreshLedgerForSlate(
   }
 
   await ledgerFlight.run(dateIso, async () => {
+    let complete = true;
     try {
       await applySlateToLedger(dateIso, fixtures, now);
-      lastLedgerRefreshAt.set(dateIso, Date.now());
     } catch (error) {
+      complete = false;
       console.warn(`[ledger] could not refresh bookkeeping for ${dateIso}`, error);
     }
+    try {
+      await recordDailyAccaTickets(dateIso, fixtures, now);
+    } catch (error) {
+      complete = false;
+      console.warn(
+        `[acca-archive] could not archive slips for ${dateIso}`,
+        error
+      );
+    }
+    if (complete) lastLedgerRefreshAt.set(dateIso, Date.now());
   });
 }
 
