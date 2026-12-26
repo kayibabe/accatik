@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { NAV_GROUPS, type ActiveTab } from '../types/navigation.ts';
+import { BrandMark } from './BrandMark.tsx';
 
 interface SideMenuProps {
   activeTab: ActiveTab;
@@ -194,8 +195,16 @@ export function SideMenu({
             className="absolute inset-y-0 left-0 flex w-[min(18rem,85vw)] flex-col border-r border-slate-200 bg-white shadow-2xl"
           >
             <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4">
-              <span className="text-lg font-bold tracking-tight text-slate-900">
-                MatchSlip
+              <span className="flex min-w-0 items-center gap-2.5">
+                <BrandMark className="h-8 w-8" />
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-lg font-bold leading-tight tracking-tight text-slate-900">
+                    QwantEj
+                  </span>
+                  <span className="truncate text-[11px] font-medium leading-tight text-slate-500">
+                    Built on evidence, not hunches.
+                  </span>
+                </span>
               </span>
               <button
                 type="button"

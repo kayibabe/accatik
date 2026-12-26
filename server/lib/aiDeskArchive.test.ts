@@ -28,13 +28,13 @@ const scope = {
 };
 
 async function useArchiveDir(t: Pick<TestContext, 'after'>): Promise<string> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-ai-desk-'));
-  const previous = process.env.MATCHSLIP_AI_DESK_DIR;
-  process.env.MATCHSLIP_AI_DESK_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-ai-desk-'));
+  const previous = process.env.QWANTEJ_AI_DESK_DIR;
+  process.env.QWANTEJ_AI_DESK_DIR = dir;
   clearAiDeskArchiveCache();
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_AI_DESK_DIR;
-    else process.env.MATCHSLIP_AI_DESK_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_AI_DESK_DIR;
+    else process.env.QWANTEJ_AI_DESK_DIR = previous;
     clearAiDeskArchiveCache();
     await fs.rm(dir, { recursive: true, force: true });
   });

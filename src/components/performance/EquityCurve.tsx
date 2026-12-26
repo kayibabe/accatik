@@ -122,7 +122,7 @@ export function EquityCurve({ points }: EquityCurveProps) {
           y1={zeroY}
           x2={WIDTH - PAD_X}
           y2={zeroY}
-          stroke="#cbd5e1"
+          className="stroke-slate-300"
           strokeWidth="1"
           strokeDasharray="4 4"
           vectorEffect="non-scaling-stroke"
@@ -144,7 +144,7 @@ export function EquityCurve({ points }: EquityCurveProps) {
             y1={PAD_Y}
             x2={activeCoordinate.x}
             y2={HEIGHT - PAD_Y}
-            stroke="#94a3b8"
+            className="stroke-slate-400"
             strokeWidth="1"
             strokeDasharray="2 3"
             vectorEffect="non-scaling-stroke"

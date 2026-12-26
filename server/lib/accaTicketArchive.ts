@@ -79,7 +79,7 @@ export interface AccaArchiveWriteResult {
 
 export function accaTicketArchiveDir(): string {
   return (
-    process.env.MATCHSLIP_ACCA_TICKET_DIR ??
+    process.env.QWANTEJ_ACCA_TICKET_DIR ??
     path.join(process.cwd(), 'data', 'acca-tickets')
   );
 }

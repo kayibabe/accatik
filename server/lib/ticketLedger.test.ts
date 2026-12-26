@@ -19,8 +19,8 @@ import {
   updateClosingPrices,
 } from './ticketLedger.ts';
 
-const ledgerDir = mkdtempSync(path.join(os.tmpdir(), 'matchslip-ledger-'));
-process.env.MATCHSLIP_LEDGER_DIR = ledgerDir;
+const ledgerDir = mkdtempSync(path.join(os.tmpdir(), 'qwantej-ledger-'));
+process.env.QWANTEJ_LEDGER_DIR = ledgerDir;
 
 const NOW = Date.UTC(2026, 10, 19, 12, 0);
 

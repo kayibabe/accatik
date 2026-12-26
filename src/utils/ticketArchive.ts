@@ -9,10 +9,10 @@ import type { SavedTicket } from '../types/fixtures.ts';
  * it actually changed, a delete is a key removal the other tab sees as a
  * storage event, and neither tab can clobber the other's work.
  */
-export const SAVED_TICKET_KEY_PREFIX = 'matchslip_saved_ticket_v1:';
+export const SAVED_TICKET_KEY_PREFIX = 'qwantej_saved_ticket_v1:';
 
 /** The pre-split single-array slot: read once to migrate, then retired. */
-export const SAVED_TICKETS_LEGACY_KEY = 'matchslip_saved_tickets_v1';
+export const SAVED_TICKETS_LEGACY_KEY = 'qwantej_saved_tickets_v1';
 
 /** The slice of Storage this archive needs; keeps the module testable. */
 export interface TicketStorage {

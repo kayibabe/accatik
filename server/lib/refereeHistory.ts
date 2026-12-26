@@ -62,7 +62,7 @@ export interface RefereeIdentityFile {
 
 export function refereeDataDir(): string {
   return (
-    process.env.MATCHSLIP_REFEREES_DIR ??
+    process.env.QWANTEJ_REFEREES_DIR ??
     path.join(process.cwd(), 'data', 'referees')
   );
 }

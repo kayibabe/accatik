@@ -13,12 +13,12 @@ import {
 } from './ticketAnalytics.ts';
 
 async function useArchiveDir(t: { after: (fn: () => Promise<void>) => void }) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-ticket-replay-'));
-  const previous = process.env.MATCHSLIP_ARCHIVE_DIR;
-  process.env.MATCHSLIP_ARCHIVE_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-ticket-replay-'));
+  const previous = process.env.QWANTEJ_ARCHIVE_DIR;
+  process.env.QWANTEJ_ARCHIVE_DIR = dir;
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
-    else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_ARCHIVE_DIR;
+    else process.env.QWANTEJ_ARCHIVE_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   });
   return dir;

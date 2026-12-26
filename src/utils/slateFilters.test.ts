@@ -6,6 +6,7 @@ import {
   boardMarketPool,
   countAngleBands,
   countCoverBands,
+  countMarketFairBands,
   countMarketSelections,
   countMarketTypes,
   countModelEdges,
@@ -26,6 +27,10 @@ import {
 } from './slateFilters.ts';
 import type { SlateFilters } from './slateFilters.ts';
 import { DEFAULT_SLATE_FILTER_STATE } from './slateFilterState.ts';
+import {
+  inMarketFairBands,
+  marketFairBandFor,
+} from './marketFairBands.ts';
 import { buildRecommendedAngle } from './recommendedAngle.ts';
 import { withFairProbabilities } from './probability.ts';
 import { makeFixture, makeMarket } from './testFactories.ts';
@@ -817,6 +822,7 @@ test('the persisted chips convert to the filter object the board matches', () =>
     ...DEFAULT_SLATE_FILTER_STATE,
     angle: 'High',
     marketSelections: ['1X2-H'],
+    marketFairBands: ['80-89.9'],
     minProbability: 40,
     minOddsInput: '1.5',
     maxOddsInput: '4',
@@ -826,6 +832,7 @@ test('the persisted chips convert to the filter object the board matches', () =>
 
   assert.equal(converted.angle, 'High');
   assert.deepEqual(converted.marketSelections, ['1X2-H']);
+  assert.deepEqual(converted.marketFairBands, ['80-89.9']);
   assert.equal(converted.minProbability, 40);
   assert.equal(converted.minOdds, 1.5);
   assert.equal(converted.maxOdds, 4);
@@ -862,4 +869,125 @@ test('the shared filter count ignores the probability basis', () => {
     }),
     2
   );
+  assert.equal(
+    count({ ...DEFAULT_SLATE_FILTER_STATE, marketFairBands: ['80-89.9'] }),
+    1
+  );
+});
+
+test('market fair band boundaries split the stored one-decimal percentages', () => {
+  assert.equal(marketFairBandFor(null), null);
+  assert.equal(marketFairBandFor(undefined), null);
+  assert.equal(marketFairBandFor(Number.NaN), null);
+  assert.equal(marketFairBandFor(49.9), null);
+  assert.equal(marketFairBandFor(50), '50-59.9');
+  assert.equal(marketFairBandFor(59.9), '50-59.9');
+  assert.equal(marketFairBandFor(60), '60-69.9');
+  assert.equal(marketFairBandFor(69.9), '60-69.9');
+  assert.equal(marketFairBandFor(70), '70-79.9');
+  assert.equal(marketFairBandFor(79.9), '70-79.9');
+  assert.equal(marketFairBandFor(80), '80-89.9');
+  assert.equal(marketFairBandFor(89.9), '80-89.9');
+  assert.equal(marketFairBandFor(90), '90-99.9');
+  assert.equal(marketFairBandFor(99.9), '90-99.9');
+  assert.equal(marketFairBandFor(100), '90-99.9');
+  assert.equal(marketFairBandFor(100.1), null);
+
+  assert.equal(inMarketFairBands(85, ['80-89.9']), true);
+  assert.equal(inMarketFairBands(85, ['70-79.9']), false);
+  assert.equal(inMarketFairBands(null, []), true);
+  assert.equal(inMarketFairBands(null, ['80-89.9']), false);
+});
+
+const fairBandFixture = () =>
+  makeFixture({
+    id: 'f-bands',
+    markets: [
+      { ...makeMarket('f-1x2-h', 1.6, '1X2', 'Home Win'), fairProbability: 58 },
+      { ...makeMarket('f-btts-y', 1.8, 'BTTS', 'BTTS Yes'), fairProbability: 58 },
+      { ...makeMarket('f-ou-15', 1.25, 'Goals', 'Over 1.5 Goals'), fairProbability: 83 },
+      { ...makeMarket('f-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'), fairProbability: 58 },
+      { ...makeMarket('f-ou-u25', 1.9, 'Goals', 'Under 2.5 Goals'), fairProbability: 42 },
+    ],
+  });
+
+test('fair bands narrow Goals selections and leave other families alone', () => {
+  const fixture = fairBandFixture();
+  const high = filters({ marketFairBands: ['80-89.9'] });
+
+  assert.equal(hasMarketFilters(high), true);
+  assert.deepEqual(
+    matchingMarkets(fixture, high).map((market) => market.id),
+    ['f-1x2-h', 'f-btts-y', 'f-ou-15']
+  );
+  assert.equal(
+    qualifyingMarket(fixture, 'Goals', [], ['80-89.9'])?.id,
+    'f-ou-15'
+  );
+  assert.equal(qualifyingMarket(fixture, 'Goals', [], ['70-79.9']), null);
+  assert.equal(
+    matchesSlateFilters(
+      fixture,
+      filters({ marketType: 'Goals', marketFairBands: ['80-89.9'] }),
+      null
+    ),
+    true
+  );
+  assert.equal(
+    matchesSlateFilters(
+      fixture,
+      filters({ marketType: 'Goals', marketFairBands: ['70-79.9'] }),
+      null
+    ),
+    false
+  );
+  // With no matching Goal, non-Goals markets still keep the fixture on "all".
+  assert.equal(
+    matchesSlateFilters(
+      fixture,
+      filters({ marketFairBands: ['70-79.9'] }),
+      null
+    ),
+    true
+  );
+  assert.equal(
+    matchesSlateFilters(
+      makeFixture({ id: 'unpriced', markets: [] }),
+      filters({ marketFairBands: ['80-89.9'] }),
+      null
+    ),
+    false
+  );
+});
+
+test('a fair band sees the full Goal ladder under the shortlist', () => {
+  const fixture = makeFixture({
+    id: 'f',
+    markets: [makeMarket('f-1x2-h', 1.5, '1X2', 'Home Win')],
+    allMarkets: [
+      makeMarket('f-1x2-h', 1.5, '1X2', 'Home Win'),
+      {
+        ...makeMarket('f-ou-25', 1.45, 'Goals', 'Over 2.5 Goals'),
+        fairProbability: 72,
+      },
+    ],
+  });
+
+  assert.equal(
+    qualifyingMarket(fixture, 'Goals', [], ['70-79.9'])?.id,
+    'f-ou-25'
+  );
+  assert.equal(
+    qualifyingMarket(fixture, '1X2', [], ['70-79.9'])?.id,
+    'f-1x2-h'
+  );
+  assert.equal(
+    matchesSlateFilters(
+      fixture,
+      filters({ marketType: 'Goals', marketFairBands: ['70-79.9'] }),
+      null
+    ),
+    true
+  );
+  assert.equal(countMarketFairBands([fixture])['70-79.9'], 1);
 });

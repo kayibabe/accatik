@@ -15,13 +15,13 @@ import { readRoiRegistry, runDailyRoiPromotion, writeRoiRegistry } from './roiRe
 import { DEFAULT_ROI_PROMOTION_CONFIG } from './roiPromotion.ts';
 
 async function useRegistryFile(t: Pick<TestContext, 'after'>): Promise<string> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-roi-registry-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-roi-registry-'));
   const file = path.join(dir, 'nested', 'registry.json');
-  const previous = process.env.MATCHSLIP_ROI_REGISTRY_FILE;
-  process.env.MATCHSLIP_ROI_REGISTRY_FILE = file;
+  const previous = process.env.QWANTEJ_ROI_REGISTRY_FILE;
+  process.env.QWANTEJ_ROI_REGISTRY_FILE = file;
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_ROI_REGISTRY_FILE;
-    else process.env.MATCHSLIP_ROI_REGISTRY_FILE = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_ROI_REGISTRY_FILE;
+    else process.env.QWANTEJ_ROI_REGISTRY_FILE = previous;
     await fs.rm(dir, { recursive: true, force: true });
   });
   return file;

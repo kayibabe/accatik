@@ -164,11 +164,11 @@ test('history rebuild needs both a referee and cached events', () => {
 
 test('summaries read one history file and match names by their stable key', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'referee-'));
-  const previous = process.env.MATCHSLIP_REFEREES_DIR;
-  process.env.MATCHSLIP_REFEREES_DIR = directory;
+  const previous = process.env.QWANTEJ_REFEREES_DIR;
+  process.env.QWANTEJ_REFEREES_DIR = directory;
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_REFEREES_DIR;
-    else process.env.MATCHSLIP_REFEREES_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_REFEREES_DIR;
+    else process.env.QWANTEJ_REFEREES_DIR = previous;
     await fs.rm(directory, { recursive: true, force: true });
   });
 
@@ -203,11 +203,11 @@ test('summaries read one history file and match names by their stable key', asyn
 
 test('the drill-down returns one referee’s matches newest first', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'referee-detail-'));
-  const previous = process.env.MATCHSLIP_REFEREES_DIR;
-  process.env.MATCHSLIP_REFEREES_DIR = directory;
+  const previous = process.env.QWANTEJ_REFEREES_DIR;
+  process.env.QWANTEJ_REFEREES_DIR = directory;
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_REFEREES_DIR;
-    else process.env.MATCHSLIP_REFEREES_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_REFEREES_DIR;
+    else process.env.QWANTEJ_REFEREES_DIR = previous;
     await fs.rm(directory, { recursive: true, force: true });
   });
 
@@ -271,11 +271,11 @@ test('a known referee is attached without rewriting the archive', () => {
 
 test('cached card events round-trip through their own files', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'referee-events-'));
-  const previous = process.env.MATCHSLIP_REFEREES_DIR;
-  process.env.MATCHSLIP_REFEREES_DIR = directory;
+  const previous = process.env.QWANTEJ_REFEREES_DIR;
+  process.env.QWANTEJ_REFEREES_DIR = directory;
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_REFEREES_DIR;
-    else process.env.MATCHSLIP_REFEREES_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_REFEREES_DIR;
+    else process.env.QWANTEJ_REFEREES_DIR = previous;
     await fs.rm(directory, { recursive: true, force: true });
   });
 

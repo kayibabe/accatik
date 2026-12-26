@@ -11,6 +11,7 @@ import { ErrorState, LoadingState } from './components/ui/States.tsx';
 import { MatchdayDesk } from './components/slate/MatchdayDesk.tsx';
 import { MatchDetailProvider } from './components/fixtures/MatchDetailProvider.tsx';
 import { OddsFormatProvider } from './components/ui/OddsFormat.tsx';
+import { ThemeProvider } from './context/ThemeContext.tsx';
 import type { SlateDeskSection } from './utils/slateDesk.ts';
 
 // Secondary views are loaded on demand so the matchday slate stays the small,
@@ -162,7 +163,7 @@ function isAccaStrategy(value: unknown): value is AccaStrategy {
   );
 }
 
-const SLATE_CONTROLS_STORAGE_KEY = 'matchslip_slate_controls_v1';
+const SLATE_CONTROLS_STORAGE_KEY = 'qwantej_slate_controls_v1';
 
 interface SlateControls {
   strategy: AccaStrategy;
@@ -1602,17 +1603,20 @@ export default function App() {
   // The desk has three working pages plus the ticket. Legacy section links
   // (board, pick-shortlist) keep landing on the page that replaced them.
   const slateSection: SlateDeskSection =
-    activeSection === 'accumulator-ticket'
-      ? 'accumulator-ticket'
-      : activeSection === 'picks' || activeSection === 'pick-shortlist'
-        ? 'picks'
-        : activeSection === 'fixtures' || activeSection === 'board'
-          ? 'fixtures'
-          : 'dashboard';
+    activeSection === 'analysis-strategy'
+      ? 'analysis-strategy'
+      : activeSection === 'accumulator-ticket'
+        ? 'accumulator-ticket'
+        : activeSection === 'picks' || activeSection === 'pick-shortlist'
+          ? 'picks'
+          : activeSection === 'fixtures' || activeSection === 'board'
+            ? 'fixtures'
+            : 'dashboard';
   const showGlobalSlateState = !viewSlate && (isLoading || Boolean(errorMessage));
   const blockSlateDependentTab = showGlobalSlateState && !slateIndependentTab;
 
   return (
+    <ThemeProvider>
     <OddsFormatProvider>
     <MatchDetailProvider
       onLoadMatchDetails={handleLoadMatchDetails}
@@ -2005,7 +2009,7 @@ export default function App() {
 
       <footer className="border-t border-slate-200 bg-white mt-12">
         <div className={`${contentInset} py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-slate-500`}>
-          <span>MatchSlip · Built on evidence, not hunches.</span>
+          <span>QwantEj · Built on evidence, not hunches.</span>
           <span>
             18+ only · Bet responsibly · Verify odds and kickoff times with your
             sportsbook.
@@ -2015,5 +2019,6 @@ export default function App() {
     </div>
     </MatchDetailProvider>
     </OddsFormatProvider>
+    </ThemeProvider>
   );
 }

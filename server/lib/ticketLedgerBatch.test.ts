@@ -7,8 +7,8 @@ import type { Fixture, MarketOption } from '../../src/types/fixtures.ts';
 import { makeFixture, makeMarket } from '../../src/utils/testFactories.ts';
 import { applySlateToLedger, readLedger } from './ticketLedger.ts';
 
-const ledgerDir = mkdtempSync(path.join(os.tmpdir(), 'matchslip-ledger-batch-'));
-process.env.MATCHSLIP_LEDGER_DIR = ledgerDir;
+const ledgerDir = mkdtempSync(path.join(os.tmpdir(), 'qwantej-ledger-batch-'));
+process.env.QWANTEJ_LEDGER_DIR = ledgerDir;
 
 const NOW = Date.UTC(2026, 10, 22, 12, 0);
 const DATE = '2026-11-22';

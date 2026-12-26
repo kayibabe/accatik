@@ -17,9 +17,9 @@ import type {
  * Bumped whenever the cached response shape changes, so a deploy never feeds
  * yesterday's payload to the new UI.
  */
-export const SLATE_CACHE_STORAGE_KEY = 'matchslip_slate_cache_v2';
+export const SLATE_CACHE_STORAGE_KEY = 'qwantej_slate_cache_v2';
 const STORAGE_KEY = SLATE_CACHE_STORAGE_KEY;
-const OWNER_KEY = 'matchslip_slate_cache_owner_v1';
+const OWNER_KEY = 'qwantej_slate_cache_owner_v1';
 const TTL_MS = 1000 * 60 * 30;
 const MAX_DATES = 8;
 

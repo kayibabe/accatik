@@ -30,21 +30,21 @@ const scope = {
 };
 
 async function useDataDirs(t: Pick<TestContext, 'after'>): Promise<void> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-ai-perf-'));
-  const previousAi = process.env.MATCHSLIP_AI_DESK_DIR;
-  const previousSlates = process.env.MATCHSLIP_ARCHIVE_DIR;
-  const previousLedger = process.env.MATCHSLIP_LEDGER_DIR;
-  process.env.MATCHSLIP_AI_DESK_DIR = path.join(dir, 'ai-desk');
-  process.env.MATCHSLIP_ARCHIVE_DIR = path.join(dir, 'slates');
-  process.env.MATCHSLIP_LEDGER_DIR = path.join(dir, 'ledger');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-ai-perf-'));
+  const previousAi = process.env.QWANTEJ_AI_DESK_DIR;
+  const previousSlates = process.env.QWANTEJ_ARCHIVE_DIR;
+  const previousLedger = process.env.QWANTEJ_LEDGER_DIR;
+  process.env.QWANTEJ_AI_DESK_DIR = path.join(dir, 'ai-desk');
+  process.env.QWANTEJ_ARCHIVE_DIR = path.join(dir, 'slates');
+  process.env.QWANTEJ_LEDGER_DIR = path.join(dir, 'ledger');
   clearAiDeskArchiveCache();
   t.after(async () => {
-    if (previousAi === undefined) delete process.env.MATCHSLIP_AI_DESK_DIR;
-    else process.env.MATCHSLIP_AI_DESK_DIR = previousAi;
-    if (previousSlates === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
-    else process.env.MATCHSLIP_ARCHIVE_DIR = previousSlates;
-    if (previousLedger === undefined) delete process.env.MATCHSLIP_LEDGER_DIR;
-    else process.env.MATCHSLIP_LEDGER_DIR = previousLedger;
+    if (previousAi === undefined) delete process.env.QWANTEJ_AI_DESK_DIR;
+    else process.env.QWANTEJ_AI_DESK_DIR = previousAi;
+    if (previousSlates === undefined) delete process.env.QWANTEJ_ARCHIVE_DIR;
+    else process.env.QWANTEJ_ARCHIVE_DIR = previousSlates;
+    if (previousLedger === undefined) delete process.env.QWANTEJ_LEDGER_DIR;
+    else process.env.QWANTEJ_LEDGER_DIR = previousLedger;
     clearAiDeskArchiveCache();
     await fs.rm(dir, { recursive: true, force: true });
   });
@@ -305,7 +305,7 @@ test('grades archived accumulators with CLV, calibration and segment rows', asyn
   // Same legs re-recorded under another snapshot must dedupe, not double-count.
   await recordAiAccumulator(scope, 'v2', config('balanced'), winning);
 
-  const ledgerDir = process.env.MATCHSLIP_LEDGER_DIR as string;
+  const ledgerDir = process.env.QWANTEJ_LEDGER_DIR as string;
   await fs.mkdir(ledgerDir, { recursive: true });
   await fs.writeFile(
     path.join(ledgerDir, 'tickets.json'),

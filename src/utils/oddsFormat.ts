@@ -3,7 +3,7 @@ import { fmtFixed } from './format.ts';
 /** Display preference for decimal, fractional (UK) or American (US) odds. */
 export type OddsFormat = 'decimal' | 'fractional' | 'american';
 
-export const ODDS_FORMAT_STORAGE_KEY = 'matchslip:odds-format';
+export const ODDS_FORMAT_STORAGE_KEY = 'qwantej:odds-format';
 
 export const ODDS_FORMAT_OPTIONS: ReadonlyArray<{
   value: OddsFormat;

@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  archivedSlateNeedsRecapture,
   isFixtureFinal,
   isSlateSettled,
   mergeArchivedMarketAdditions,
@@ -84,6 +85,70 @@ test('a match the feed never resolved is sealed after the grace window', () => {
 
 test('an empty slate is never treated as settled', () => {
   assert.equal(isSlateSettled([], NOW), false);
+});
+
+test('an archived slate with stale scheduled prices is auto-recaptured', () => {
+  const archived = {
+    dateIso: '2026-11-17',
+    capturedAt: new Date(NOW - 9 * HOUR).toISOString(),
+    updatedAt: new Date(NOW - 9 * HOUR).toISOString(),
+    fixtures: [priced('a', { pricedAt: new Date(NOW - 9 * HOUR).toISOString() })],
+  };
+  assert.equal(archivedSlateNeedsRecapture(archived, NOW), true);
+});
+
+test('an archived slate within the odds age limit is served as captured', () => {
+  const archived = {
+    dateIso: '2026-11-17',
+    capturedAt: new Date(NOW - 7 * HOUR).toISOString(),
+    updatedAt: new Date(NOW - 7 * HOUR).toISOString(),
+    fixtures: [priced('a', { pricedAt: new Date(NOW - 7 * HOUR).toISOString() })],
+  };
+  assert.equal(archivedSlateNeedsRecapture(archived, NOW), false);
+});
+
+test('a settled matchday is never auto-recaptured', () => {
+  const archived = {
+    dateIso: '2026-11-17',
+    capturedAt: new Date(NOW - 12 * HOUR).toISOString(),
+    updatedAt: new Date(NOW - 12 * HOUR).toISOString(),
+    fixtures: [
+      priced('a', {
+        status: 'Finished',
+        statusShort: 'FT',
+        score: { home: 2, away: 1 },
+        pricedAt: new Date(NOW - 12 * HOUR).toISOString(),
+      }),
+    ],
+  };
+  assert.equal(archivedSlateNeedsRecapture(archived, NOW), false);
+});
+
+test('auto-recapture leaves already kicked-off price blocks alone', () => {
+  const archived = {
+    dateIso: '2026-11-17',
+    capturedAt: new Date(NOW - 12 * HOUR).toISOString(),
+    updatedAt: new Date(NOW - 12 * HOUR).toISOString(),
+    fixtures: [
+      priced('a', {
+        status: 'Live',
+        statusShort: '1H',
+        score: { home: 0, away: 0 },
+        pricedAt: new Date(NOW - 12 * HOUR).toISOString(),
+      }),
+    ],
+  };
+  assert.equal(archivedSlateNeedsRecapture(archived, NOW), false);
+});
+
+test('a fresh fixture price rescues a stale archive stamp only for that check', () => {
+  const archived = {
+    dateIso: '2026-11-17',
+    capturedAt: new Date(NOW - 12 * HOUR).toISOString(),
+    updatedAt: new Date(NOW - HOUR).toISOString(),
+    fixtures: [priced('a', { pricedAt: new Date(NOW - HOUR).toISOString() })],
+  };
+  assert.equal(archivedSlateNeedsRecapture(archived, NOW), false);
 });
 
 test('a kicked-off fixture keeps the prices it was archived with', () => {
@@ -253,9 +318,9 @@ test('fixtures that were not archived pass through untouched', () => {
 });
 
 test('an older capture cannot overwrite a newer archived price era', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-slate-write-'));
-  const previous = process.env.MATCHSLIP_ARCHIVE_DIR;
-  process.env.MATCHSLIP_ARCHIVE_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-slate-write-'));
+  const previous = process.env.QWANTEJ_ARCHIVE_DIR;
+  process.env.QWANTEJ_ARCHIVE_DIR = dir;
   const dateIso = '2026-11-17';
   const newer = priced('a', {
     markets: [makeMarket('new-price', 2, '1X2', 'New Price')],
@@ -290,16 +355,16 @@ test('an older capture cannot overwrite a newer archived price era', async () =>
     assert.equal(archived?.capturedAt, '2026-11-17T10:00:00.000Z');
     assert.equal(archived?.fixtures[0].recommendedPickId, 'new-price');
   } finally {
-    if (previous === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
-    else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_ARCHIVE_DIR;
+    else process.env.QWANTEJ_ARCHIVE_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
 
 test('a result overlay must match the archive revision it originally read', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-slate-revision-'));
-  const previous = process.env.MATCHSLIP_ARCHIVE_DIR;
-  process.env.MATCHSLIP_ARCHIVE_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-slate-revision-'));
+  const previous = process.env.QWANTEJ_ARCHIVE_DIR;
+  process.env.QWANTEJ_ARCHIVE_DIR = dir;
   const dateIso = '2026-11-17';
   const capturedAt = '2026-11-17T08:00:00.000Z';
   const live = priced('a', {
@@ -350,8 +415,8 @@ test('a result overlay must match the archive revision it originally read', asyn
     assert.equal(archived?.fixtures[0].status, 'Finished');
     assert.equal(archived?.fixtures[0].score?.home, 2);
   } finally {
-    if (previous === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
-    else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_ARCHIVE_DIR;
+    else process.env.QWANTEJ_ARCHIVE_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
 });

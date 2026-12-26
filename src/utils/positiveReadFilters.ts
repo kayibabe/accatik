@@ -47,7 +47,7 @@ export const DEFAULT_POSITIVE_READ_FILTERS: PositiveReadFilterState = {
 };
 
 export const POSITIVE_READ_FILTER_STORAGE_KEY =
-  'matchslip:positive-read-filters:v1';
+  'qwantej:positive-read-filters:v1';
 
 export const POSITIVE_READ_BAND_VALUES: readonly RoiBand[] = [
   'High',

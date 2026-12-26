@@ -1,4 +1,5 @@
 import type { AccaLeg, Fixture, MarketOption, MarketType } from '../types/fixtures.ts';
+import type { MarketFrameworkAssessment } from '../framework/assessment.ts';
 
 type TicketFixtureContext = Pick<Fixture, 'homeTeam' | 'awayTeam'> &
   Partial<Pick<Fixture, 'competition' | 'modelProbabilities'>>;
@@ -40,6 +41,16 @@ export const MIN_TICKET_FAIR_PROBABILITY = 70;
  * model's tail is its worst estimate, so the tail is not a pick.
  */
 export const MIN_PICK_FAIR_PROBABILITY = 20;
+
+/**
+ * No pick surface may name a selection the framework rates below this chance.
+ *
+ * The settled-pick bucket review found the sub-30% Our-rating bucket carried
+ * most of the longshot loss; even after the 20% fair floor it was still 18% of
+ * admitted selections and 25% of the remaining P&L loss. `pModel` is a
+ * fraction, like `MarketFrameworkAssessment.pModel`, so the floor is 0.30.
+ */
+export const MIN_PICK_MODEL_PROBABILITY = 0.3;
 
 /**
  * Featured angle/cover admission. Every price band lost, but the loss per leg
@@ -110,6 +121,12 @@ export interface SelectionIdentity {
    * enforced; a caller without a fair estimate keeps the metadata-only answer.
    */
   fairProbability?: number;
+  /**
+   * Framework assessment for the selection. When supplied, the model-rating
+   * floor is enforced; a caller without framework context keeps the
+   * metadata-only answer.
+   */
+  framework?: Pick<MarketFrameworkAssessment, 'pModel'> | null;
 }
 
 const ALLOWED: MarketTicketPolicy = { allowInTicket: true, reason: '' };
@@ -268,19 +285,38 @@ function policyForKey(key: string): MarketTicketPolicy {
 }
 
 /**
- * The fair-probability floor, applied only when the caller knows the de-vigged
- * price. Without that context the policy keeps its metadata-only answer.
+ * The probability floors, applied only when the caller knows the relevant
+ * estimate. Without that context the policy keeps its metadata-only answer.
  */
 function lowProbabilityPolicy(
   selection: SelectionIdentity
 ): MarketTicketPolicy | null {
   const fair = selection.fairProbability;
-  if (typeof fair !== 'number' || !Number.isFinite(fair)) return null;
-  if (fair >= MIN_PICK_FAIR_PROBABILITY) return null;
-  return {
-    allowInTicket: false,
-    reason: `Below ${MIN_PICK_FAIR_PROBABILITY}% fair chance is a known longshot loser: analytics only.`,
-  };
+  if (
+    typeof fair === 'number' &&
+    Number.isFinite(fair) &&
+    fair < MIN_PICK_FAIR_PROBABILITY
+  ) {
+    return {
+      allowInTicket: false,
+      reason: `Below ${MIN_PICK_FAIR_PROBABILITY}% fair chance is a known longshot loser: analytics only.`,
+    };
+  }
+
+  const pModel = selection.framework?.pModel;
+  if (
+    typeof pModel === 'number' &&
+    Number.isFinite(pModel) &&
+    pModel > 0 &&
+    pModel < MIN_PICK_MODEL_PROBABILITY
+  ) {
+    return {
+      allowInTicket: false,
+      reason: `Below ${Math.round(MIN_PICK_MODEL_PROBABILITY * 100)}% model chance is a known longshot loser: analytics only.`,
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -355,7 +391,7 @@ function drawProbabilityFor(
   return typeof draw === 'number' && Number.isFinite(draw) ? draw / 100 : undefined;
 }
 
-/** Selection policy plus the mandatory fair-probability floor for a ticket. */
+/** Selection policy plus the mandatory probability floors for a ticket. */
 export function isTicketMarketAllowed(
   market: MarketOption,
   fixture?: TicketFixtureContext
@@ -368,6 +404,7 @@ export function isTicketMarketAllowed(
         marketType: market.marketType,
         odds: market.odds,
         fairProbability: market.fairProbability,
+        framework: market.framework,
         league: fixture?.competition,
         drawProbability: drawProbabilityFor(fixture),
       },
@@ -399,6 +436,7 @@ export function isTicketAllowedLeg(leg: AccaLeg): boolean {
     marketType: leg.marketType,
     odds: leg.odds,
     fairProbability: leg.fairProbability,
+    framework: leg.framework,
     league: leg.competition,
   });
 }

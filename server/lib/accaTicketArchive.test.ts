@@ -20,12 +20,12 @@ const KICKOFF = NOW + 3 * 60 * 60 * 1000;
 const DATE = '2026-12-22';
 
 async function useArchiveDir(t: Pick<TestContext, 'after'>): Promise<string> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-acca-'));
-  const previous = process.env.MATCHSLIP_ACCA_TICKET_DIR;
-  process.env.MATCHSLIP_ACCA_TICKET_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-acca-'));
+  const previous = process.env.QWANTEJ_ACCA_TICKET_DIR;
+  process.env.QWANTEJ_ACCA_TICKET_DIR = dir;
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_ACCA_TICKET_DIR;
-    else process.env.MATCHSLIP_ACCA_TICKET_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_ACCA_TICKET_DIR;
+    else process.env.QWANTEJ_ACCA_TICKET_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   });
   return dir;

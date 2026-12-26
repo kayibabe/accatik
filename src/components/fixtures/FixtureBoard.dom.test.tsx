@@ -167,6 +167,51 @@ test('searching narrows the cards and the chip restores them', async () => {
   assert.match(container.textContent ?? '', /Gamma United/);
 });
 
+test('Goals fair band chips narrow the board and leave a removable chip', async () => {
+  const fixture = makeFixture({
+    id: 'f-band',
+    homeTeam: 'Alpha Rovers',
+    awayTeam: 'Beta Town',
+    status: 'Scheduled',
+    statusShort: 'NS',
+    matchDateIso: DATE,
+    kickoffTimestamp: Date.now() + 6 * 60 * 60 * 1000,
+    markets: [
+      makeMarket('f-band-1x2-h', 1.9, '1X2', 'Home Win'),
+      {
+        ...makeMarket('f-band-ou-15', 1.25, 'Goals', 'Over 1.5 Goals'),
+        fairProbability: 85,
+      },
+      {
+        ...makeMarket('f-band-ou-25', 1.9, 'Goals', 'Over 2.5 Goals'),
+        fairProbability: 55,
+      },
+    ],
+  });
+  const container = await renderBoard([fixture]);
+
+  const advanced = buttonByText(container, 'Advanced filters');
+  assert.ok(advanced, 'expected the advanced filters toggle');
+  await click(advanced);
+
+  const bandGroup = container.querySelector(
+    '[aria-label="Filter Goals selections by market fair probability band"]'
+  );
+  assert.ok(bandGroup, 'expected the Goals fair band chip group');
+  const bandChip = [...bandGroup.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('80–89.9%')
+  );
+  assert.ok(bandChip, 'expected an 80–89.9% band chip');
+  await click(bandChip);
+
+  const activeChip = buttonByText(container, 'Goals fair: 80–89.9%');
+  assert.ok(activeChip, 'expected the active fair band chip');
+  assert.match(container.textContent ?? '', /Alpha Rovers/);
+
+  await click(activeChip);
+  assert.equal(buttonByText(container, 'Goals fair: 80–89.9%'), null);
+});
+
 test('a new matchday collapses the brief opened on the old one', async () => {
   const fixtures = [boardFixture('f-alpha', 'Alpha Rovers', 'Beta Town')];
   const container = await renderBoard(fixtures);

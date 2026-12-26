@@ -22,6 +22,7 @@ import {
 import { TabNav } from '../ui/TabNav.tsx';
 import { MatchdayDashboard } from './MatchdayDashboard.tsx';
 import { FixtureRegisterView } from './FixtureRegisterView.tsx';
+import { AnalysisStrategyTickets } from './AnalysisStrategyTickets.tsx';
 import { ScoredPicksView } from './ScoredPicksView.tsx';
 import { useMatchDetail } from '../fixtures/MatchDetailProvider.tsx';
 import type { SlateHeaderProps } from '../fixtures/SlateHeader.tsx';
@@ -52,14 +53,6 @@ interface MatchdayDeskProps {
   onOpenAnalytics: () => void;
 }
 
-/**
- * Matchday Slate shell: three desk pages over one frozen snapshot.
- *
- * The dashboard and picks table share the archive analytics and the ledger
- * summary, so both are fetched here once instead of in each view. The ticket
- * stays its own page: selecting legs on Picks must lead somewhere that can
- * actually save them.
- */
 export function MatchdayDesk({
   slate,
   strategy,
@@ -173,6 +166,7 @@ export function MatchdayDesk({
       />
 
       {activeSection === 'dashboard' ? (
+
         <MatchdayDashboard
           slate={slate}
           scoredPicks={positivePicks}
@@ -187,7 +181,9 @@ export function MatchdayDesk({
           onOpenAnalytics={onOpenAnalytics}
           onOpenFixture={openFixtureDetail}
         />
+
       ) : activeSection === 'fixtures' ? (
+
         <FixtureRegisterView
           fixtures={slate.fixtures}
           bestPicks={bestPicks}
@@ -198,7 +194,9 @@ export function MatchdayDesk({
           boardView={boardView}
           onOpenFixture={openFixtureDetail}
         />
+
       ) : activeSection === 'picks' ? (
+
         <ScoredPicksView
           rows={scoredPicks}
           familyRecords={familyRecords}
@@ -211,11 +209,45 @@ export function MatchdayDesk({
           onOpenFixture={openFixtureDetail}
           shortlistView={shortlistView}
         />
-      ) : (
-        <section aria-label="Accumulator ticket page" className="w-full">
+
+      ) : activeSection === 'accumulator-ticket' ? (
+
+        <section aria-label="Accumulator ticket page" className="w-full space-y-6">
           {ticketView}
         </section>
+
+      ) : activeSection === 'analysis-strategy' ? (
+
+        <section
+          aria-label="Analysis Strategy Tickets"
+          className="w-full space-y-6"
+        >
+          <AnalysisStrategyTickets
+            rows={scoredPicks}
+            selectedLegs={selectedLegs}
+            onToggleMarket={onToggleMarket}
+            onOpenFixture={openFixtureDetail}
+            goalsOnly={false}
+          />
+        </section>
+
+      ) : (
+
+        <section aria-label="Unknown section" className="w-full">
+
+        </section>
+
       )}
+
+      <footer className="border-t border-slate-200 bg-white mt-12">
+        <div className="py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-slate-500">
+          <span>QwantEj A� Built on evidence, not hunches.</span>
+          <span>
+            18+ only A� Bet responsibly A� Verify odds and kickoff times with your
+            sportsbook.
+          </span>
+        </div>
+      </footer>
     </div>
   );
 }

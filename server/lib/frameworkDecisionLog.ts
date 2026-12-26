@@ -190,7 +190,7 @@ export function buildDecisionRecords(
 
 export function decisionLogDir(): string {
   return (
-    process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR ??
+    process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR ??
     path.join(process.cwd(), 'data', 'framework-decisions')
   );
 }

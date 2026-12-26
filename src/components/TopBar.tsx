@@ -1,5 +1,7 @@
 import { RefreshCw, UserRound } from 'lucide-react';
 import { LOCAL_PROFILE, LOCAL_USER } from '../lib/localIdentity.ts';
+import { BrandMark } from './BrandMark.tsx';
+import { ThemeToggle } from './ui/ThemeToggle.tsx';
 import type { ActiveTab } from '../types/navigation.ts';
 
 /** Kept as a re-export so existing imports keep working. */
@@ -23,33 +25,41 @@ export function TopBar({
 }: TopBarProps) {
   return (
     <header className="sticky top-0 z-40 border-b border-slate-200 bg-white">
-      <div className="h-16 flex items-center gap-3 page-inset-app">
-        <button
-          type="button"
-          onClick={onToggleMenu}
-          aria-label="Open navigation menu"
-          aria-expanded={isMenuOpen}
-          className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 sm:hidden"
-        >
-          <span className="flex flex-col gap-1" aria-hidden="true">
-            <span className="block h-0.5 w-5 bg-current" />
-            <span className="block h-0.5 w-5 bg-current" />
-            <span className="block h-0.5 w-5 bg-current" />
-          </span>
-        </button>
+      <div className="flex h-16 items-stretch">
+        <div className="topbar-brand">
+          <button
+            type="button"
+            onClick={onToggleMenu}
+            aria-label="Open navigation menu"
+            aria-expanded={isMenuOpen}
+            className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 sm:hidden"
+          >
+            <span className="flex flex-col gap-1" aria-hidden="true">
+              <span className="block h-0.5 w-5 bg-current" />
+              <span className="block h-0.5 w-5 bg-current" />
+              <span className="block h-0.5 w-5 bg-current" />
+            </span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => onSelectTab('slate')}
-          title="Go to Matchday Slate"
-          className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-        >
-          MatchSlip
-        </button>
+          <button
+            type="button"
+            onClick={() => onSelectTab('slate')}
+            title="Go to Matchday Slate"
+            className="flex min-w-0 items-center gap-2.5 text-left shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+          >
+            <BrandMark className="h-8 w-8 lg:h-9 lg:w-9" />
+            <span className="flex min-w-0 flex-col">
+              <span className="block text-lg font-bold leading-tight tracking-tight text-slate-900 whitespace-nowrap">
+                QwantEj
+              </span>
+              <span className="hidden text-[11px] font-medium leading-tight text-slate-500 whitespace-nowrap lg:block">
+                Built on evidence, not hunches.
+              </span>
+            </span>
+          </button>
+        </div>
 
-        <div className="hidden flex-1 sm:block" />
-
-        <div className="ml-auto flex items-center gap-2 shrink-0">
+        <div className="topbar-actions">
           <div className="hidden sm:flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm">
             <UserRound className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
             <span className="max-w-[140px] truncate text-slate-700" title={LOCAL_USER.name}>
@@ -59,6 +69,8 @@ export function TopBar({
               {LOCAL_PROFILE.role}
             </span>
           </div>
+
+          <ThemeToggle />
 
           <button
             type="button"

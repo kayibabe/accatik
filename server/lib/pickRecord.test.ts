@@ -7,12 +7,12 @@ import { makeFixture, makeMarket } from '../../src/utils/testFactories.ts';
 import { computePickRecords } from './pickRecord.ts';
 
 test('pick records settle archived picks from their frozen prices and final scores', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-records-'));
-  const previous = process.env.MATCHSLIP_ARCHIVE_DIR;
-  process.env.MATCHSLIP_ARCHIVE_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-records-'));
+  const previous = process.env.QWANTEJ_ARCHIVE_DIR;
+  process.env.QWANTEJ_ARCHIVE_DIR = dir;
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
-    else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_ARCHIVE_DIR;
+    else process.env.QWANTEJ_ARCHIVE_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   });
 
@@ -80,12 +80,12 @@ test('pick records settle archived picks from their frozen prices and final scor
 });
 
 test('an archive with no finished priced fixtures reports empty records', async (t) => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-records-'));
-  const previous = process.env.MATCHSLIP_ARCHIVE_DIR;
-  process.env.MATCHSLIP_ARCHIVE_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-records-'));
+  const previous = process.env.QWANTEJ_ARCHIVE_DIR;
+  process.env.QWANTEJ_ARCHIVE_DIR = dir;
   t.after(async () => {
-    if (previous === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
-    else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_ARCHIVE_DIR;
+    else process.env.QWANTEJ_ARCHIVE_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   });
 

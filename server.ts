@@ -20,14 +20,14 @@ const PORT = Number(process.env.PORT) || 3000;
 const RATE_LIMIT_PER_MIN = Number(process.env.API_RATE_LIMIT_PER_MIN) || 60;
 
 const SETTLEMENT_INTERVAL_OVERRIDE = (() => {
-  const raw = process.env.MATCHSLIP_SETTLEMENT_INTERVAL_MS;
+  const raw = process.env.QWANTEJ_SETTLEMENT_INTERVAL_MS;
   if (raw === undefined) return null;
   const parsed = Number(raw);
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 })();
 const SETTLEMENT_DISABLED =
   SETTLEMENT_INTERVAL_OVERRIDE === 0 ||
-  process.env.MATCHSLIP_SETTLEMENT_DISABLED === '1';
+  process.env.QWANTEJ_SETTLEMENT_DISABLED === '1';
 
 let settlementTimer: ReturnType<typeof setTimeout> | null = null;
 let settlementRunning = false;
@@ -165,7 +165,7 @@ async function createServer() {
   });
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`MatchSlip server listening on http://localhost:${PORT}`);
+    console.log(`QwantEj server listening on http://localhost:${PORT}`);
     if (SETTLEMENT_DISABLED) {
       console.log('[settlement] automatic result settlement is disabled.');
     } else {

@@ -346,6 +346,49 @@ test('shared slate filters narrow scored picks by family, market chip and floor'
   );
 });
 
+test('Goals fair bands narrow Goals picks only and feed their facets', () => {
+  const fixture = makeFixture({
+    id: '1003',
+    markets: [
+      scoredMarket('1003-1x2-h', 1.6, '1X2', { pModel: 0.7, pFair: 0.65 }),
+      scoredMarket('1003-ou-25', 1.9, 'Goals', { pModel: 0.58, pFair: 0.54 }),
+      scoredMarket('1003-ou-35', 1.35, 'Goals', { pModel: 0.84, pFair: 0.81 }),
+      scoredMarket('1003-btts-no', 2.0, 'BTTS', { pModel: 0.46, pFair: 0.42 }),
+    ],
+  });
+  const rows = buildScoredPickRows([fixture]);
+  const ids = (kept: ReturnType<typeof filterScoredPicks>) =>
+    kept.map((row) => row.market.id).sort();
+
+  assert.deepEqual(
+    ids(filterScoredPicks(rows, filters({ marketFairBands: ['80-89.9'] }))),
+    ['1003-1x2-h', '1003-btts-no', '1003-ou-35']
+  );
+  assert.deepEqual(
+    ids(filterScoredPicks(rows, filters({ marketFairBands: ['50-59.9'] }))),
+    ['1003-1x2-h', '1003-btts-no', '1003-ou-25']
+  );
+  assert.deepEqual(
+    ids(filterScoredPicks(rows, filters({ marketFairBands: ['90-99.9'] }))),
+    ['1003-1x2-h', '1003-btts-no'],
+    'a band with no Goal keeps every non-Goals pick'
+  );
+
+  const facets = scoredPickFacets(
+    rows,
+    filters({ marketFairBands: ['80-89.9'] })
+  );
+  assert.equal(facets.fairBands['80-89.9'], 1);
+  assert.equal(facets.fairBands['50-59.9'], 1);
+  assert.equal(facets.fairBands['90-99.9'], 0);
+  assert.equal(facets.fairBandsTotal, 2);
+  assert.equal(facets.selectionsTotal, 3);
+  assert.equal(facets.selections['GOALS-O2.5'], 0);
+  assert.equal(facets.selections['GOALS-O3.5'], 1);
+  assert.equal(facets.probabilities[50], 2);
+  assert.equal(facets.probabilities[80], 1);
+});
+
 test('facet counts relax their own dimension but honour the others', () => {
   const fixture = makeFixture({
     id: 'f-facets',

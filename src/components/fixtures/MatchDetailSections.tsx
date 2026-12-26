@@ -368,14 +368,14 @@ function GoalBars({ bins }: { bins: GoalDistributionBin[] }) {
           y1="50"
           x2="100"
           y2="50"
-          stroke="#cbd5e1"
+          className="stroke-slate-300"
           strokeDasharray="3 3"
           vectorEffect="non-scaling-stroke"
         />
         <polyline
           points={underPoints}
           fill="none"
-          stroke="#94a3b8"
+          className="stroke-slate-400"
           strokeWidth="1.5"
           strokeDasharray="4 3"
           vectorEffect="non-scaling-stroke"

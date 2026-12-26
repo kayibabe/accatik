@@ -67,11 +67,11 @@ const LEG_BUDGETS = [2, 3, 4, 5] as const;
 const OPEN_STATUSES: SettlementStatus[] = ['Pending', 'Live'];
 
 function ledgerFile(): string {
-  if (process.env.MATCHSLIP_LEDGER_FILE) {
-    return process.env.MATCHSLIP_LEDGER_FILE;
+  if (process.env.QWANTEJ_LEDGER_FILE) {
+    return process.env.QWANTEJ_LEDGER_FILE;
   }
   const dir =
-    process.env.MATCHSLIP_LEDGER_DIR ??
+    process.env.QWANTEJ_LEDGER_DIR ??
     path.join(process.cwd(), 'data', 'ledger');
   return path.join(dir, 'tickets.json');
 }

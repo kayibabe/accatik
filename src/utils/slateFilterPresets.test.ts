@@ -10,7 +10,9 @@ import { DEFAULT_SLATE_FILTER_STATE } from './slateFilterState.ts';
 test('presets return fresh copies of their filter set', () => {
   const first = presetFilters('safe');
   first.marketSelections.push('1X2-H');
+  first.marketFairBands.push('80-89.9');
   assert.deepEqual(presetFilters('safe').marketSelections, []);
+  assert.deepEqual(presetFilters('safe').marketFairBands, []);
 });
 
 test('preset detection recognises each preset and edits', () => {
@@ -18,6 +20,13 @@ test('preset detection recognises each preset and edits', () => {
   assert.equal(detectFilterPreset(presetFilters('value')), 'value');
   assert.equal(
     detectFilterPreset({ ...presetFilters('value'), minProbability: 60 }),
+    'custom'
+  );
+  assert.equal(
+    detectFilterPreset({
+      ...presetFilters('value'),
+      marketFairBands: ['80-89.9'],
+    }),
     'custom'
   );
 });

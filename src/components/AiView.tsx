@@ -580,7 +580,7 @@ export function AiView({
   const copyTicket = async () => {
     if (!visibleTicket) return;
     const lines = [
-      `ACCATIK AI DESK · ${displayDate}`,
+      `QwantEj AI DESK · ${displayDate}`,
       `${visibleTicket.legs.length} legs · ${visibleTicket.totalOdds.toFixed(2)} odds · ` +
         `${pct(visibleTicket.hitProbability)} stressed hit chance`,
       ...visibleTicket.legs.map(

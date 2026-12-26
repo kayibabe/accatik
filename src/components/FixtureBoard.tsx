@@ -49,6 +49,7 @@ import {
   boardTilePool,
   countAngleBands,
   countCoverBands,
+  countMarketFairBands,
   countMarketSelections,
   countMarketTypes,
   countModelEdges,
@@ -76,6 +77,7 @@ import { LIST_PAGE_SIZE, ShowMoreFooter } from './ui/ShowMoreFooter.tsx';
 import { useMatchDetail } from './fixtures/MatchDetailProvider.tsx';
 import { ActiveFilterBar } from './fixtures/ActiveFilterBar.tsx';
 import { FixtureCard } from './fixtures/FixtureCard.tsx';
+import { marketFairBandLabel } from '../utils/marketFairBands.ts';
 import { FixtureFilters } from './fixtures/FixtureFilters.tsx';
 import { PickRecordSummary } from './fixtures/PickRecordSummary.tsx';
 import { SlateHeader, shouldOfferRecapture } from './fixtures/SlateHeader.tsx';
@@ -235,6 +237,7 @@ export function FixtureBoard({
     note: noteFilter,
     marketType,
     marketSelections,
+    marketFairBands,
     leagueIds,
     search: searchQuery,
     status,
@@ -423,6 +426,15 @@ export function FixtureBoard({
       clear: () => updateFilters({ marketSelections: [], marketType: 'all' }),
     });
   }
+  if (marketFairBands.length > 0) {
+    activeFilterChips.push({
+      key: 'fairBands',
+      label: `Goals fair: ${marketFairBands
+        .map(marketFairBandLabel)
+        .join(', ')}`,
+      clear: () => updateFilters({ marketFairBands: [] }),
+    });
+  }
   if (minProbability > 0) {
     activeFilterChips.push({
       key: 'probability',
@@ -505,6 +517,7 @@ export function FixtureBoard({
       notes: countNoteBands(baseFixtures, noteMarketFor),
       marketTypes: countMarketTypes(baseFixtures),
       selections: countMarketSelections(baseFixtures),
+      fairBands: countMarketFairBands(baseFixtures),
       modelEdges: countModelEdges(baseFixtures),
     }),
     // `angleFor` and `noteMarketFor` close over these caches.

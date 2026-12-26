@@ -87,7 +87,7 @@ function EquityChart({ days }: { days: PickAnalyticsDay[] }) {
           y1={toY(0)}
           x2={width - padX}
           y2={toY(0)}
-          stroke="#cbd5e1"
+          className="stroke-slate-300"
           strokeWidth="1"
           strokeDasharray="4 4"
           vectorEffect="non-scaling-stroke"

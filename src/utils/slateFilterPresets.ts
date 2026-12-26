@@ -59,7 +59,7 @@ export const SLATE_FILTER_PRESETS: readonly SlateFilterPreset[] = [
   },
 ];
 
-export const SLATE_FILTER_PRESET_STORAGE_KEY = 'matchslip:slate-preset:v1';
+export const SLATE_FILTER_PRESET_STORAGE_KEY = 'qwantej:slate-preset:v1';
 
 /** Which dimensions live behind the "Advanced filters" disclosure. */
 export const ADVANCED_FILTER_KEYS = [
@@ -81,6 +81,7 @@ export function presetFilters(
   return {
     ...source,
     marketSelections: [...source.marketSelections],
+    marketFairBands: [...source.marketFairBands],
     leagueIds: [...source.leagueIds],
     // A preset describes narrowing, not how the list is ordered: keep the
     // user's sort when one is already applied.

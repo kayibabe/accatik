@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Fixture } from '../../src/types/fixtures.ts';
+import { DEFAULT_FRAMEWORK_CONFIG } from '../../src/framework/config.ts';
 import { updateJsonAtomic } from './atomicWrite.ts';
 
 /**
@@ -33,7 +34,7 @@ export interface ArchivedSlate {
 
 function archiveDir(): string {
   return (
-    process.env.MATCHSLIP_ARCHIVE_DIR ??
+    process.env.QWANTEJ_ARCHIVE_DIR ??
     path.join(process.cwd(), 'data', 'slates')
   );
 }
@@ -146,6 +147,43 @@ export function isFixtureFinal(fixture: Fixture, nowMs: number): boolean {
 
 export function isSlateSettled(fixtures: Fixture[], nowMs: number): boolean {
   return fixtures.length > 0 && fixtures.every((f) => isFixtureFinal(f, nowMs));
+}
+
+/**
+ * True when an archived matchday still has pre-match prices the framework
+ * would reject as stale. Settled matchdays are never refreshed, and fixtures
+ * that have already kicked off keep their frozen price block; only scheduled
+ * fixtures with a listed book can benefit from a fresh capture.
+ */
+export function archivedSlateNeedsRecapture(
+  archived: Pick<ArchivedSlate, 'capturedAt' | 'fixtures'>,
+  nowMs: number,
+  maxOddsAgeSeconds: number = DEFAULT_FRAMEWORK_CONFIG.maxOddsAgeSeconds
+): boolean {
+  if (!Number.isFinite(maxOddsAgeSeconds) || maxOddsAgeSeconds <= 0) {
+    return false;
+  }
+  if (
+    archived.fixtures.length === 0 ||
+    isSlateSettled(archived.fixtures, nowMs)
+  ) {
+    return false;
+  }
+  const maxAgeMs = maxOddsAgeSeconds * 1000;
+  const snapshotMs = Date.parse(archived.capturedAt);
+  return archived.fixtures.some((fixture) => {
+    if (
+      fixture.status !== 'Scheduled' ||
+      fixture.awaitingResult ||
+      fixture.markets.length === 0
+    ) {
+      return false;
+    }
+    const priceMs = fixture.pricedAt ? Date.parse(fixture.pricedAt) : snapshotMs;
+    // An undated quote cannot be trusted as fresh either.
+    if (!Number.isFinite(priceMs)) return true;
+    return nowMs - priceMs > maxAgeMs;
+  });
 }
 
 /**

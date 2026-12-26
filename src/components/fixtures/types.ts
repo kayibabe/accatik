@@ -10,5 +10,6 @@ export interface FixtureFacetCounts {
   notes: Record<string, number>;
   marketTypes: Record<string, number>;
   selections: Record<string, number>;
+  fairBands: Record<string, number>;
   modelEdges: Record<number, number>;
 }

@@ -21,6 +21,10 @@ import {
   FIXTURE_SORT_KEYS,
 } from './fixtureSort.ts';
 import type { FixtureSortKey } from './fixtureSort.ts';
+import {
+  parseMarketFairBands,
+  type MarketFairBandId,
+} from './marketFairBands.ts';
 import type { SortDirection } from './tableSort.ts';
 
 /**
@@ -43,6 +47,24 @@ import type { SortDirection } from './tableSort.ts';
  */
 export type ProbabilityBasis = 'book' | 'model' | 'both';
 
+export type OddsBandId = 'all' | '120' | '130' | '140' | '150' | '160' | '170' | '180' | '190' | '200';
+
+export const ODDS_BAND_CHIPS: readonly {
+  id: OddsBandId;
+  label: string;
+}[] = [
+  { id: 'all', label: 'All' },
+  { id: '120', label: '≥1.20' },
+  { id: '130', label: '≥1.30' },
+  { id: '140', label: '≥1.40' },
+  { id: '150', label: '≥1.50' },
+  { id: '160', label: '≥1.60' },
+  { id: '170', label: '≥1.70' },
+  { id: '180', label: '≥1.80' },
+  { id: '190', label: '≥1.90' },
+  { id: '200', label: '≥2.00' },
+];
+
 export const PROBABILITY_BASES: readonly ProbabilityBasis[] = [
   'book',
   'model',
@@ -56,6 +78,8 @@ export interface SlateFilterState {
   marketType: MarketTypeFilter;
   /** Canonical selection keys; empty means every priced outcome. */
   marketSelections: string[];
+  /** De-vigged Market fair % bands; applies to Goals selections only. */
+  marketFairBands: MarketFairBandId[];
   minProbability: number;
   /** Which estimate(s) `minProbability` reads on the pick surfaces. */
   probabilityBasis: ProbabilityBasis;
@@ -87,6 +111,7 @@ export const DEFAULT_SLATE_FILTER_STATE: SlateFilterState = {
   note: 'all',
   marketType: 'all',
   marketSelections: [],
+  marketFairBands: [],
   minProbability: 0,
   probabilityBasis: 'both',
   minModelEdge: 0,
@@ -103,7 +128,7 @@ export const DEFAULT_SLATE_FILTER_STATE: SlateFilterState = {
   pickGrouping: 'match',
 };
 
-export const SLATE_FILTER_STORAGE_KEY = 'matchslip:slate-filters:v1';
+export const SLATE_FILTER_STORAGE_KEY = 'qwantej:slate-filters:v1';
 
 const MARKET_TYPE_VALUES: readonly string[] = ['all', ...MARKET_TYPE_FILTERS];
 
@@ -172,6 +197,7 @@ export function parseSlateFilterState(raw: unknown): SlateFilterState {
       'all'
     ),
     marketSelections: selectionKeys(record.marketSelections),
+    marketFairBands: parseMarketFairBands(record.marketFairBands),
     minProbability: oneOfNumber(
       record.minProbability,
       PROBABILITY_THRESHOLDS,

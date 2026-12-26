@@ -143,6 +143,37 @@ test('the fair-probability floor keeps known longshot losers off the pick', () =
   }
 });
 
+test('the model-probability floor keeps sub-30% Our-rating selections off the pick', () => {
+  const fixture = makeFixture({
+    id: 'model-floor',
+    markets: [
+      {
+        ...makeMarket('floor-away', 3.4, '1X2', 'Away Win'),
+        fairProbability: 32,
+        framework: { pModel: 0.22 } as NonNullable<
+          ReturnType<typeof makeMarket>['framework']
+        >,
+      },
+      {
+        ...makeMarket('floor-home', 1.8, '1X2', 'Home Win'),
+        fairProbability: 52,
+        framework: { pModel: 0.48 } as NonNullable<
+          ReturnType<typeof makeMarket>['framework']
+        >,
+      },
+    ],
+    recommendedPickId: 'floor-away',
+  });
+
+  for (const strategy of STRATEGIES) {
+    assert.equal(
+      resolvePick(fixture, strategy)?.id,
+      'floor-home',
+      `${strategy}: a 22% model-rated selection must not be the pick`
+    );
+  }
+});
+
 test('the shortest price is exposed as context, not as the pick', () => {
   const angle = buildRecommendedAngle(favouriteFixture(), 'balanced');
 

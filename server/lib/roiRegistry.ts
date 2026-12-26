@@ -19,7 +19,7 @@ import {
 
 function registryFile(): string {
   return (
-    process.env.MATCHSLIP_ROI_REGISTRY_FILE ??
+    process.env.QWANTEJ_ROI_REGISTRY_FILE ??
     path.join(process.cwd(), 'data', 'roi', 'registry.json')
   );
 }

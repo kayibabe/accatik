@@ -146,6 +146,23 @@ interface SettledPickGroup {
   net: number;
 }
 
+type SettledFilter = 'all' | 'wins' | 'losses';
+type SettledOrder = 'wins-first' | 'latest';
+
+function isWonStatus(status: SettlementStatus): boolean {
+  return status === 'Win' || status === 'Half Win';
+}
+
+function isLostStatus(status: SettlementStatus): boolean {
+  return status === 'Lost' || status === 'Half Loss';
+}
+
+function settledStatusRank(status: SettlementStatus): number {
+  if (isWonStatus(status)) return 0;
+  if (isLostStatus(status)) return 1;
+  return 2;
+}
+
 /**
  * The app's featured picks, settled. These are the picks the product actually
  * published, so the digest reads like the tracked record above it instead of a
@@ -271,6 +288,8 @@ export function MatchdayDashboard({
   onOpenFixture,
 }: MatchdayDashboardProps) {
   const [league, setLeague] = useState('ALL');
+  const [settledFilter, setSettledFilter] = useState<SettledFilter>('all');
+  const [settledOrder, setSettledOrder] = useState<SettledOrder>('wins-first');
   const [pickSort, setPickSort] = useState<SortState>({
     key: null,
     direction: SORT_DESC,
@@ -336,15 +355,58 @@ export function MatchdayDashboard({
     ? `${shortIsoDate(analytics.firstDateIso)} – ${shortIsoDate(analytics.lastDateIso)}`
     : null;
 
-  const recentSettled = useMemo(() => {
+  const settledGroups = useMemo(() => {
     const featured = featuredSettledGroups(analytics);
     // Featured picks are the product's own record; the shadow ledger only
     // fills in when the featured archive has nothing to show.
     const groups = featured.length > 0 ? featured : ledgerSettledGroups(ledger);
-    return [...groups]
-      .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
-      .slice(0, 6);
+    return [...groups].sort((a, b) => b.sortKey.localeCompare(a.sortKey));
   }, [analytics, ledger]);
+
+  const settledRecord = useMemo(() => {
+    let won = 0;
+    let lost = 0;
+    for (const group of settledGroups) {
+      if (isWonStatus(group.status)) won += 1;
+      else if (isLostStatus(group.status)) lost += 1;
+    }
+    return { won, lost };
+  }, [settledGroups]);
+
+  const recentSettled = useMemo(() => {
+    const filtered = settledGroups.filter((group) => {
+      if (settledFilter === 'wins') return isWonStatus(group.status);
+      if (settledFilter === 'losses') return isLostStatus(group.status);
+      return true;
+    });
+    return [...filtered]
+      .sort((a, b) => {
+        if (settledOrder === 'wins-first') {
+          const byStatus =
+            settledStatusRank(a.status) - settledStatusRank(b.status);
+          if (byStatus !== 0) return byStatus;
+        }
+        return b.sortKey.localeCompare(a.sortKey);
+      })
+      .slice(0, 6);
+  }, [settledGroups, settledFilter, settledOrder]);
+
+  const settledTitle =
+    settledFilter === 'wins'
+      ? 'Recent wins'
+      : settledFilter === 'losses'
+        ? 'Recent losses'
+        : settledOrder === 'wins-first'
+          ? 'Recent wins first'
+          : 'Recently settled';
+  const settledSubtitle =
+    settledFilter === 'wins'
+      ? 'Settled tracked picks that won'
+      : settledFilter === 'losses'
+        ? 'Settled tracked picks that lost'
+        : settledOrder === 'wins-first'
+          ? 'Won picks shown before losses'
+          : 'Last settled tracked picks';
 
   const ledgerRange =
     ledger && ledger.availableDates.length > 0
@@ -442,93 +504,47 @@ export function MatchdayDashboard({
         </p>
       </header>
 
-      <div className="grid gap-3 md:grid-cols-3">
-        <MetricCell
-          label="Matches"
-          value={fmtCount(overview.total)}
-          detail={
-            <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <span>
-                {overview.leagues} leagues · {overview.finished} finished
-              </span>
-              <button
-                type="button"
-                onClick={onOpenFixtures}
-                className={cardActionClass}
-              >
-                View fixtures
-                <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </button>
-            </span>
-          }
-        />
-        <MetricCell
-          label="Picks to review"
-          value={fmtCount(qualified)}
-          detail={
-            <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              <span>{fmtCount(scoredPicks.length)} markets assessed</span>
-              <button
-                type="button"
-                onClick={onOpenPicks}
-                className={cardActionClass}
-              >
-                View picks
-                <ArrowRight className="h-3 w-3" aria-hidden="true" />
-              </button>
-            </span>
-          }
-        />
-        <MetricCell
-          label="Tracked record"
-          infoKey="archiveRecord"
-          value={
-            <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-              <span>{fmtPercent(featuredRecord.hitRate, 1)}</span>
-              <span className="text-sm font-semibold text-slate-500">hit</span>
-              <span className={`ml-1 ${roiTone}`}>
-                {fmtSignedPercent(featuredRecord.roi, 1)}
-              </span>
-              <span className="text-sm font-semibold text-slate-500">ROI</span>
-            </span>
-          }
-          detail={
-            <span className="block space-y-1">
-              <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-                <span>{trackedRecordDetail}</span>
-                <button
-                  type="button"
-                  onClick={onOpenAnalytics}
-                  className={cardActionClass}
-                >
-                  Full analytics
-                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
-                </button>
-              </span>
-              {featuredRecord.settled > 0 && (
-                <span className="block text-xs text-slate-500">
-                  Avg odds {formatOddsValue(featuredRecord.avgOdds, format)} ·
-                  break-even {fmtPercent(featuredRecord.breakEvenHitRate, 1)} vs{' '}
-                  {fmtPercent(featuredRecord.hitRate, 1)} actual
-                  {featuredRecord.settled < SMALL_SAMPLE_SETTLED
-                    ? ` · small sample (${fmtCount(featuredRecord.settled)} settled)`
-                    : ''}
-                </span>
-              )}
-              {modelRecord.settled > 0 && (
-                <span className="block text-xs text-slate-500">
-                  All-assessed baseline:{' '}
-                  {fmtPercent(modelRecord.hitRate, 1)} hit ·{' '}
-                  {fmtSignedPercent(modelRecord.roi, 1)} ROI
-                </span>
-              )}
-            </span>
-          }
-        />
-      </div>
-
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-6">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <MetricCell
+              label="Matches"
+              value={fmtCount(overview.total)}
+              detail={
+                <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span>
+                    {overview.leagues} leagues · {overview.finished} finished
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenFixtures}
+                    className={cardActionClass}
+                  >
+                    View fixtures
+                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              }
+            />
+            <MetricCell
+              label="Picks to review"
+              value={fmtCount(qualified)}
+              detail={
+                <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span>{fmtCount(scoredPicks.length)} markets assessed</span>
+                  <button
+                    type="button"
+                    onClick={onOpenPicks}
+                    className={cardActionClass}
+                  >
+                    View picks
+                    <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              }
+            />
+          </div>
+
           <DeskPanel
             title="Picks to review"
             subtitle={
@@ -644,6 +660,182 @@ export function MatchdayDashboard({
         </div>
 
         <aside className="min-w-0 space-y-6" aria-label="Simulated record sidebar">
+          <DeskPanel
+            title={settledTitle}
+            subtitle={settledSubtitle}
+            actions={
+              <button
+                type="button"
+                onClick={onOpenAnalytics}
+                className={cardActionClass}
+              >
+                Full analytics
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            }
+          >
+            <div className="rounded-xl border border-slate-200 bg-white">
+              <div className="flex flex-col gap-2 border-b border-slate-100 px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p
+                    className="text-xs text-slate-600"
+                    title="Won and lost settled tracked picks in this archive"
+                  >
+                    <span className="font-semibold text-emerald-700">
+                      Won {settledRecord.won}
+                    </span>{' '}
+                    ·{' '}
+                    <span className="font-semibold text-rose-700">
+                      Lost {settledRecord.lost}
+                    </span>
+                  </p>
+                  <div
+                    role="group"
+                    aria-label="Filter settled picks"
+                    className="flex items-center gap-1"
+                  >
+                    {(
+                      [
+                        ['all', 'All'],
+                        ['wins', 'Wins'],
+                        ['losses', 'Losses'],
+                      ] as const
+                    ).map(([value, label]) => {
+                      const active = settledFilter === value;
+                      return (
+                        <button
+                          key={value}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setSettledFilter(value)}
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div
+                  role="group"
+                  aria-label="Order settled picks"
+                  className="flex items-center gap-1 text-[11px]"
+                >
+                  <span className="mr-0.5 text-slate-500">Order</span>
+                  {(
+                    [
+                      ['wins-first', 'Wins first'],
+                      ['latest', 'Latest'],
+                    ] as const
+                  ).map(([value, label]) => {
+                    const active = settledOrder === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSettledOrder(value)}
+                        className={`rounded-full border px-2 py-0.5 font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-slate-300 bg-slate-100 text-slate-800'
+                            : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {recentSettled.length > 0 ? (
+                <ul className="divide-y divide-slate-100">
+                  {recentSettled.map((group) => {
+                    const fixtureLabel =
+                      group.homeTeam && group.awayTeam
+                        ? `${group.homeTeam} v ${group.awayTeam}`
+                        : 'Featured pick';
+                    return (
+                      <li
+                        key={group.key}
+                        className="flex items-start justify-between gap-3 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-slate-700">
+                            {shortIsoDate(group.dateIso)} ·{' '}
+                            {group.fixtureId ? (
+                              <button
+                                type="button"
+                                onClick={() => openSettledFixture(group)}
+                                title="Open match detail"
+                                className="font-normal text-slate-600 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+                              >
+                                {fixtureLabel}
+                              </button>
+                            ) : (
+                              <span className="font-normal text-slate-600">
+                                {fixtureLabel}
+                              </span>
+                            )}
+                          </p>
+                          <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
+                            {group.pickLabel}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            <span className="font-medium text-slate-600">
+                              Odds
+                            </span>{' '}
+                            <span className="font-mono tabular-nums text-slate-600">
+                              {formatOddsValue(group.odds, format)}
+                            </span>
+                            {group.picks > 1 && (
+                              <span
+                                className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-500"
+                                title={`${group.picks} tracked records backed this same selection`}
+                              >
+                                ×{group.picks}
+                              </span>
+                            )}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
+                          <SettlementLabel status={group.status} past />
+                          <span
+                            className={`font-mono text-xs font-semibold tabular-nums ${pnlTone(group.net)}`}
+                            title={
+                              group.picks > 1
+                                ? `One flat 1u result, repeated across ${group.picks} tracked records`
+                                : undefined
+                            }
+                          >
+                            {fmtUnits(group.net)}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="px-3.5 py-4 text-sm text-slate-500">
+                  {analyticsLoading || ledgerLoading
+                    ? 'Reading settled picks…'
+                    : settledGroups.length > 0
+                      ? settledFilter === 'wins'
+                        ? 'No settled wins in the tracked record yet.'
+                        : settledFilter === 'losses'
+                          ? 'No settled losses in the tracked record.'
+                          : 'No settled picks yet.'
+                      : analytics || ledger
+                        ? 'No settled picks yet.'
+                        : 'Settled picks are unavailable right now.'}
+                </p>
+              )}
+            </div>
+          </DeskPanel>
+
           <DeskPanel
             title="Simulated ledger"
             subtitle="Flat 1-unit record · no real money staked"
@@ -784,8 +976,13 @@ export function MatchdayDashboard({
           </DeskPanel>
 
           <DeskPanel
-            title="Recently settled"
-            subtitle="Last settled tracked picks"
+            title={
+              <span className="inline-flex items-center">
+                Tracked record
+                <InfoHint infoKey="archiveRecord" />
+              </span>
+            }
+            subtitle={trackedRecordDetail}
             actions={
               <button
                 type="button"
@@ -797,81 +994,34 @@ export function MatchdayDashboard({
               </button>
             }
           >
-            <div className="rounded-xl border border-slate-200 bg-white">
-              {recentSettled.length > 0 ? (
-                <ul className="divide-y divide-slate-100">
-                  {recentSettled.map((group) => {
-                    const fixtureLabel =
-                      group.homeTeam && group.awayTeam
-                        ? `${group.homeTeam} v ${group.awayTeam}`
-                        : 'Featured pick';
-                    return (
-                      <li
-                        key={group.key}
-                        className="flex items-start justify-between gap-3 px-3.5 py-2.5"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-semibold text-slate-700">
-                            {shortIsoDate(group.dateIso)} ·{' '}
-                            {group.fixtureId ? (
-                              <button
-                                type="button"
-                                onClick={() => openSettledFixture(group)}
-                                title="Open match detail"
-                                className="font-normal text-slate-600 underline-offset-2 hover:text-emerald-800 hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
-                              >
-                                {fixtureLabel}
-                              </button>
-                            ) : (
-                              <span className="font-normal text-slate-600">
-                                {fixtureLabel}
-                              </span>
-                            )}
-                          </p>
-                          <p className="mt-0.5 break-words text-xs leading-relaxed text-slate-500">
-                            {group.pickLabel}
-                          </p>
-                          <p className="mt-0.5 text-xs text-slate-500">
-                            <span className="font-medium text-slate-600">
-                              Odds
-                            </span>{' '}
-                            <span className="font-mono tabular-nums text-slate-600">
-                              {formatOddsValue(group.odds, format)}
-                            </span>
-                            {group.picks > 1 && (
-                              <span
-                                className="ml-1.5 rounded-full bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-slate-500"
-                                title={`${group.picks} tracked records backed this same selection`}
-                              >
-                                ×{group.picks}
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 flex-col items-end gap-0.5 text-right">
-                          <SettlementLabel status={group.status} past />
-                          <span
-                            className={`font-mono text-xs font-semibold tabular-nums ${pnlTone(group.net)}`}
-                            title={
-                              group.picks > 1
-                                ? `One flat 1u result, repeated across ${group.picks} tracked records`
-                                : undefined
-                            }
-                          >
-                            {fmtUnits(group.net)}
-                          </span>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="px-3.5 py-4 text-sm text-slate-500">
-                  {analyticsLoading || ledgerLoading
-                    ? 'Reading settled picks…'
-                    : analytics || ledger
-                      ? 'No settled picks yet.'
-                      : 'Settled picks are unavailable right now.'}
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 font-mono text-xl font-bold tabular-nums text-slate-900">
+                <span>{fmtPercent(featuredRecord.hitRate, 1)}</span>
+                <span className="text-sm font-semibold text-slate-500">
+                  hit
+                </span>
+                <span className={`ml-1 ${roiTone}`}>
+                  {fmtSignedPercent(featuredRecord.roi, 1)}
+                </span>
+                <span className="text-sm font-semibold text-slate-500">
+                  ROI
+                </span>
+              </p>
+              {featuredRecord.settled > 0 && (
+                <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                  Avg odds {formatOddsValue(featuredRecord.avgOdds, format)} ·
+                  break-even {fmtPercent(featuredRecord.breakEvenHitRate, 1)} vs{' '}
+                  {fmtPercent(featuredRecord.hitRate, 1)} actual
+                  {featuredRecord.settled < SMALL_SAMPLE_SETTLED
+                    ? ` · small sample (${fmtCount(featuredRecord.settled)} settled)`
+                    : ''}
+                </p>
+              )}
+              {modelRecord.settled > 0 && (
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  All-assessed baseline:{' '}
+                  {fmtPercent(modelRecord.hitRate, 1)} hit ·{' '}
+                  {fmtSignedPercent(modelRecord.roi, 1)} ROI
                 </p>
               )}
             </div>

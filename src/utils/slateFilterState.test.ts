@@ -45,6 +45,7 @@ const activeState: SlateFilterState = {
   note: 'Moderate',
   marketType: '1X2',
   marketSelections: ['GOALS-U2.5', 'BTTS-NO'],
+  marketFairBands: ['80-89.9'],
   minProbability: 70,
   probabilityBasis: 'model',
   minModelEdge: 5,
@@ -98,6 +99,14 @@ test('half-time goal keys never survive as a saved market filter', () => {
     ],
   });
   assert.deepEqual(parsed.marketSelections, ['GOALS-U2.5', 'BTTS-NO']);
+});
+
+test('fair bands are validated, deduped and restored in band order', () => {
+  const parsed = parseSlateFilterState({
+    marketFairBands: ['90-99.9', 'bogus', '50-59.9', '50-59.9', 7],
+  });
+  assert.deepEqual(parsed.marketFairBands, ['50-59.9', '90-99.9']);
+  assert.deepEqual(parseSlateFilterState({ marketFairBands: '80-89.9' }).marketFairBands, []);
 });
 
 test('unknown chip values are ignored one by one', () => {

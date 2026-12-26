@@ -15,6 +15,10 @@ import {
   activeFilterCount,
 } from '../../utils/slateFilterPresets.ts';
 import {
+  MARKET_FAIR_BANDS,
+  type MarketFairBandId,
+} from '../../utils/marketFairBands.ts';
+import {
   ANGLE_FILTERS,
   COVER_FILTERS,
   KICKOFF_WINDOWS,
@@ -116,6 +120,7 @@ export function FixtureFilters({
     note: noteFilter,
     marketType,
     marketSelections,
+    marketFairBands,
     minProbability,
     minModelEdge,
     kickoffWindowHours,
@@ -126,7 +131,19 @@ export function FixtureFilters({
   const advancedActiveCount =
     activeFilterCount(filters, 'advanced') +
     (leagueIds.length === 0 ? 0 : 1) +
-    (marketSelections.length > 0 ? 1 : 0);
+    (marketSelections.length > 0 ? 1 : 0) +
+    (marketFairBands.length > 0 ? 1 : 0);
+
+  const toggleFairBand = (id: MarketFairBandId) => {
+    const next = marketFairBands.includes(id)
+      ? marketFairBands.filter((band) => band !== id)
+      : [...marketFairBands, id];
+    onUpdateFilters({
+      marketFairBands: MARKET_FAIR_BANDS.map((band) => band.id).filter((band) =>
+        next.includes(band)
+      ),
+    });
+  };
   const [advancedOpen, setAdvancedOpen] = useState(
     () => advancedActiveCount > 0
   );
@@ -344,10 +361,16 @@ export function FixtureFilters({
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                 Market selection
               </p>
-              {marketSelections.length > 0 && (
+              {(marketSelections.length > 0 || marketFairBands.length > 0) && (
                 <button
                   type="button"
-                  onClick={() => onUpdateFilters({ marketSelections: [], marketType: 'all' })}
+                  onClick={() =>
+                    onUpdateFilters({
+                      marketSelections: [],
+                      marketFairBands: [],
+                      marketType: 'all',
+                    })
+                  }
                   className="text-xs font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-900 cursor-pointer"
                 >
                   Clear markets
@@ -393,6 +416,54 @@ export function FixtureFilters({
                   </button>
                 );
               })}
+            </div>
+            <div className="mt-2 min-w-0">
+              <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Goals market fair % band
+              </p>
+              <div
+                role="group"
+                aria-label="Filter Goals selections by market fair probability band"
+                className="flex flex-wrap items-center gap-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => onUpdateFilters({ marketFairBands: [] })}
+                  aria-pressed={marketFairBands.length === 0}
+                  className={`rounded border px-1.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                    marketFairBands.length === 0
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  Any
+                </button>
+                {MARKET_FAIR_BANDS.map((band) => {
+                  const active = marketFairBands.includes(band.id);
+                  return (
+                    <button
+                      key={band.id}
+                      type="button"
+                      onClick={() => toggleFairBand(band.id)}
+                      aria-pressed={active}
+                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'border-emerald-700 bg-emerald-700 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{band.label}</span>
+                      <span className="font-mono tabular-nums opacity-70">
+                        {facetCounts.fairBands[band.id] ?? 0}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[11px] leading-snug text-slate-500">
+                De-vigged Market fair %. Narrows Goals selections only; other
+                market families stay.
+              </p>
             </div>
           </div>
 

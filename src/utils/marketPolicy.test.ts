@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { AccaLeg, MarketType } from '../types/fixtures.ts';
+import type { AccaLeg, MarketOption, MarketType } from '../types/fixtures.ts';
 import { makeLeg, makeMarket } from './testFactories.ts';
 import {
   barredTicketSelectionKeys,
   filterTicketLegs,
   isPickSurfaceAllowed,
   isTicketAllowed,
+  isTicketAllowedLeg,
+  isTicketMarketAllowed,
   ticketPolicyFor,
 } from './marketPolicy.ts';
 
@@ -89,6 +91,61 @@ test('the fair-probability floor keeps sub-20% selections off every pick surface
     isPickSurfaceAllowed(selection('f-1x2-a', 'Away Win', '1X2')),
     true,
     'no fair estimate keeps the metadata-only answer'
+  );
+});
+
+test('the model-probability floor keeps sub-30% Our-rating selections off every pick surface', () => {
+  const low = {
+    ...selection('f-1x2-a', 'Away Win', '1X2'),
+    fairProbability: 40,
+    framework: { pModel: 0.299 },
+  };
+  assert.equal(isPickSurfaceAllowed(low), false);
+  assert.equal(isTicketAllowed(low), false);
+  assert.equal(
+    isPickSurfaceAllowed({ ...low, framework: { pModel: 0.3 } }),
+    true,
+    'at the 30% floor'
+  );
+  assert.equal(
+    isTicketAllowed({ ...low, framework: { pModel: 0.3 } }),
+    true,
+    'at the 30% floor'
+  );
+  assert.equal(
+    isPickSurfaceAllowed({
+      ...selection('f-1x2-a', 'Away Win', '1X2'),
+      fairProbability: 40,
+    }),
+    true,
+    'no framework context keeps the metadata-only answer'
+  );
+  const policy = ticketPolicyFor(low);
+  assert.equal(policy.allowInTicket, false);
+  assert.match(policy.reason, /30% model chance/);
+});
+
+test('the model-probability floor is enforced through the market and leg ticket helpers', () => {
+  const lowModel = { pModel: 0.25 } as MarketOption['framework'];
+  const atFloor = { pModel: 0.3 } as MarketOption['framework'];
+  const market = {
+    ...makeMarket('f-1x2-h', 1.4, '1X2', 'Home Win'),
+    fairProbability: 75,
+    framework: lowModel,
+  };
+  assert.equal(isTicketMarketAllowed(market), false);
+  assert.equal(
+    isTicketMarketAllowed({ ...market, framework: atFloor }),
+    true
+  );
+  const leg = makeLeg('a', 'a-1x2-h', 1.4, {
+    fairProbability: 75,
+    framework: lowModel,
+  });
+  assert.equal(isTicketAllowedLeg(leg), false);
+  assert.equal(
+    isTicketAllowedLeg({ ...leg, framework: atFloor }),
+    true
   );
 });
 

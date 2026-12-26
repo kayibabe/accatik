@@ -217,6 +217,80 @@ test('a saved floor narrows the pick list on first render', async () => {
   assert.equal(rows.length, 1);
 });
 
+test('a saved Goals fair band narrows Goal rows only', async () => {
+  const rows = [
+    makeRow(makeMarket('1001-btts-yes', 1.8, 'BTTS', 'BTTS Yes')),
+    makeRow(makeMarket('1001-ou-25', 2.0, 'Goals', 'Over 2.5 Goals'), {
+      family: 'Goals',
+      selectionKey: 'GOALS-O2.5',
+      selectionLabel: 'Over 2.5 Goals',
+      modelProbability: 50,
+      bookProbability: 48,
+      edgePts: 2,
+    }),
+    makeRow(makeMarket('1001-ou-35', 1.7, 'Goals', 'Over 3.5 Goals'), {
+      family: 'Goals',
+      selectionKey: 'GOALS-O3.5',
+      selectionLabel: 'Over 3.5 Goals',
+      modelProbability: 58,
+      bookProbability: 55,
+      edgePts: 3,
+    }),
+  ];
+  const { container } = await renderView(
+    { marketFairBands: ['50-59.9'] },
+    rows
+  );
+  // BTTS Yes stays; Over 3.5 Goals is in band; Over 2.5 Goals (48) is outside.
+  assert.equal(container.querySelectorAll('[data-pick-row]').length, 2);
+});
+
+test('Goals fair band chips write canonical bands to shared state', async () => {
+  const { container, calls, rerender } = await renderView({
+    marketType: 'Goals',
+  });
+
+  await act(async () => {
+    buttonByText(container, 'Advanced filters').click();
+  });
+  await act(async () => {
+    buttonByText(container, '50–59.9%').click();
+  });
+  assert.deepEqual(calls.at(-1)?.marketFairBands, ['50-59.9']);
+
+  await rerender();
+  await act(async () => {
+    buttonByText(container, '90–99.9%').click();
+  });
+  assert.deepEqual(calls.at(-1)?.marketFairBands, ['50-59.9', '90-99.9']);
+});
+
+test('leaving Goals clears and hides the Goals fair band chips', async () => {
+  const { container, calls, rerender } = await renderView({
+    marketType: 'Goals',
+    marketFairBands: ['80-89.9'],
+  });
+  assert.ok(
+    container.querySelector(
+      '[aria-label="Filter Goals picks by market fair probability band"]'
+    )
+  );
+
+  await act(async () => {
+    familyChip(container, 'Both Teams to Score').click();
+  });
+  assert.equal(calls.at(-1)?.marketType, 'BTTS');
+  assert.deepEqual(calls.at(-1)?.marketFairBands, []);
+
+  await rerender();
+  assert.equal(
+    container.querySelector(
+      '[aria-label="Filter Goals picks by market fair probability band"]'
+    ),
+    null
+  );
+});
+
 test('markets of one match fold into a single expandable group', async () => {
   const fixture = makeFixture({ id: 'f-shared' });
   const rows = [

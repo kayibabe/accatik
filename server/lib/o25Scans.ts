@@ -25,7 +25,7 @@ const BACKFILL_LABEL = 'backfill';
 
 function scanDir(): string {
   return (
-    process.env.MATCHSLIP_O25_SCAN_DIR ??
+    process.env.QWANTEJ_O25_SCAN_DIR ??
     path.join(process.cwd(), 'data', 'o25-scans')
   );
 }

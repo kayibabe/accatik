@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions
-title MatchSlip Launcher
+title QwantEj Launcher
 cd /d "%~dp0"
 
 rem ---------------------------------------------------------------------------
-rem  MatchSlip - start the local system and open it in the browser.
+rem  QwantEj - start the local system and open it in the browser.
 rem  The server runs in its own console window so this launcher can exit.
 rem ---------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ set "APP_URL=http://localhost:%APP_PORT%"
 set "HEALTH_URL=http://127.0.0.1:%APP_PORT%/api/health"
 
 echo ============================================
-echo   MatchSlip - starting the local system
+echo   QwantEj - starting the local system
 echo ============================================
 echo.
 
@@ -84,14 +84,14 @@ rem this exact window by command line, even if the process tree is partly gone.
 rem Start-Process is used instead of `start` so the detached console cannot
 rem inherit (and hold open) the launcher's output handles.
 echo [2/3] Starting the server in a separate console window...
-powershell -NoProfile -Command "Start-Process -FilePath 'cmd.exe' -ArgumentList '/k','title MatchSlip Server && npm run dev' -WorkingDirectory '%APP_DIR%'"
+powershell -NoProfile -Command "Start-Process -FilePath 'cmd.exe' -ArgumentList '/k','title QwantEj Server && npm run dev' -WorkingDirectory '%APP_DIR%'"
 
 echo       Waiting for %APP_URL% to respond...
 call :wait_ready
 if errorlevel 1 (
   echo.
   echo [WARN] The server did not respond within 60 seconds.
-  echo        Open the "MatchSlip Server" window and check for errors.
+  echo        Open the "QwantEj Server" window and check for errors.
   echo.
 )
 
@@ -100,7 +100,7 @@ rem --- 3. Browser -----------------------------------------------------------
 echo [3/3] Opening %APP_URL%
 start "" "%APP_URL%"
 echo.
-echo MatchSlip is running. Use stop.bat to shut it down.
+echo QwantEj is running. Use stop.bat to shut it down.
 ping -n 4 127.0.0.1 >nul
 exit /b 0
 

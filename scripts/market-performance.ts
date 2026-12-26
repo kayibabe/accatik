@@ -145,7 +145,7 @@ function totalRow(label: string, rows: PickAnalyticsRow[]): PickAnalyticsRow {
 }
 
 async function ledgerSection(): Promise<void> {
-  // Same file resolution the app uses (honours MATCHSLIP_LEDGER_FILE/DIR).
+  // Same file resolution the app uses (honours QWANTEJ_LEDGER_FILE/DIR).
   const ledger = await readLedger();
   const tickets = ledger.tickets;
 

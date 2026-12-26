@@ -40,9 +40,9 @@ async function withScans<T>(
   files: Record<string, unknown>,
   run: () => Promise<T>
 ): Promise<T> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-o25-'));
-  const previous = process.env.MATCHSLIP_O25_SCAN_DIR;
-  process.env.MATCHSLIP_O25_SCAN_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-o25-'));
+  const previous = process.env.QWANTEJ_O25_SCAN_DIR;
+  process.env.QWANTEJ_O25_SCAN_DIR = dir;
   try {
     for (const [name, payload] of Object.entries(files)) {
       await fs.writeFile(
@@ -53,8 +53,8 @@ async function withScans<T>(
     }
     return await run();
   } finally {
-    if (previous === undefined) delete process.env.MATCHSLIP_O25_SCAN_DIR;
-    else process.env.MATCHSLIP_O25_SCAN_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_O25_SCAN_DIR;
+    else process.env.QWANTEJ_O25_SCAN_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
@@ -118,17 +118,17 @@ test('an unsafe scan label falls back to the newest scan', async () => {
 });
 
 test('missing scan directory returns an empty index', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-o25-empty-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-o25-empty-'));
   await fs.rm(dir, { recursive: true, force: true });
-  const previous = process.env.MATCHSLIP_O25_SCAN_DIR;
-  process.env.MATCHSLIP_O25_SCAN_DIR = dir;
+  const previous = process.env.QWANTEJ_O25_SCAN_DIR;
+  process.env.QWANTEJ_O25_SCAN_DIR = dir;
   try {
     const result = await getO25Scans();
     assert.deepEqual(result.body.available, []);
     assert.equal(result.body.selected, null);
   } finally {
-    if (previous === undefined) delete process.env.MATCHSLIP_O25_SCAN_DIR;
-    else process.env.MATCHSLIP_O25_SCAN_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_O25_SCAN_DIR;
+    else process.env.QWANTEJ_O25_SCAN_DIR = previous;
   }
 });
 
@@ -245,7 +245,7 @@ test('saved scans are rewritten from the archive and their backtest updated', as
       const first = await settleSavedO25Scans(loadSlate);
       assert.deepEqual(first, { files: 1, rows: 1 });
 
-      const dir = process.env.MATCHSLIP_O25_SCAN_DIR as string;
+      const dir = process.env.QWANTEJ_O25_SCAN_DIR as string;
       const written = JSON.parse(
         await fs.readFile(path.join(dir, 'o25-backfill.json'), 'utf8')
       );

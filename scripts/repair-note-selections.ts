@@ -26,7 +26,7 @@ import { writeJsonAtomic } from '../server/lib/atomicWrite.ts';
 import type { Fixture, MarketOption } from '../src/types/fixtures.ts';
 
 const archiveDir =
-  process.env.MATCHSLIP_ARCHIVE_DIR ?? path.join(process.cwd(), 'data', 'slates');
+  process.env.QWANTEJ_ARCHIVE_DIR ?? path.join(process.cwd(), 'data', 'slates');
 const apply = process.argv.includes('--apply');
 
 interface FeaturedPickRefLike {

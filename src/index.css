@@ -53,6 +53,8 @@
  * to keep those values in sync.
  */
 :root {
+  color-scheme: light;
+
   --page-gutter: 0.5rem; /* 8px  */
   --page-gutter-sm: 0.75rem; /* 12px */
   --page-menu-width: 14rem; /* 224px */
@@ -101,6 +103,55 @@
 }
 
 @layer components {
+  /* Top bar brand cell sits above the fixed side menu on desktop and aligns
+     with its border, keeping the app name anchored to the top-left corner
+     instead of floating in the middle of the content gutter. */
+  .topbar-brand {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.5rem;
+    padding-left: var(--page-gutter);
+    padding-right: var(--page-gutter);
+  }
+
+  .topbar-actions {
+    display: flex;
+    flex: 1 1 0%;
+    min-width: 0;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding-left: 0.5rem;
+    padding-right: var(--page-gutter);
+  }
+
+  @media (min-width: 40rem) {
+    .topbar-brand {
+      width: var(--page-menu-width);
+      padding-left: var(--page-gutter-sm);
+      padding-right: var(--page-gutter-sm);
+      border-right: 1px solid var(--color-slate-200);
+    }
+
+    .topbar-actions {
+      padding-left: var(--page-gutter-sm);
+      padding-right: var(--page-gutter-sm);
+    }
+  }
+
+  @media (min-width: 64rem) {
+    .topbar-brand {
+      width: var(--page-menu-width-lg);
+      padding-left: 1rem;
+      padding-right: 1rem;
+    }
+
+    .topbar-actions {
+      padding-left: var(--page-menu-gap-lg);
+    }
+  }
+
   /* Native input stretched over the calendar icon in DatePickerControl. Keep it
      transparent but clickable and focusable so the picker stays accessible. */
   .date-input-overlay {
@@ -124,8 +175,8 @@
   html {
     font-family: var(--font-sans);
     font-size: 15px; /* compact rem spacing/icons; text tokens below are px */
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--color-slate-50);
+    color: var(--color-slate-900);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     /* Flex layouts can land a fraction of a pixel past the viewport, which is
@@ -169,6 +220,218 @@
 .skip-link:focus-visible {
   top: 0.75rem;
   color: #fff;
+}
+
+/*
+ * Dark theme palette.
+ *
+ * Components use the Tailwind slate/white and status tints directly, so dark
+ * mode remaps the colour variables those utilities resolve to instead of
+ * repeating a `dark:` class on every element. Slate neutrals invert into a
+ * deep navy surface scale; soft status tints (50-300) become deep backgrounds
+ * and borders while status ink (600-950) becomes light text. Solid accent
+ * buttons are restored to their original dark emerald/amber/red fills below.
+ */
+.dark {
+  color-scheme: dark;
+
+  /* `bg-white` / `bg-white/95` create card and bar surfaces; true white text
+     is restored by the `.text-white` rule below. */
+  --color-white: #111c2e;
+
+  --color-slate-50: #0b1220;
+  --color-slate-100: #162133;
+  --color-slate-200: #243247;
+  --color-slate-300: #4b5c73;
+  --color-slate-400: #718096;
+  --color-slate-500: #94a3b8;
+  --color-slate-600: #b4c0d0;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #e2e8f0;
+  --color-slate-900: #f1f5f9;
+  --color-slate-950: #f8fafc;
+
+  --color-emerald-50: #06251e;
+  --color-emerald-100: #063a2e;
+  --color-emerald-200: #075e4a;
+  --color-emerald-300: #0a8065;
+  --color-emerald-400: #34d399;
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #34d399;
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+  --color-emerald-950: #ecfdf5;
+
+  --color-amber-50: #2a1e0a;
+  --color-amber-100: #3a290b;
+  --color-amber-200: #61420f;
+  --color-amber-300: #7d5514;
+  --color-amber-400: #fbbf24;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #fbbf24;
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+  --color-amber-950: #fffbeb;
+
+  --color-red-50: #2a1215;
+  --color-red-100: #3b171b;
+  --color-red-200: #5f2026;
+  --color-red-300: #7a2830;
+  --color-red-400: #f87171;
+  --color-red-500: #ef4444;
+  --color-red-600: #f87171;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-red-900: #fee2e2;
+  --color-red-950: #fef2f2;
+
+  --color-sky-50: #0a2233;
+  --color-sky-100: #0c2f45;
+  --color-sky-200: #114360;
+  --color-sky-300: #15577b;
+  --color-sky-400: #38bdf8;
+  --color-sky-500: #0ea5e9;
+  --color-sky-600: #38bdf8;
+  --color-sky-700: #7dd3fc;
+  --color-sky-800: #bae6fd;
+  --color-sky-900: #e0f2fe;
+  --color-sky-950: #f0f9ff;
+
+  --color-violet-50: #1d1533;
+  --color-violet-100: #291d47;
+  --color-violet-200: #403067;
+  --color-violet-300: #544081;
+  --color-violet-400: #a78bfa;
+  --color-violet-500: #8b5cf6;
+  --color-violet-600: #a78bfa;
+  --color-violet-700: #c4b5fd;
+  --color-violet-800: #ddd6fe;
+  --color-violet-900: #ede9fe;
+  --color-violet-950: #f5f3ff;
+
+  --color-rose-50: #2a121b;
+  --color-rose-100: #3b1725;
+  --color-rose-200: #5f2136;
+  --color-rose-300: #7a2a45;
+  --color-rose-400: #fb7185;
+  --color-rose-500: #f43f5e;
+  --color-rose-600: #fb7185;
+  --color-rose-700: #fda4af;
+  --color-rose-800: #fecdd3;
+  --color-rose-900: #ffe4e6;
+  --color-rose-950: #fff1f2;
+
+  --color-indigo-50: #171b3d;
+  --color-indigo-100: #1f2554;
+  --color-indigo-200: #303a7a;
+  --color-indigo-300: #3f4c9e;
+  --color-indigo-400: #818cf8;
+  --color-indigo-500: #818cf8;
+  --color-indigo-600: #818cf8;
+  --color-indigo-700: #a5b4fc;
+  --color-indigo-800: #c7d2fe;
+  --color-indigo-900: #e0e7ff;
+  --color-indigo-950: #eef2ff;
+
+  --color-orange-50: #2a1a0b;
+  --color-orange-100: #3a230e;
+  --color-orange-200: #5f3814;
+  --color-orange-300: #7c4919;
+  --color-orange-400: #fb923c;
+  --color-orange-500: #f97316;
+  --color-orange-600: #fb923c;
+  --color-orange-700: #fdba74;
+  --color-orange-800: #fed7aa;
+  --color-orange-900: #ffedd5;
+  --color-orange-950: #fff7ed;
+
+  --color-teal-50: #082a26;
+  --color-teal-100: #0b3a34;
+  --color-teal-200: #115e59;
+  --color-teal-300: #14746c;
+  --color-teal-400: #2dd4bf;
+  --color-teal-500: #14b8a6;
+  --color-teal-600: #2dd4bf;
+  --color-teal-700: #5eead4;
+  --color-teal-800: #99f6e4;
+  --color-teal-900: #ccfbf1;
+  --color-teal-950: #f0fdfa;
+}
+
+/* Solid accent surfaces keep enough contrast for their white/light labels. */
+.dark .text-white {
+  color: #ffffff;
+}
+
+/* Pale ink used on solid accent surfaces (e.g. selected market tiles). */
+.dark .text-emerald-100 {
+  color: #d1fae5;
+}
+.dark .text-red-200 {
+  color: #fecaca;
+}
+.dark .text-amber-200 {
+  color: #fde68a;
+}
+.dark .text-sky-100 {
+  color: #e0f2fe;
+}
+.dark .text-slate-100 {
+  color: #f1f5f9;
+}
+
+.dark .bg-emerald-600 {
+  background-color: #059669;
+}
+.dark .bg-emerald-700 {
+  background-color: #047857;
+}
+.dark .bg-emerald-800 {
+  background-color: #065f46;
+}
+.dark .hover\:bg-emerald-800:hover {
+  background-color: #065f46;
+}
+.dark .bg-amber-600 {
+  background-color: #d97706;
+}
+.dark .hover\:bg-amber-700:hover {
+  background-color: #b45309;
+}
+.dark .bg-red-700 {
+  background-color: #b91c1c;
+}
+.dark .bg-red-800 {
+  background-color: #991b1b;
+}
+.dark .hover\:bg-red-800:hover {
+  background-color: #991b1b;
+}
+.dark .bg-sky-700 {
+  background-color: #0369a1;
+}
+.dark .bg-violet-700 {
+  background-color: #6d28d9;
+}
+
+/* Slate-900 chips become light selected chips with dark ink. */
+.dark .bg-slate-900 {
+  background-color: #e2e8f0;
+  color: #0f172a;
+}
+
+/* Modal overlays stay dark instead of following the inverted slate scale. */
+.dark .bg-slate-900\/50 {
+  background-color: rgb(2 6 23 / 0.65);
+}
+.dark .bg-slate-900\/60 {
+  background-color: rgb(2 6 23 / 0.72);
+}
+
+.dark :focus-visible {
+  outline-color: #34d399;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -15,6 +15,12 @@ import {
   isHiddenGoalMarket,
   resolveMarketSelection,
 } from './marketSelection.ts';
+import {
+  MARKET_FAIR_BAND_IDS,
+  inMarketFairBands,
+  marketFairBandFor,
+  type MarketFairBandId,
+} from './marketFairBands.ts';
 import { MARKET_FILTERS, PROBABILITY_THRESHOLDS } from './slateFilters.ts';
 import type {
   ProbabilityBasis,
@@ -35,7 +41,8 @@ export type SlateDeskSection =
   | 'dashboard'
   | 'fixtures'
   | 'picks'
-  | 'accumulator-ticket';
+  | 'accumulator-ticket'
+  | 'analysis-strategy';
 
 export interface SlateDeskTabItem {
   id: SlateDeskSection;
@@ -47,6 +54,7 @@ export const SLATE_DESK_SECTIONS: readonly SlateDeskTabItem[] = [
   { id: 'fixtures', label: 'Fixtures' },
   { id: 'picks', label: 'Picks' },
   { id: 'accumulator-ticket', label: 'Accumulator Ticket' },
+  { id: 'analysis-strategy', label: 'Analysis Strategy Tickets' },
 ];
 
 /**
@@ -280,6 +288,9 @@ export function filterScoredPicks(
     (row) =>
       (filters.marketType === 'all' || row.marketType === filters.marketType) &&
       (selected.size === 0 || selected.has(row.selectionKey)) &&
+      (filters.marketFairBands.length === 0 ||
+        row.marketType !== 'Goals' ||
+        inMarketFairBands(row.bookProbability, filters.marketFairBands)) &&
       passesProbabilityFloor(
         row,
         filters.minProbability,
@@ -295,6 +306,10 @@ export interface ScoredPickFacets {
   selections: Record<string, number>;
   /** Picks remaining with every market chip relaxed (the "All" chip). */
   selectionsTotal: number;
+  /** For each fair band: Goals picks in it with the band filter relaxed. */
+  fairBands: Record<MarketFairBandId, number>;
+  /** Goals picks with the fair band filter relaxed (the "Any" band chip). */
+  fairBandsTotal: number;
 }
 
 /**
@@ -313,7 +328,7 @@ export function scoredPickFacets(
 
   const passes = (
     row: ScoredPickRow,
-    skip: 'probability' | 'selection'
+    skip: 'probability' | 'selection' | 'fairBands'
   ): boolean => {
     if (filters.marketType !== 'all' && row.marketType !== filters.marketType) {
       return false;
@@ -322,6 +337,14 @@ export function scoredPickFacets(
       skip !== 'selection' &&
       selected.size > 0 &&
       !selected.has(row.selectionKey)
+    ) {
+      return false;
+    }
+    if (
+      skip !== 'fairBands' &&
+      filters.marketFairBands.length > 0 &&
+      row.marketType === 'Goals' &&
+      !inMarketFairBands(row.bookProbability, filters.marketFairBands)
     ) {
       return false;
     }
@@ -356,7 +379,18 @@ export function scoredPickFacets(
     if (row.selectionKey in selections) selections[row.selectionKey] += 1;
   }
 
-  return { probabilities, selections, selectionsTotal };
+  const fairBands = Object.fromEntries(
+    MARKET_FAIR_BAND_IDS.map((id) => [id, 0])
+  ) as Record<MarketFairBandId, number>;
+  let fairBandsTotal = 0;
+  for (const row of rows) {
+    if (row.marketType !== 'Goals' || !passes(row, 'fairBands')) continue;
+    fairBandsTotal += 1;
+    const band = marketFairBandFor(row.bookProbability);
+    if (band) fairBands[band] += 1;
+  }
+
+  return { probabilities, selections, selectionsTotal, fairBands, fairBandsTotal };
 }
 
 /** Strongest scored pick per fixture, for the register's model-pick column. */

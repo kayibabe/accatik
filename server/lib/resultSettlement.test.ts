@@ -67,7 +67,7 @@ interface TempEnv {
 async function withTempDirs<T>(
   run: (env: TempEnv) => Promise<T>
 ): Promise<T> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-settle-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-settle-'));
   const env: TempEnv = {
     archive: path.join(root, 'slates'),
     scans: path.join(root, 'o25-scans'),
@@ -75,15 +75,15 @@ async function withTempDirs<T>(
     decisions: path.join(root, 'framework-decisions'),
   };
   const previous = {
-    archive: process.env.MATCHSLIP_ARCHIVE_DIR,
-    scans: process.env.MATCHSLIP_O25_SCAN_DIR,
-    ledger: process.env.MATCHSLIP_LEDGER_DIR,
-    decisions: process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR,
+    archive: process.env.QWANTEJ_ARCHIVE_DIR,
+    scans: process.env.QWANTEJ_O25_SCAN_DIR,
+    ledger: process.env.QWANTEJ_LEDGER_DIR,
+    decisions: process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR,
   };
-  process.env.MATCHSLIP_ARCHIVE_DIR = env.archive;
-  process.env.MATCHSLIP_O25_SCAN_DIR = env.scans;
-  process.env.MATCHSLIP_LEDGER_DIR = env.ledger;
-  process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = env.decisions;
+  process.env.QWANTEJ_ARCHIVE_DIR = env.archive;
+  process.env.QWANTEJ_O25_SCAN_DIR = env.scans;
+  process.env.QWANTEJ_LEDGER_DIR = env.ledger;
+  process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR = env.decisions;
   resetSettlementCooldowns();
   clearDecisionLogCache();
 
@@ -92,15 +92,15 @@ async function withTempDirs<T>(
   } finally {
     resetSettlementCooldowns();
     clearDecisionLogCache();
-    if (previous.archive === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
-    else process.env.MATCHSLIP_ARCHIVE_DIR = previous.archive;
-    if (previous.scans === undefined) delete process.env.MATCHSLIP_O25_SCAN_DIR;
-    else process.env.MATCHSLIP_O25_SCAN_DIR = previous.scans;
-    if (previous.ledger === undefined) delete process.env.MATCHSLIP_LEDGER_DIR;
-    else process.env.MATCHSLIP_LEDGER_DIR = previous.ledger;
+    if (previous.archive === undefined) delete process.env.QWANTEJ_ARCHIVE_DIR;
+    else process.env.QWANTEJ_ARCHIVE_DIR = previous.archive;
+    if (previous.scans === undefined) delete process.env.QWANTEJ_O25_SCAN_DIR;
+    else process.env.QWANTEJ_O25_SCAN_DIR = previous.scans;
+    if (previous.ledger === undefined) delete process.env.QWANTEJ_LEDGER_DIR;
+    else process.env.QWANTEJ_LEDGER_DIR = previous.ledger;
     if (previous.decisions === undefined)
-      delete process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;
-    else process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = previous.decisions;
+      delete process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR;
+    else process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR = previous.decisions;
     await fs.rm(root, { recursive: true, force: true });
   }
 }

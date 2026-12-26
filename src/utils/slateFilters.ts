@@ -8,6 +8,13 @@ import {
   resolveMarketSelection,
 } from './marketSelection.ts';
 import type { MarketSelection } from './marketSelection.ts';
+import {
+  MARKET_FAIR_BANDS,
+  inMarketFairBands,
+  marketFairBandFor,
+  marketFairProbability,
+  type MarketFairBandId,
+} from './marketFairBands.ts';
 import { isPriced } from './pickResolver.ts';
 import { marketProbability } from './probability.ts';
 import {
@@ -51,6 +58,8 @@ export interface SlateFilters {
   marketType: MarketTypeFilter;
   /** Canonical selection keys to narrow the board to. Empty = all selections. */
   marketSelections: string[];
+  /** De-vigged Market fair % bands; narrows Goals selections only. */
+  marketFairBands: MarketFairBandId[];
   /** Minimum margin-adjusted win probability (percent). 0 = any. */
   minProbability: number;
   /** Minimum decimal odds on the qualifying market. 0 = no floor. */
@@ -69,6 +78,7 @@ export const DEFAULT_SLATE_FILTERS: SlateFilters = {
   note: 'all',
   marketType: 'all',
   marketSelections: [],
+  marketFairBands: [],
   minProbability: 0,
   minOdds: 0,
   maxOdds: 0,
@@ -189,11 +199,26 @@ const BEST_MARKET_TYPES: readonly MarketType[] = [
  * the full captured ladder. The card grid shows the full ladder separately in
  * `boardDisplayMarkets`.
  */
-function pricedPool(fixture: Fixture, selectionKeys: string[]): MarketOption[] {
+function pricedPool(
+  fixture: Fixture,
+  selectionKeys: string[],
+  fairBands: readonly MarketFairBandId[] = []
+): MarketOption[] {
+  const ladder = fixture.allMarkets ?? fixture.markets;
+  const base = selectionKeys.length > 0 ? ladder : fixture.markets;
+  // A fair-band chip opts into the full captured goal ladder without widening
+  // the non-Goals families the board's qualifying market reads.
   const source =
-    selectionKeys.length > 0
-      ? (fixture.allMarkets ?? fixture.markets)
-      : fixture.markets;
+    fairBands.length > 0 && selectionKeys.length === 0
+      ? [
+          ...base,
+          ...ladder.filter(
+            (market) =>
+              market.marketType === 'Goals' &&
+              !base.some((existing) => existing.id === market.id)
+          ),
+        ]
+      : base;
   const priced = source
     .filter(isPriced)
     .filter(
@@ -203,10 +228,17 @@ function pricedPool(fixture: Fixture, selectionKeys: string[]): MarketOption[] {
     // Quarter and integer goal lines are archived and settled but never
     // listed on the board (see isListedGoalLine).
     .filter((market) => !isHiddenGoalMarket(market, fixture));
-  if (selectionKeys.length === 0) return priced;
+  if (fairBands.length === 0 && selectionKeys.length === 0) return priced;
+
+  const bandMatches = (market: MarketOption) =>
+    market.marketType !== 'Goals' ||
+    inMarketFairBands(marketFairProbability(market), fairBands);
+  const banded =
+    fairBands.length === 0 ? priced : priced.filter(bandMatches);
+  if (selectionKeys.length === 0) return banded;
 
   const wanted = new Set(selectionKeys);
-  return priced.filter((market) =>
+  return banded.filter((market) =>
     wanted.has(resolveMarketSelection(market, fixture).key)
   );
 }
@@ -216,7 +248,11 @@ export function boardMarketPool(
   fixture: Fixture,
   filters: SlateFilters
 ): MarketOption[] {
-  return pricedPool(fixture, filters.marketSelections);
+  return pricedPool(
+    fixture,
+    filters.marketSelections,
+    filters.marketFairBands
+  );
 }
 
 /**
@@ -227,9 +263,10 @@ export function boardMarketPool(
 export function qualifyingMarket(
   fixture: Fixture,
   marketType: MarketTypeFilter,
-  selectionKeys: string[] = []
+  selectionKeys: string[] = [],
+  fairBands: readonly MarketFairBandId[] = []
 ): MarketOption | null {
-  const priced = pricedPool(fixture, selectionKeys);
+  const priced = pricedPool(fixture, selectionKeys, fairBands);
   const pool =
     marketType === 'all'
       ? priced
@@ -253,6 +290,7 @@ export function hasMarketFilters(filters: SlateFilters): boolean {
   return (
     filters.marketType !== 'all' ||
     filters.marketSelections.length > 0 ||
+    filters.marketFairBands.length > 0 ||
     filters.minProbability > 0 ||
     filters.minOdds > 0 ||
     filters.maxOdds > 0
@@ -320,6 +358,16 @@ export function matchingMarkets(
     if (
       filters.marketType !== 'all' &&
       market.marketType !== filters.marketType
+    ) {
+      return false;
+    }
+    if (
+      filters.marketFairBands.length > 0 &&
+      market.marketType === 'Goals' &&
+      !inMarketFairBands(
+        marketFairProbability(market),
+        filters.marketFairBands
+      )
     ) {
       return false;
     }
@@ -432,7 +480,8 @@ export function matchesSlateFilters(
   const market = qualifyingMarket(
     fixture,
     filters.marketType,
-    filters.marketSelections
+    filters.marketSelections,
+    filters.marketFairBands
   );
   if (!market) {
     // An unpriced fixture can only survive the default market settings: any
@@ -440,6 +489,7 @@ export function matchesSlateFilters(
     return (
       filters.marketType === 'all' &&
       filters.marketSelections.length === 0 &&
+      filters.marketFairBands.length === 0 &&
       filters.minProbability <= 0 &&
       filters.minOdds <= 0 &&
       filters.maxOdds <= 0
@@ -566,6 +616,32 @@ export function countMarketSelections(
   return counts;
 }
 
+/** How many fixtures offer a priced Goals selection in each fair band. */
+export function countMarketFairBands(
+  fixtures: Fixture[]
+): Record<MarketFairBandId, number> {
+  const counts = Object.fromEntries(
+    MARKET_FAIR_BANDS.map((band) => [band.id, 0])
+  ) as Record<MarketFairBandId, number>;
+
+  for (const fixture of fixtures) {
+    // One fixture counts once per band, however many goal lines sit in it.
+    const seen = new Set<MarketFairBandId>();
+    for (const market of fixture.allMarkets ?? fixture.markets) {
+      if (market.marketType !== 'Goals' || !isPriced(market)) continue;
+      if (isHiddenGoalMarket(market, fixture)) continue;
+      if (isHalfGoalSelectionKey(resolveMarketSelection(market, fixture).key)) {
+        continue;
+      }
+      const band = marketFairBandFor(marketFairProbability(market));
+      if (band) seen.add(band);
+    }
+    for (const band of seen) counts[band] += 1;
+  }
+
+  return counts;
+}
+
 /**
  * How many fixtures clear each model-edge threshold. Keyed by threshold, so
  * the chips can show the count before the filter is applied.
@@ -607,6 +683,7 @@ export function toSlateFilters(state: SlateFilterState): SlateFilters {
     note: state.note,
     marketType: state.marketType,
     marketSelections: state.marketSelections,
+    marketFairBands: state.marketFairBands,
     minProbability: state.minProbability,
     minOdds: parseOddsInput(state.minOddsInput),
     maxOdds: parseOddsInput(state.maxOddsInput),
@@ -627,6 +704,7 @@ export function countSlateFilters(filters: SlateFilters): number {
   if (filters.note !== 'all') count++;
   if (filters.marketType !== 'all') count++;
   if (filters.marketSelections.length > 0) count++;
+  if (filters.marketFairBands.length > 0) count++;
   if (filters.minProbability > 0) count++;
   if (filters.minOdds > 0 || filters.maxOdds > 0) count++;
   if (filters.minModelEdge > 0) count++;

@@ -75,7 +75,7 @@ export interface AiDeskArchiveFile {
 
 export function aiDeskArchiveDir(): string {
   return (
-    process.env.MATCHSLIP_AI_DESK_DIR ??
+    process.env.QWANTEJ_AI_DESK_DIR ??
     path.join(process.cwd(), 'data', 'ai-desk')
   );
 }

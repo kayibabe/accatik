@@ -3,7 +3,7 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 rem ---------------------------------------------------------------------------
-rem  MatchSlip - stop the local system.
+rem  QwantEj - stop the local system.
 rem  Closes the console window start.bat opened (and any earlier leftover one),
 rem  terminates the server process tree, and confirms the port is free.
 rem ---------------------------------------------------------------------------
@@ -18,7 +18,7 @@ if exist ".env" (
 )
 
 echo ============================================
-echo   MatchSlip - stopping the local system
+echo   QwantEj - stopping the local system
 echo ============================================
 echo.
 
@@ -27,7 +27,7 @@ rem `taskkill /FI "WINDOWTITLE eq ..."` is unreliable with spaces and cannot
 rem close a console whose node child already exited, so match on both the
 rem window title and the command line, then kill the whole process tree.
 echo [1/4] Closing the server console window...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$self = $PID; $byCmd = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cmd.exe' -and $_.CommandLine -and ($_.CommandLine -like '*MatchSlip Server*' -or $_.CommandLine -like '*npm run dev*') } | Select-Object -ExpandProperty ProcessId); $byTitle = @(Get-Process cmd -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'MatchSlip*' } | Select-Object -ExpandProperty Id); $unique = @($byCmd + $byTitle) | Where-Object { $_ -and $_ -ne $self } | Sort-Object -Unique; if ($unique) { foreach ($procId in $unique) { taskkill /PID $procId /T /F 2>$null | Out-Null }; Write-Host ('      Closed console process ID(s): ' + ($unique -join ', ')) } else { Write-Host '      No console window found.' }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$self = $PID; $byCmd = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cmd.exe' -and $_.CommandLine -and ($_.CommandLine -like '*QwantEj Server*' -or $_.CommandLine -like '*npm run dev*') } | Select-Object -ExpandProperty ProcessId); $byTitle = @(Get-Process cmd -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like 'QwantEj*' } | Select-Object -ExpandProperty Id); $unique = @($byCmd + $byTitle) | Where-Object { $_ -and $_ -ne $self } | Sort-Object -Unique; if ($unique) { foreach ($procId in $unique) { taskkill /PID $procId /T /F 2>$null | Out-Null }; Write-Host ('      Closed console process ID(s): ' + ($unique -join ', ')) } else { Write-Host '      No console window found.' }"
 
 rem --- 2. Server processes --------------------------------------------------
 echo [2/4] Stopping server processes on port %APP_PORT%...
@@ -38,13 +38,13 @@ rem --- 3. Leftover console sweep -------------------------------------------
 rem A console can linger with an idle prompt after its server died; take a
 rem second pass once the process tree above has been torn down.
 echo [3/4] Sweeping any remaining server console...
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$self = $PID; $left = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cmd.exe' -and $_.ProcessId -ne $self -and $_.CommandLine -and $_.CommandLine -like '*MatchSlip Server*' } | Select-Object -ExpandProperty ProcessId); if ($left) { foreach ($procId in $left) { taskkill /PID $procId /T /F 2>$null | Out-Null }; Write-Host ('      Closed leftover console(s): ' + ($left -join ', ')) } else { Write-Host '      None left open.' }"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$self = $PID; $left = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'cmd.exe' -and $_.ProcessId -ne $self -and $_.CommandLine -and $_.CommandLine -like '*QwantEj Server*' } | Select-Object -ExpandProperty ProcessId); if ($left) { foreach ($procId in $left) { taskkill /PID $procId /T /F 2>$null | Out-Null }; Write-Host ('      Closed leftover console(s): ' + ($left -join ', ')) } else { Write-Host '      None left open.' }"
 
 rem --- 4. Verify ------------------------------------------------------------
 echo [4/4] Checking port %APP_PORT%...
 ping -n 3 127.0.0.1 >nul
 powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalPort %APP_PORT% -State Listen -ErrorAction SilentlyContinue) { Write-Host '      [WARN] Port is still in use.'; exit 1 } else { Write-Host '      Port is free.'; exit 0 }"
 echo.
-echo MatchSlip is stopped.
+echo QwantEj is stopped.
 ping -n 4 127.0.0.1 >nul
 exit /b 0

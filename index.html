@@ -3,10 +3,44 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MatchSlip — Built on evidence, not hunches.</title>
+    <meta name="theme-color" content="#f8fafc" />
+    <meta name="color-scheme" content="light dark" />
+    <title>QwantEj — Built on evidence, not hunches.</title>
     <meta name="description" content="See today's football fixtures at a glance, then sign in to build a short, evidence-led accumulator with margin-adjusted probabilities, model comparison and tracked results." />
+    <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta property="og:title" content="MatchSlip — Built on evidence, not hunches." />
+    <link rel="icon" type="image/x-icon" href="/icons/light/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/icons/light/favicon-16.png" media="(prefers-color-scheme: light)" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/light/favicon-32.png" media="(prefers-color-scheme: light)" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/icons/dark/favicon-16.png" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/dark/favicon-32.png" media="(prefers-color-scheme: dark)" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/light/icon-180.png" />
+    <script>
+      // Apply the saved theme before first paint so there is no light flash.
+      (function () {
+        try {
+          var stored = localStorage.getItem('qwantej_theme');
+          var preference =
+            stored === 'light' || stored === 'dark' || stored === 'system'
+              ? stored
+              : 'system';
+          var prefersDark =
+            window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var dark =
+            preference === 'dark' ||
+            (preference === 'system' && Boolean(prefersDark));
+          var root = document.documentElement;
+          root.classList.toggle('dark', dark);
+          root.dataset.theme = dark ? 'dark' : 'light';
+          root.dataset.themePreference = preference;
+          root.style.colorScheme = dark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', dark ? '#0b1220' : '#f8fafc');
+        } catch (error) {}
+      })();
+    </script>
+    <meta property="og:title" content="QwantEj — Built on evidence, not hunches." />
     <meta property="og:description" content="See today's football fixtures at a glance, then sign in to build a short, evidence-led accumulator with margin-adjusted probabilities, model comparison and tracked results." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />

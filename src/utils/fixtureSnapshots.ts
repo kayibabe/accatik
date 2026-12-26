@@ -5,7 +5,7 @@ import type { Fixture, SavedTicket } from '../types/fixtures.ts';
  * keyed by ISO date. Saved slips can then be settled (Win/Lost/Void) even
  * when the app is looking at a different matchday, without extra API calls.
  */
-export const SNAPSHOT_STORAGE_KEY = 'matchslip_fixture_snapshots_v1';
+export const SNAPSHOT_STORAGE_KEY = 'qwantej_fixture_snapshots_v1';
 const MAX_DATES = 8;
 
 export type FixtureSnapshots = Record<string, Fixture[]>;

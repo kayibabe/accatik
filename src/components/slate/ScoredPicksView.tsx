@@ -11,8 +11,14 @@ import {
   rankScoredPicks,
   scoredPickFacets,
 } from '../../utils/slateDesk.ts';
+import {
+  MARKET_FAIR_BANDS,
+  type MarketFairBandId,
+} from '../../utils/marketFairBands.ts';
 import { MARKET_FILTERS, PROBABILITY_THRESHOLDS } from '../../utils/slateFilters.ts';
 import {
+  ODDS_BAND_CHIPS,
+  type OddsBandId,
   PROBABILITY_BASES,
   type ProbabilityBasis,
   type SlateFilterState,
@@ -115,7 +121,9 @@ export function ScoredPicksView({
     direction: SORT_DESC,
   });
   const [advancedOpen, setAdvancedOpen] = useState(
-    () => filters.marketSelections.length > 0
+    () =>
+      filters.marketSelections.length > 0 ||
+      filters.marketFairBands.length > 0
   );
   const format = useOddsFormat();
 
@@ -136,7 +144,10 @@ export function ScoredPicksView({
               MARKET_FILTERS.find((selection) => selection.key === key)
                 ?.marketType === type
           );
-    updateFilters({ marketType: type, marketSelections });
+    // Fair bands are a Goals-only chip; hide and clear them on other families.
+    const marketFairBands =
+      type === 'all' || type === 'Goals' ? filters.marketFairBands : [];
+    updateFilters({ marketType: type, marketSelections, marketFairBands });
   };
 
   const toggleMarketSelection = (key: string) => {
@@ -144,6 +155,17 @@ export function ScoredPicksView({
       ? filters.marketSelections.filter((item) => item !== key)
       : [...filters.marketSelections, key];
     updateFilters({ marketSelections });
+  };
+
+  const toggleMarketFairBand = (id: MarketFairBandId) => {
+    const next = filters.marketFairBands.includes(id)
+      ? filters.marketFairBands.filter((band) => band !== id)
+      : [...filters.marketFairBands, id];
+    updateFilters({
+      marketFairBands: MARKET_FAIR_BANDS.map((band) => band.id).filter(
+        (band) => next.includes(band)
+      ),
+    });
   };
 
   // The outcome chips drill into the selected family; with no family they
@@ -514,11 +536,32 @@ export function ScoredPicksView({
                     : "Model: the framework's own probability must clear the floor."}
               </p>
 
+              {/* Odds band chips: All, ≥1.20, ≥1.30, ≥1.40, ≥1.50, ≥1.60, ≥1.70, ≥1.80, ≥1.90, ≥2.00 */}
+              <FilterChipGroup
+                label="Min odds"
+                ariaLabel="Filter picks by minimum decimal odds"
+                options={ODDS_BAND_CHIPS.map((band) => ({
+                  id: band.id,
+                  label: band.label,
+                  count: 0,
+                }))}
+                value={filters.minOddsInput ? String(filters.minOddsInput) : 'all'}
+                onChange={(value: string) => {
+                  if (value === 'all') {
+                    updateFilters({ minOddsInput: '' });
+                  } else {
+                    updateFilters({ minOddsInput: value });
+                  }
+                }}
+              />
               <AdvancedFilters
                 id="picks-advanced-filters"
                 open={advancedOpen}
                 onToggle={() => setAdvancedOpen((open) => !open)}
-                activeCount={filters.marketSelections.length > 0 ? 1 : 0}
+                activeCount={
+                  (filters.marketSelections.length > 0 ? 1 : 0) +
+                  (filters.marketFairBands.length > 0 ? 1 : 0)
+                }
               >
                 <div className="min-w-0">
                   <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -527,11 +570,15 @@ export function ScoredPicksView({
                         ? 'Market chips'
                         : `${marketFamilyLabel(filters.marketType)} chips`}
                     </p>
-                    {filters.marketSelections.length > 0 && (
+                    {(filters.marketSelections.length > 0 ||
+                      filters.marketFairBands.length > 0) && (
                       <button
                         type="button"
                         onClick={() =>
-                          updateFilters({ marketSelections: [] })
+                          updateFilters({
+                            marketSelections: [],
+                            marketFairBands: [],
+                          })
                         }
                         className="text-xs font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-900 cursor-pointer"
                       >
@@ -584,6 +631,77 @@ export function ScoredPicksView({
                       );
                     })}
                   </div>
+                  {(filters.marketType === 'all' ||
+                    filters.marketType === 'Goals') && (
+                    <div className="mt-3 border-t border-slate-100 pt-3">
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                          Goals market fair % band
+                        </p>
+                        {filters.marketFairBands.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateFilters({ marketFairBands: [] })
+                            }
+                            className="text-xs font-semibold text-emerald-800 underline underline-offset-2 hover:text-emerald-900 cursor-pointer"
+                          >
+                            Any band
+                          </button>
+                        )}
+                      </div>
+                      <div
+                        role="group"
+                        aria-label="Filter Goals picks by market fair probability band"
+                        className="flex flex-wrap items-center gap-1"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateFilters({ marketFairBands: [] })
+                          }
+                          aria-pressed={filters.marketFairBands.length === 0}
+                          className={`rounded border px-1.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                            filters.marketFairBands.length === 0
+                              ? 'border-slate-900 bg-slate-900 text-white'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                          }`}
+                        >
+                          Any{' '}
+                          <span className="font-mono tabular-nums opacity-70">
+                            {facets.fairBandsTotal}
+                          </span>
+                        </button>
+                        {MARKET_FAIR_BANDS.map((band) => {
+                          const active = filters.marketFairBands.includes(
+                            band.id
+                          );
+                          return (
+                            <button
+                              key={band.id}
+                              type="button"
+                              onClick={() => toggleMarketFairBand(band.id)}
+                              aria-pressed={active}
+                              className={`inline-flex items-center gap-1 rounded border px-1.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                active
+                                  ? 'border-emerald-700 bg-emerald-700 text-white'
+                                  : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span>{band.label}</span>
+                              <span className="font-mono tabular-nums opacity-70">
+                                {facets.fairBands[band.id] ?? 0}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="mt-1 text-xs leading-snug text-slate-500">
+                        De-vigged Market fair %. Narrows Goals picks only;
+                        other families stay.
+                      </p>
+                    </div>
+                  )}
                 </div>
               </AdvancedFilters>
             </div>

@@ -93,7 +93,7 @@ export interface MarketAccaOptions {
    * Maximum loss of stake against the fair price for one leg (fraction).
    * A leg priced far above its fair chance gives away more of the stake per
    * leg, and legs multiply. QwantEj uses 0.07 against their sharper books;
-   * Accatik's archived prices carry a wider margin distribution, so the
+   * QwantEj's archived prices carry a wider margin distribution, so the
    * default is tuned by `scripts/market-acca-backtest.ts`.
    */
   maxLegMargin?: number;
@@ -183,7 +183,7 @@ const round4 = (value: number): number => Math.round(value * 10000) / 10000;
 
 /**
  * Market-family buckets used for correlation haircuts. Matches QwantEj's
- * `_market_family`, mapped from Accatik's market types.
+ * `_market_family`, mapped from QwantEj's market types.
  */
 export function marketFamily(market: MarketOption): string {
   switch (market.marketType) {

@@ -42,7 +42,7 @@ const TOPIC_CONTENT: Record<DisclosureTopic, ReactNode> = {
   methodology: (
     <div className="space-y-3">
       <p>
-        MatchSlip is a football research and simulation tool. It does not accept
+        QwantEj is a football research and simulation tool. It does not accept
         wagers, hold funds or place bets. Every figure comes from an archived
         matchday snapshot.
       </p>
@@ -130,7 +130,7 @@ const TOPIC_CONTENT: Record<DisclosureTopic, ReactNode> = {
   terms: (
     <div className="space-y-3">
       <p>
-        MatchSlip is provided for information and research only. It is not a
+        QwantEj is provided for information and research only. It is not a
         bookmaker, betting exchange or licensed gambling operator, and nothing
         on this site is betting advice or a guarantee of any outcome.
       </p>
@@ -159,7 +159,7 @@ const TOPIC_CONTENT: Record<DisclosureTopic, ReactNode> = {
   privacy: (
     <div className="space-y-3">
       <p>
-        MatchSlip does not require an account and does not collect payment
+        QwantEj does not require an account and does not collect payment
         details.
       </p>
       <ul className="list-disc space-y-2 pl-5">
@@ -250,7 +250,7 @@ function DisclosureDialog({
         <div className="sticky top-0 flex items-start justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
-              MatchSlip disclosure
+              QwantEj disclosure
             </p>
             <h2
               id="disclosure-dialog-title"
@@ -299,7 +299,7 @@ export function DashboardDisclosure() {
             Research and simulation only — not betting advice.
           </p>
           <p className="mt-1 text-sm leading-relaxed text-slate-600">
-            MatchSlip does not accept wagers or handle funds, and no bets are
+            QwantEj does not accept wagers or handle funds, and no bets are
             placed. Odds are archived snapshots and may differ from live prices;
             verify with your sportsbook. Past performance does not guarantee
             future results.

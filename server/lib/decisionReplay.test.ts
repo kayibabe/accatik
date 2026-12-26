@@ -87,8 +87,8 @@ test('a missing fairOdds falls back to the model break-even, not the market fair
 
 test('finished fixtures are hydrated from the durable decision log', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'decision-replay-'));
-  const previous = process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;
-  process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = dir;
+  const previous = process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR;
+  process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR = dir;
   clearDecisionLogCache();
   try {
     await writeDecisionRecords('2026-11-16', [record()], Date.UTC(2026, 10, 16));
@@ -109,16 +109,16 @@ test('finished fixtures are hydrated from the durable decision log', async () =>
     assert.equal(hydrated.framework?.counts.qualified, 1);
   } finally {
     clearDecisionLogCache();
-    if (previous === undefined) delete process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;
-    else process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR;
+    else process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
 
 test('a recaptured price is not given stale decision numbers', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'decision-replay-'));
-  const previous = process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;
-  process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = dir;
+  const previous = process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR;
+  process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR = dir;
   clearDecisionLogCache();
   try {
     await writeDecisionRecords('2026-11-16', [record()], Date.UTC(2026, 10, 16));
@@ -138,16 +138,16 @@ test('a recaptured price is not given stale decision numbers', async () => {
     assert.equal(hydrated.framework, undefined);
   } finally {
     clearDecisionLogCache();
-    if (previous === undefined) delete process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;
-    else process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR;
+    else process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
 
 test('scheduled fixtures keep their live assessment', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'decision-replay-'));
-  const previous = process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;
-  process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = dir;
+  const previous = process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR;
+  process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR = dir;
   clearDecisionLogCache();
   try {
     await writeDecisionRecords('2026-11-16', [record()], Date.UTC(2026, 10, 16));
@@ -166,8 +166,8 @@ test('scheduled fixtures keep their live assessment', async () => {
     assert.equal(hydrated, fixture);
   } finally {
     clearDecisionLogCache();
-    if (previous === undefined) delete process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR;
-    else process.env.MATCHSLIP_FRAMEWORK_DECISIONS_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR;
+    else process.env.QWANTEJ_FRAMEWORK_DECISIONS_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
 });

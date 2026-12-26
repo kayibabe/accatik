@@ -25,16 +25,16 @@ function liveFixture(): Fixture {
 }
 
 async function withTempArchive(run: () => Promise<void>): Promise<void> {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-analytics-refresh-'));
-  const previous = process.env.MATCHSLIP_ARCHIVE_DIR;
-  process.env.MATCHSLIP_ARCHIVE_DIR = dir;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-analytics-refresh-'));
+  const previous = process.env.QWANTEJ_ARCHIVE_DIR;
+  process.env.QWANTEJ_ARCHIVE_DIR = dir;
   resetAnalyticsRefreshCooldowns();
   try {
     await run();
   } finally {
     resetAnalyticsRefreshCooldowns();
-    if (previous === undefined) delete process.env.MATCHSLIP_ARCHIVE_DIR;
-    else process.env.MATCHSLIP_ARCHIVE_DIR = previous;
+    if (previous === undefined) delete process.env.QWANTEJ_ARCHIVE_DIR;
+    else process.env.QWANTEJ_ARCHIVE_DIR = previous;
     await fs.rm(dir, { recursive: true, force: true });
   }
 }

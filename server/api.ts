@@ -125,6 +125,7 @@ import {
 } from './lib/cache.ts';
 import { mapWithConcurrency } from './lib/concurrency.ts';
 import {
+  archivedSlateNeedsRecapture,
   isOlderCapture,
   isSlateSettled,
   listArchivedSlateDates,
@@ -694,12 +695,19 @@ async function getSlate(
     const archived = await readArchivedSlate(dateIso);
     const archiveReadMs = performance.now() - archiveStart;
     const nowMs = Date.now();
+    // An archived price snapshot that has outlived the framework's odds-age
+    // limit would hold every pick as STALE_ODDS. Refresh it automatically,
+    // keeping kicked-off price blocks frozen (merge, not explicit recapture).
+    const autoRecapture =
+      archived !== null &&
+      !force &&
+      !recapturePrices &&
+      archivedSlateNeedsRecapture(archived, nowMs);
 
     // Stale-while-revalidate: a saved matchday is served immediately. A stale
     // one also schedules a cheap results-only refresh for the next visit.
-    // An explicit refresh or recapture is the only path that pays for a full
-    // rebuild.
-    if (archived && !force && !recapturePrices) {
+    // An explicit refresh, recapture, or auto-recapture pays for a full rebuild.
+    if (archived && !force && !recapturePrices && !autoRecapture) {
       indexFixtures(archived.fixtures);
       const served: LoadedSlate = {
         fixtures: archived.fixtures,
@@ -716,10 +724,16 @@ async function getSlate(
 
     let fixtures: Fixture[];
     let buildMs = 0;
+    let freshPricedIds = new Set<string>();
     try {
       const buildStart = performance.now();
       const fresh = await buildSlate(dateIso);
       buildMs = performance.now() - buildStart;
+      freshPricedIds = new Set(
+        fresh
+          .filter((fixture) => fixture.markets.length > 0)
+          .map((fixture) => fixture.id)
+      );
       fixtures = !archived
         ? fresh
         : recapturePrices
@@ -764,20 +778,25 @@ async function getSlate(
     }
 
     const captureMs = Date.now();
-    // Recapture starts a new price era for the date, so the slate's capture
-    // stamp moves with it. Every other path preserves the original stamp.
-    const capturedAt = recapturePrices
-      ? new Date(captureMs).toISOString()
-      : archived?.capturedAt ?? new Date(captureMs).toISOString();
+    // Recapture and auto-recapture start a new price era for the date, so the
+    // slate's capture stamp moves with it. Every other path preserves the
+    // original stamp.
+    const capturedAt =
+      recapturePrices || autoRecapture
+        ? new Date(captureMs).toISOString()
+        : archived?.capturedAt ?? new Date(captureMs).toISOString();
     const pricedAt = new Date(captureMs).toISOString();
     for (const fixture of fixtures) {
       // Scheduled prices keep moving; kicked-off prices stay frozen with the
       // timestamp that belongs to them unless the user recaptures the date.
+      // An archived scheduled book kept because the fresh feed was empty is
+      // still the old quote and must keep its old timestamp.
+      const hasFreshBook = freshPricedIds.has(fixture.id);
       if (
         fixture.markets.length > 0 &&
         (recapturePrices ||
-          !fixture.pricedAt ||
-          fixture.status === 'Scheduled')
+          (fixture.status === 'Scheduled' && hasFreshBook) ||
+          !fixture.pricedAt)
       ) {
         fixture.pricedAt = pricedAt;
       }

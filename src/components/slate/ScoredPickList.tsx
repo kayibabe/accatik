@@ -32,6 +32,11 @@ interface ScoredPickListProps {
   showFixtureHeader?: boolean;
   /** Drops the list card styling when nested inside a caller-provided card. */
   plainList?: boolean;
+  /**
+   * Optional caller-supplied block reason for a row. When supplied it replaces
+   * the policy-only message so a started match is explained too.
+   */
+  blockedReason?: (row: ScoredPickRow) => string | null;
 }
 
 function edgeTone(edgePts: number | null): string {
@@ -59,6 +64,7 @@ export function ScoredPickList({
   familyByType,
   showFixtureHeader = true,
   plainList = false,
+  blockedReason,
 }: ScoredPickListProps) {
   const format = useOddsFormat();
 
@@ -78,6 +84,9 @@ export function ScoredPickList({
         // reason used to live only in its hover title. Surface it in the row so
         // a reader sees why a market is analytics-only without hovering.
         const ticketPolicy = ticketPolicyFor(row.market, row.fixture);
+        const rowBlockedReason =
+          blockedReason?.(row) ??
+          (ticketPolicy.allowInTicket ? null : ticketPolicy.reason);
         const frameworkReasons = row.market.framework?.reasonCodes ?? [];
         const oddsTitle = `${
           row.bookmaker ? `${row.bookmaker} · ` : ''
@@ -167,9 +176,9 @@ export function ScoredPickList({
                       <SettlementLabel status={row.result} past />
                     )}
                   </div>
-                  {!ticketPolicy.allowInTicket && (
+                  {rowBlockedReason && (
                     <p className="mt-1 text-xs leading-relaxed text-amber-700">
-                      {ticketPolicy.reason}
+                      {rowBlockedReason}
                     </p>
                   )}
                   {!row.qualified && frameworkReasons.length > 0 && (

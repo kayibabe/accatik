@@ -550,7 +550,7 @@ export function formatTicketForCopy(
   const fixtureMap = new Map(fixtures.map((f) => [f.id, f]));
 
   const lines = [
-    `MATCHSLIP ACCUMULATOR — ${displayDate}`,
+    `QWANTEJ ACCUMULATOR — ${displayDate}`,
     `Selections: ${legs.length} Legs | Total Odds: ${totalOdds.toFixed(2)}`,
     `Stake: ${formatMwk(stake)} | Est. Return: ${formatMwk(potentialReturn)}`,
     `----------------------------------------`,

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { renameWithRetry, updateJsonAtomic, writeJsonAtomic } from './atomicWrite.ts';
 
 test('concurrent writes to one target use distinct temp files', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-atomic-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-atomic-'));
   const target = path.join(dir, 'records.json');
 
   try {
@@ -32,7 +32,7 @@ test('concurrent writes to one target use distinct temp files', async () => {
 });
 
 test('concurrent updates preserve every read-modify-write caller', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-atomic-update-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-atomic-update-'));
   const target = path.join(dir, 'nested', 'records.json');
 
   try {
@@ -56,7 +56,7 @@ test('concurrent updates preserve every read-modify-write caller', async () => {
 });
 
 test('an update refuses to overwrite malformed existing JSON', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matchslip-atomic-invalid-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qwantej-atomic-invalid-'));
   const target = path.join(dir, 'records.json');
 
   try {
