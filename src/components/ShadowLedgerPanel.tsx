@@ -162,7 +162,7 @@ export function ShadowLedgerPanel() {
             <BarChart3 className="h-4 w-4" aria-hidden="true" />
             Simulated ticket ledger
           </h2>
-          <p className="mt-0.5 max-w-2xl text-sm text-slate-600">
+          <p className="mt-0.5 text-sm text-slate-600">
             Every ticket the model would have built, recorded as a simulated
             tracked pick. {simulatedLedgerNote()} Only prices recorded before
             kickoff are used; tickets the value gate would not recommend stay
