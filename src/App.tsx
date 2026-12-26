@@ -1,7 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { TopBar } from './components/TopBar.tsx';
-import type { ActiveTab } from './types/navigation.ts';
+import {
+  findNavItem,
+  isTabAccessible,
+  type ActiveTab,
+} from './types/navigation.ts';
+import { LOCAL_PROFILE } from './lib/localIdentity.ts';
 import { SideMenu } from './components/SideMenu.tsx';
 import { DateNavigator } from './components/DateNavigator.tsx';
 import { DatePickerControl } from './components/DatePickerControl.tsx';
@@ -1591,6 +1596,13 @@ export default function App() {
   // the whole layout.
   const contentInset = 'page-inset-app';
 
+  // Role-aware navigation: Free users see Pro destinations as locked, and a
+  // direct URL to one gets the same gate instead of the view.
+  const role = LOCAL_PROFILE.role;
+  const lockedItem = isTabAccessible(role, activeTab)
+    ? undefined
+    : findNavItem(activeTab);
+
   // Research and archive views fetch their own data and can still be useful
   // while the matchday slate is loading or failed. Slate-driven views cannot.
   const slateIndependentTab =
@@ -1612,7 +1624,8 @@ export default function App() {
           : activeSection === 'fixtures' || activeSection === 'board'
             ? 'fixtures'
             : 'dashboard';
-  const showGlobalSlateState = !viewSlate && (isLoading || Boolean(errorMessage));
+  const showGlobalSlateState =
+    !lockedItem && !viewSlate && (isLoading || Boolean(errorMessage));
   const blockSlateDependentTab = showGlobalSlateState && !slateIndependentTab;
 
   return (
@@ -1637,6 +1650,7 @@ export default function App() {
       </a>
       <TopBar
         activeTab={activeTab}
+        role={role}
         onSelectTab={navigate}
         onRefresh={() =>
           fetchSlateForDate(
@@ -1656,11 +1670,13 @@ export default function App() {
 
       <SideMenu
         activeTab={activeTab}
+        role={role}
         onSelectTab={navigate}
         savedCount={savedTickets.length}
         ticketLegCount={isCurrentTicketSaved ? 0 : selectedLegs.length}
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
+        onOpenMenu={() => setMenuOpen(true)}
       />
 
       {/* Universal Matchday Date Bar across all views */}
@@ -1695,8 +1711,31 @@ export default function App() {
         </div>
       </div>
 
-      <main id="main-content" className={`flex-1 w-full ${contentInset} py-6 sm:py-8`}>
+      <main id="main-content" className={`flex-1 w-full ${contentInset} py-6 sm:py-8 max-sm:pb-24`}>
         <Suspense fallback={<LoadingState label="Loading view…" count={5} />}>
+          {lockedItem && (
+            <section
+              aria-label="Pro feature"
+              className="mx-auto max-w-lg rounded-xl border border-amber-200 bg-amber-50 p-6 text-center"
+            >
+              <span className="inline-block rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-amber-800">
+                Pro feature
+              </span>
+              <h1 className="mt-3 text-xl font-semibold text-slate-900">
+                {lockedItem.label} is part of Pro
+              </h1>
+              <p className="mt-2 text-sm text-slate-600">
+                {lockedItem.description}
+              </p>
+              <button
+                type="button"
+                onClick={() => navigate('slate')}
+                className="mt-5 inline-flex items-center rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700"
+              >
+                Back to Matchday Slate
+              </button>
+            </section>
+          )}
           {/* One global surface before tab dispatch: no matchday slate means
               no view may silently show fixtures from the previous date. */}
           {showGlobalSlateState &&
@@ -1787,7 +1826,7 @@ export default function App() {
                 retryLabel="Retry Loading Slate"
               />
             ))}
-          {!blockSlateDependentTab && (
+          {!lockedItem && !blockSlateDependentTab && (
             <>
               {viewSlate && errorMessage && (
                 <div
@@ -2007,7 +2046,7 @@ export default function App() {
         </Suspense>
       </main>
 
-      <footer className="border-t border-slate-200 bg-white mt-12">
+      <footer className="border-t border-slate-200 bg-white mt-12 max-sm:pb-20">
         <div className={`${contentInset} py-4 flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-slate-500`}>
           <span>QwantEj · Built on evidence, not hunches.</span>
           <span>

@@ -1,14 +1,22 @@
 import { RefreshCw, UserRound } from 'lucide-react';
-import { LOCAL_PROFILE, LOCAL_USER } from '../lib/localIdentity.ts';
+import { LOCAL_USER } from '../lib/localIdentity.ts';
 import { BrandMark } from './BrandMark.tsx';
 import { ThemeToggle } from './ui/ThemeToggle.tsx';
-import type { ActiveTab } from '../types/navigation.ts';
+import { PLAN_LABELS, type ActiveTab } from '../types/navigation.ts';
+import type { UserRole } from '../types/user.ts';
 
 /** Kept as a re-export so existing imports keep working. */
 export type { ActiveTab } from '../types/navigation.ts';
 
+const PLAN_BADGE_CLASSES: Record<UserRole, string> = {
+  free: 'bg-slate-100 text-slate-700',
+  pro: 'bg-emerald-100 text-emerald-800',
+  admin: 'bg-amber-100 text-amber-800',
+};
+
 interface TopBarProps {
   activeTab: ActiveTab;
+  role: UserRole;
   onSelectTab: (tab: ActiveTab) => void;
   onRefresh: () => void;
   isLoading: boolean;
@@ -17,6 +25,8 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  activeTab,
+  role,
   onSelectTab,
   onRefresh,
   isLoading,
@@ -65,8 +75,10 @@ export function TopBar({
             <span className="max-w-[140px] truncate text-slate-700" title={LOCAL_USER.name}>
               {LOCAL_USER.name}
             </span>
-            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-xs font-semibold uppercase text-emerald-800">
-              {LOCAL_PROFILE.role}
+            <span
+              className={`rounded px-1.5 py-0.5 text-xs font-semibold uppercase ${PLAN_BADGE_CLASSES[role]}`}
+            >
+              {PLAN_LABELS[role]}
             </span>
           </div>
 

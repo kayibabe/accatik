@@ -221,7 +221,7 @@ export function SavedSlipsView({
     <section aria-label="Saved Accumulator Slips" className="space-y-6">
       <PageHeader
         eyebrow="Ticket Archive & Performance"
-        title="Saved Slips"
+        title="My Slips"
         description="Your personal archive of saved slips and their settlement record. Settlements come from captured price snapshots and the live slate."
         scope="personal"
         onBack={onGoToSlate}

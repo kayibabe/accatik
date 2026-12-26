@@ -200,7 +200,7 @@ test('a ticket already in the archive offers no second save', async () => {
   assert.equal(button.disabled, true);
   assert.equal(
     button.title,
-    'This exact ticket is already in Saved Slips.'
+    'This exact ticket is already in My Slips.'
   );
 
   await act(async () => {

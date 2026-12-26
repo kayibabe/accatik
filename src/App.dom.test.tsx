@@ -632,11 +632,14 @@ afterEach(async () => {
 });
 
 test('the desk opens on the Dashboard and the ticket keeps its own tab', async () => {
+  console.error('probe: render');
   const container = await renderApp();
+  console.error('probe: rendered');
   await waitFor(
     () => container.querySelector('nav[aria-label="Slate pages"]') !== null,
     'the Slate page tabs'
   );
+  console.error('probe: slate pages');
 
   const tabs = [
     ...container.querySelectorAll('nav[aria-label="Slate pages"] button'),
@@ -656,18 +659,26 @@ test('the desk opens on the Dashboard and the ticket keeps its own tab', async (
   assert.match(dashboard.textContent ?? '', /Alpha Rovers/);
   assert.equal(findSlipPanel(container), null);
 
+  console.error('probe: clicking fixtures');
   await click(requireButton(container, 'Fixtures'));
+  console.error('probe: clicked fixtures');
   await waitFor(
     () => container.querySelector('section[aria-label="Fixture register"]') !== null,
     'the fixture register'
   );
+  console.error('probe: register visible');
   assert.match(
     container.querySelector('section[aria-label="Fixture register"]')?.textContent ?? '',
     /Alpha Rovers/
   );
 
+  console.error('probe: clicking acca');
   await click(requireButton(container, 'Accumulator Ticket'));
+  console.error('probe: clicked acca');
   await waitFor(() => findSlipPanel(container) !== null, 'the ticket page');
+  console.error('probe: slip panel', container.querySelectorAll('*').length);
+  const __tabs = [...container.querySelectorAll('nav[aria-label="Slate pages"] button')].map((b) => b.textContent?.trim());
+  console.error('probe: tabs', JSON.stringify(__tabs));
   assert.equal(
     container.querySelector('section[aria-label="Matchday dashboard"]'),
     null,
@@ -878,14 +889,14 @@ test('a slip saved here never overwrites a slip another tab saved', async () => 
 
   // The side-menu badge counts what this tab holds: one saved here, one adopted.
   assert.equal(
-    navButton(container, 'Saved Slips')?.textContent,
-    'Saved Slips2',
+    navButton(container, 'My Slips')?.textContent,
+    'My Slips2',
     "the other tab's slip is adopted without a reload"
   );
 
   // 3. Both slips are listed.
-  const menu = navButton(container, 'Saved Slips');
-  assert.ok(menu, 'expected the Saved Slips menu item');
+  const menu = navButton(container, 'My Slips');
+  assert.ok(menu, 'expected the My Slips menu item');
   await click(menu);
   await waitFor(
     () => slipCard(container, 'Other Tab Slip') !== null,
@@ -943,8 +954,8 @@ test('a saved slip stake is editable and persists', async () => {
   await click(requireButton(container, 'Save Slip'));
   await waitForSaved(container);
 
-  const savedMenu = navButton(container, 'Saved Slips');
-  assert.ok(savedMenu, 'expected the Saved Slips menu item');
+  const savedMenu = navButton(container, 'My Slips');
+  assert.ok(savedMenu, 'expected the My Slips menu item');
   await click(savedMenu);
 
   let edit: HTMLButtonElement | null = null;
@@ -990,7 +1001,7 @@ test('a slip another tab deletes is removed from this tab too', async () => {
   const today = todayIso();
   const container = await renderApp();
   await waitForSaveReady(container);
-  assert.equal(navButton(container, 'Saved Slips')?.textContent, 'Saved Slips');
+  assert.equal(navButton(container, 'My Slips')?.textContent, 'My Slips');
 
   const other = makeTicket({
     id: 'slip-shortlived',
@@ -1017,8 +1028,8 @@ test('a slip another tab deletes is removed from this tab too', async () => {
     );
   });
   assert.equal(
-    navButton(container, 'Saved Slips')?.textContent,
-    'Saved Slips1',
+    navButton(container, 'My Slips')?.textContent,
+    'My Slips1',
     "the other tab's slip is adopted"
   );
 
@@ -1029,7 +1040,7 @@ test('a slip another tab deletes is removed from this tab too', async () => {
     );
   });
   await waitFor(
-    () => navButton(container, 'Saved Slips')?.textContent === 'Saved Slips',
+    () => navButton(container, 'My Slips')?.textContent === 'My Slips',
     "the other tab's deletion to be applied"
   );
   assert.equal(
@@ -1073,8 +1084,8 @@ test('deleting a slip removes only its own key from the archive', async () => {
   const container = await renderApp();
   await waitForSaveReady(container);
 
-  const menu = navButton(container, 'Saved Slips');
-  assert.ok(menu, 'expected the Saved Slips menu item');
+  const menu = navButton(container, 'My Slips');
+  assert.ok(menu, 'expected the My Slips menu item');
   await click(menu);
   await waitFor(
     () =>
@@ -1121,8 +1132,8 @@ test('loading a slip from another matchday moves the board and keeps its legs', 
   const container = await renderApp();
   await waitForSaveReady(container);
 
-  const menu = navButton(container, 'Saved Slips');
-  assert.ok(menu, 'expected the Saved Slips menu item');
+  const menu = navButton(container, 'My Slips');
+  assert.ok(menu, 'expected the My Slips menu item');
   await click(menu);
   await waitFor(
     () => container.textContent?.includes('Cross-day Slip') === true,
@@ -1410,8 +1421,8 @@ test('an Accumulator Ticket slip saves its builder shape, strategy and target', 
   });
 
   // Loading the saved slip restores the same name and builder controls.
-  const menu = navButton(container, 'Saved Slips');
-  assert.ok(menu, 'expected the Saved Slips menu item');
+  const menu = navButton(container, 'My Slips');
+  assert.ok(menu, 'expected the My Slips menu item');
   await click(menu);
   await waitFor(
     () => slipCard(container, expectedName) !== null,
@@ -1497,8 +1508,8 @@ test('a slip this tab has never seen survives a save and a delete', async () => 
   );
 
   // Now delete this tab's own slip: only that key may go.
-  const menu = navButton(container, 'Saved Slips');
-  assert.ok(menu, 'expected the Saved Slips menu item');
+  const menu = navButton(container, 'My Slips');
+  assert.ok(menu, 'expected the My Slips menu item');
   await click(menu);
   await waitFor(
     () => container.querySelector('button[aria-label^="Delete "]') !== null,

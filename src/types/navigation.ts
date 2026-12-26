@@ -1,3 +1,5 @@
+import type { UserRole } from './user.ts';
+
 /** Every top-level workbench screen, shared by the nav and URL state. */
 export type ActiveTab =
   | 'slate'
@@ -20,49 +22,150 @@ export const ACTIVE_TABS: readonly ActiveTab[] = [
   'ai',
 ];
 
-export type NavGroupId = 'build' | 'review' | 'research';
+export type NavGroupId = 'picks' | 'tickets' | 'admin';
+
+/** Ordered plan rank; a higher rank unlocks every lower tier's tools. */
+export const ROLE_RANK: Record<UserRole, number> = {
+  free: 0,
+  pro: 1,
+  admin: 2,
+};
+
+export const PLAN_LABELS: Record<UserRole, string> = {
+  free: 'Free',
+  pro: 'Pro',
+  admin: 'Admin',
+};
 
 export interface NavItem {
   id: ActiveTab;
   label: string;
+  /** Plain-language hint shown on hover and inside upgrade prompts. */
+  description: string;
+  /** Lowest plan that can open this destination. Defaults to free. */
+  minRole?: UserRole;
 }
 
 export interface NavGroup {
   id: NavGroupId;
   label: string;
   description: string;
+  /** Admin-only groups sit below a divider and never render for other plans. */
+  adminOnly?: boolean;
   items: readonly NavItem[];
 }
 
-/** Three destinations by job-to-be-done, with no separate reference silo. */
+export interface ResolvedNavItem extends NavItem {
+  /** Above the current plan: keep the item visible, but gated. */
+  locked: boolean;
+}
+
+export interface ResolvedNavGroup extends Omit<NavGroup, 'items'> {
+  items: readonly ResolvedNavItem[];
+}
+
+/**
+ * Destinations grouped by job-to-be-done, ordered by how often they are used.
+ * Discovery feeds come first, then the working ticket and its archive, and
+ * admin tools would sit in their own group at the bottom.
+ */
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
-    id: 'build',
-    label: 'Build',
-    description: 'Assemble and stress-test a ticket.',
+    id: 'picks',
+    label: 'Picks',
+    description: 'Find and shortlist value before building a ticket.',
     items: [
-      { id: 'slate', label: 'Matchday Slate' },
-      { id: 'acca', label: 'Ticket Review' },
+      {
+        id: 'slate',
+        label: 'Matchday Slate',
+        description: "Today's fixtures, model prices and value picks.",
+      },
+      {
+        id: 'ai',
+        label: 'AI Desk',
+        description: 'Model-ranked picks filtered by market and confidence bar.',
+        minRole: 'pro',
+      },
+      {
+        id: 'positive-reads',
+        label: 'Positive Reads',
+        description: 'Model angles that read positive across the board.',
+      },
+      {
+        id: 'o25-qualifiers',
+        label: 'Over 2.5 Picks',
+        description: 'Saved Over 2.5 scanner results and their hit rate.',
+        minRole: 'pro',
+      },
+      {
+        id: 'roi-research',
+        label: 'ROI Research',
+        description: 'Promoted ROI angles, combinations and historical returns.',
+        minRole: 'pro',
+      },
     ],
   },
   {
-    id: 'review',
-    label: 'Review',
-    description: 'Track saved slips, results and aggregates.',
+    id: 'tickets',
+    label: 'Tickets',
+    description: 'Review, save and track slips and their results.',
     items: [
-      { id: 'saved', label: 'Saved Slips' },
-      { id: 'analytics', label: 'Analytics' },
-    ],
-  },
-  {
-    id: 'research',
-    label: 'Research',
-    description: 'Read-only studies and data provenance.',
-    items: [
-      { id: 'positive-reads', label: 'Positive Reads' },
-      { id: 'roi-research', label: 'Promoted ROI Picks' },
-      { id: 'o25-qualifiers', label: 'O2.5 Qualifiers' },
-      { id: 'ai', label: 'AI Desk' },
+      {
+        id: 'acca',
+        label: 'Ticket Review',
+        description: 'Review and save the working ticket.',
+      },
+      {
+        id: 'saved',
+        label: 'My Slips',
+        description: 'Your saved slips and their settlement record.',
+      },
+      {
+        id: 'analytics',
+        label: 'Analytics',
+        description: 'Hit rates, model performance and P&L.',
+      },
     ],
   },
 ];
+
+export function canAccess(role: UserRole, item: Pick<NavItem, 'minRole'>): boolean {
+  return ROLE_RANK[role] >= ROLE_RANK[item.minRole ?? 'free'];
+}
+
+/**
+ * Role-aware navigation. Items above the user's plan stay visible with
+ * `locked: true` so Free users can discover Pro tools; admin-only groups are
+ * removed entirely for everyone else.
+ */
+export function navigationForRole(role: UserRole): readonly ResolvedNavGroup[] {
+  return NAV_GROUPS.filter(
+    (group) => !group.adminOnly || role === 'admin'
+  ).map((group) => ({
+    ...group,
+    items: group.items.map((item) => ({
+      ...item,
+      locked: !canAccess(role, item),
+    })),
+  }));
+}
+
+/** Plan-gated destinations, in sidebar order, for upgrade prompts. */
+export function lockedNavItems(role: UserRole): readonly ResolvedNavItem[] {
+  return navigationForRole(role).flatMap((group) =>
+    group.items.filter((item) => item.locked)
+  );
+}
+
+export function findNavItem(tab: ActiveTab): NavItem | undefined {
+  for (const group of NAV_GROUPS) {
+    const item = group.items.find((entry) => entry.id === tab);
+    if (item) return item;
+  }
+  return undefined;
+}
+
+export function isTabAccessible(role: UserRole, tab: ActiveTab): boolean {
+  const item = findNavItem(tab);
+  return item ? canAccess(role, item) : true;
+}

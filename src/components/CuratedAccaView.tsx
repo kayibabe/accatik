@@ -324,7 +324,7 @@ export function CuratedAccaView({
               startedLeg
                 ? 'This slip contains a match that has already started.'
                 : isTicketSaved
-                  ? 'This exact ticket is already in Saved Slips.'
+                  ? 'This exact ticket is already in My Slips.'
                   : 'Save this slip to your archive'
             }
             aria-live="polite"
@@ -377,14 +377,14 @@ export function CuratedAccaView({
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
         <p className="text-slate-600">
-          Saved slip history and settlement tracking live in Saved Slips.
+          Saved slip history and settlement tracking live in My Slips.
         </p>
         <button
           type="button"
           onClick={onOpenArchive}
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
         >
-          Open Saved Slips
+          Open My Slips
           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>

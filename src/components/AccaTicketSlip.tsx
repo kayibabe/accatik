@@ -830,7 +830,7 @@ export function AccaTicketSlip({
               startedLeg
                 ? 'This slip contains a match that has already started.'
                 : isTicketSaved
-                  ? 'This exact ticket is already in Saved Slips.'
+                  ? 'This exact ticket is already in My Slips.'
                   : 'Save this slip to your archive'
             }
             aria-live="polite"

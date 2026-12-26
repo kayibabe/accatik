@@ -127,7 +127,7 @@ export function PositiveRoiOverview({
     <section id="overview" className="scroll-mt-16 space-y-4" aria-labelledby="roi-overview-title">
       <PageHeader
         eyebrow={`${displayDate} · Prematch, flat stake`}
-        title={<span id="roi-overview-title">Promoted ROI Picks</span>}
+        title={<span id="roi-overview-title">ROI Research</span>}
         scope="research"
         description={
           <>
