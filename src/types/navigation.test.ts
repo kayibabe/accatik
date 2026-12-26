@@ -15,7 +15,7 @@ test('the sidebar groups discovery feeds before tickets and results', () => {
   );
   assert.deepEqual(
     NAV_GROUPS[0].items.map((item) => item.label),
-    ['Matchday Slate', 'AI Desk', 'Positive Reads', 'Over 2.5 Picks', 'ROI Research']
+    ['Matchday Slate', 'AI Desk', 'Positive Reads', 'ROI Research']
   );
   assert.deepEqual(
     NAV_GROUPS[1].items.map((item) => item.label),
@@ -26,7 +26,7 @@ test('the sidebar groups discovery feeds before tickets and results', () => {
 test('Free keeps Pro destinations visible but locked', () => {
   const groups = navigationForRole('free');
   const locked = lockedNavItems('free').map((item) => item.id);
-  assert.deepEqual(locked, ['ai', 'o25-qualifiers', 'roi-research']);
+  assert.deepEqual(locked, ['ai', 'roi-research']);
 
   const picks = groups.find((group) => group.id === 'picks');
   assert.ok(picks);

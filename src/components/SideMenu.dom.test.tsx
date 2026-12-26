@@ -81,7 +81,7 @@ test('Free users see the new groups and Pro items with a lock badge', async () =
     groupButtons(container, 'Picks').map((button) =>
       button.textContent?.replace(/Pro$/, '').trim()
     ),
-    ['Matchday Slate', 'AI Desk', 'Positive Reads', 'Over 2.5 Picks', 'ROI Research']
+    ['Matchday Slate', 'AI Desk', 'Positive Reads', 'ROI Research']
   );
   assert.deepEqual(
     groupButtons(container, 'Tickets').map((button) =>

@@ -1915,14 +1915,6 @@ export default function App() {
             onRefreshResults={handleRefreshSavedResults}
             onLoadMatchDetails={handleLoadMatchDetails}
           />
-        ) : activeTab === 'o25-qualifiers' ? (
-          <O25QualifiersView
-            fixtures={viewSlate?.fixtures ?? []}
-            selectedLegs={selectedLegs}
-            onToggleMarket={handleToggleMarket}
-            onOpenDate={handleOpenO25Date}
-            onGoToSlate={() => navigate('slate')}
-          />
         ) : viewSlate ? (
           <>
             {activeTab === 'slate' && (

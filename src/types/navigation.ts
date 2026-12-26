@@ -3,7 +3,6 @@ import type { UserRole } from './user.ts';
 /** Every top-level workbench screen, shared by the nav and URL state. */
 export type ActiveTab =
   | 'slate'
-  | 'o25-qualifiers'
   | 'acca'
   | 'positive-reads'
   | 'roi-research'
@@ -13,7 +12,6 @@ export type ActiveTab =
 
 export const ACTIVE_TABS: readonly ActiveTab[] = [
   'slate',
-  'o25-qualifiers',
   'acca',
   'positive-reads',
   'roi-research',
@@ -90,12 +88,6 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         id: 'positive-reads',
         label: 'Positive Reads',
         description: 'Model angles that read positive across the board.',
-      },
-      {
-        id: 'o25-qualifiers',
-        label: 'Over 2.5 Picks',
-        description: 'Saved Over 2.5 scanner results and their hit rate.',
-        minRole: 'pro',
       },
       {
         id: 'roi-research',
